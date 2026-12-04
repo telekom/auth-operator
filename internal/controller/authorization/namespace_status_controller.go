@@ -135,8 +135,10 @@ func (r *NamespaceStatusReconciler) Reconcile(ctx context.Context, req reconcile
 	if err := r.client.Get(ctx, req.NamespacedName, ns); err != nil {
 		return reconcile.Result{}, client.IgnoreNotFound(err)
 	}
-	// skip reconciliation if the namespace does not have the owner label or is terminating
-	if _, ok := ns.Labels[authorizationv1alpha1.LabelKeyOwner]; !ok || conditions.IsNamespaceTerminating(ns) {
+	if _, ok := ns.Labels[authorizationv1alpha1.LabelKeyOwner]; !ok {
+		return reconcile.Result{}, r.removeCondition(ctx, ns)
+	}
+	if conditions.IsNamespaceTerminating(ns) {
 		return reconcile.Result{}, nil
 	}
 
@@ -271,6 +273,18 @@ func (r *NamespaceStatusReconciler) applyConditionIfChanged(ctx context.Context,
 	ac := corev1ac.Namespace(ns.Name).WithStatus(corev1ac.NamespaceStatus().WithConditions(condAC))
 	if err := libraryssa.ApplyStatus(ctx, r.client, ac, namespaceStatusFieldOwner); err != nil {
 		return fmt.Errorf("apply Namespace %s status: %w", ns.Name, err)
+	}
+	return nil
+}
+
+// removeCondition drops the condition by applying a status without it under our field manager.
+func (r *NamespaceStatusReconciler) removeCondition(ctx context.Context, ns *corev1.Namespace) error {
+	if conditions.Get(conditions.NewNamespaceWrapper(ns), authorizationv1alpha1.RoleBindingsReadyCondition) == nil {
+		return nil
+	}
+	ac := corev1ac.Namespace(ns.Name).WithStatus(corev1ac.NamespaceStatus())
+	if err := libraryssa.ApplyStatus(ctx, r.client, ac, namespaceStatusFieldOwner); err != nil {
+		return fmt.Errorf("remove condition from Namespace %s: %w", ns.Name, err)
 	}
 	return nil
 }

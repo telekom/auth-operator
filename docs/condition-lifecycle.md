@@ -290,8 +290,9 @@ the operator has cleaned up dependent resources.
 ## Namespace — RoleBinding Readiness Condition
 
 The NamespaceStatus controller sets this condition on **Namespaces** that carry
-the `t-caas.telekom.com/owner` label. Namespaces without the label and
-terminating namespaces are skipped. Disable it with `--namespacestatus-concurrency=0`.
+the `t-caas.telekom.com/owner` label. Removing the label removes the condition;
+other namespace conditions are kept. Terminating namespaces keep their last
+value. Disable it with `--namespacestatus-concurrency=0`.
 
 ### AuthOperatorRoleBindingsReady
 

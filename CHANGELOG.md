@@ -51,7 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   still being created, and with `AuthOperatorRoleBindingsFailed` when an owning
   definition is stalled or violates its RBACPolicy. GitOps tools can gate
   namespaced resources on it, for example with a Flux Kustomization
-  `healthCheckExprs` entry for `v1/Namespace` and `dependsOn`. The new
+  `healthCheckExprs` entry for `v1/Namespace` and `dependsOn`. Removing the
+  owner label removes the condition. The new
   `--namespacestatus-concurrency` flag (Helm:
   `controller.namespaceStatusConcurrency`, default `1`, `0` disables) controls
   the reconciler.

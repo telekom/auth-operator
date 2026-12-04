@@ -230,6 +230,47 @@ func TestNamespaceStatusReconcileSkipsNamespaceWithoutOwnerLabel(t *testing.T) {
 	g.Expect(namespaceCondition(ns, authorizationv1alpha1.RoleBindingsReadyCondition)).To(BeNil())
 }
 
+func TestNamespaceStatusReconcileWithoutOwnerLabelWritesOnlyToRemoveCondition(t *testing.T) {
+	t.Parallel()
+	req := reconcile.Request{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}}
+	withStaleCondition := func() *corev1.Namespace {
+		ns := nsStatusTestNamespaceObj(false)
+		ns.Status.Conditions = []corev1.NamespaceCondition{{
+			Type:   corev1.NamespaceConditionType(authorizationv1alpha1.RoleBindingsReadyCondition),
+			Status: corev1.ConditionTrue, Reason: string(authorizationv1alpha1.RoleBindingsReconciledReason),
+			LastTransitionTime: metav1.Now(),
+		}}
+		return ns
+	}
+
+	t.Run("never had the condition", func(t *testing.T) {
+		t.Parallel()
+		g := NewWithT(t)
+		c, applies := countingStatusApplyClient(t, nil, nsStatusTestNamespaceObj(false))
+		_, err := NewNamespaceStatusReconciler(c, false).Reconcile(context.Background(), req)
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(*applies).To(BeZero())
+	})
+
+	t.Run("still has a stale condition", func(t *testing.T) {
+		t.Parallel()
+		g := NewWithT(t)
+		c, applies := countingStatusApplyClient(t, nil, withStaleCondition())
+		_, err := NewNamespaceStatusReconciler(c, false).Reconcile(context.Background(), req)
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(*applies).To(Equal(1))
+	})
+
+	t.Run("removal fails", func(t *testing.T) {
+		t.Parallel()
+		g := NewWithT(t)
+		applyErr := errors.New("apply rejected")
+		c, _ := countingStatusApplyClient(t, applyErr, withStaleCondition())
+		_, err := NewNamespaceStatusReconciler(c, false).Reconcile(context.Background(), req)
+		g.Expect(err).To(MatchError(applyErr))
+	})
+}
+
 func TestNamespaceStatusReconcilePreservesForeignConditions(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
