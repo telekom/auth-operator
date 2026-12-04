@@ -40,6 +40,7 @@ var (
 	rbacPolicyConcurrency               int
 	restrictedBindDefinitionConcurrency int
 	restrictedRoleDefinitionConcurrency int
+	namespaceStatusConcurrency          int
 	cacheSyncTimeout                    time.Duration
 	gracefulShutdownTimeout             time.Duration
 	waitForCRDs                         bool
@@ -67,6 +68,7 @@ and their status is kept up to date.`,
 			"--rbacpolicy-concurrency":               rbacPolicyConcurrency,
 			"--restrictedbinddefinition-concurrency": restrictedBindDefinitionConcurrency,
 			"--restrictedroledefinition-concurrency": restrictedRoleDefinitionConcurrency,
+			"--namespacestatus-concurrency":          namespaceStatusConcurrency,
 		}); err != nil {
 			return err
 		}
@@ -83,6 +85,7 @@ and their status is kept up to date.`,
 			"rbacPolicyConcurrency", rbacPolicyConcurrency,
 			"restrictedBindDefinitionConcurrency", restrictedBindDefinitionConcurrency,
 			"restrictedRoleDefinitionConcurrency", restrictedRoleDefinitionConcurrency,
+			"namespaceStatusConcurrency", namespaceStatusConcurrency,
 			"cacheSyncTimeout", cacheSyncTimeout,
 			"gracefulShutdownTimeout", gracefulShutdownTimeout,
 			"namespace", namespace,
@@ -288,6 +291,18 @@ and their status is kept up to date.`,
 			setupLog.Info("RestrictedRoleDefinition reconciler is disabled")
 		}
 
+		if namespaceStatusConcurrency > 0 {
+			setupLog.Info("creating NamespaceStatus reconciler", "concurrency", namespaceStatusConcurrency)
+			namespaceStatusController := authorizationcontroller.NewNamespaceStatusReconciler(
+				mgr.GetClient(), includeRestricted)
+			if err := namespaceStatusController.SetupWithManager(mgr, namespaceStatusConcurrency); err != nil {
+				return fmt.Errorf("unable to setup controller NamespaceStatus with manager: %w", err)
+			}
+			setupLog.Info("NamespaceStatus reconciler configured successfully")
+		} else {
+			setupLog.Info("NamespaceStatus reconciler is disabled")
+		}
+
 		setupLog.Info("starting manager - waiting for cache sync", "timeout", cacheSyncTimeout)
 		if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
 			return fmt.Errorf("unable to set up health check: %w", err)
@@ -320,6 +335,9 @@ func init() {
 		"Number of concurrent workers for RestrictedBindDefinition reconciler. Default is 5. Use 0 to disable the reconciler.")
 	controllerCmd.Flags().IntVar(&restrictedRoleDefinitionConcurrency, "restrictedroledefinition-concurrency", 5,
 		"Number of concurrent workers for RestrictedRoleDefinition reconciler. Default is 5. Use 0 to disable the reconciler.")
+	controllerCmd.Flags().IntVar(&namespaceStatusConcurrency, "namespacestatus-concurrency", 1,
+		"Number of concurrent workers for the reconciler that reports the AuthOperatorRoleBindingsReady condition on namespaces "+
+			"with the owner label. Default is 1. Use 0 to disable the reconciler.")
 	controllerCmd.Flags().DurationVar(&cacheSyncTimeout, "cache-sync-timeout", 2*time.Minute,
 		"Timeout for waiting for CRDs to become available. "+
 			"Increase this if CRDs take time to become available. Default is 2 minutes.")

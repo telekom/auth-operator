@@ -180,6 +180,12 @@
           "minimum": 0,
           "default": 5
         },
+        "namespaceStatusConcurrency": {
+          "type": "integer",
+          "description": "Number of concurrent reconcilers reporting the AuthOperatorRoleBindingsReady namespace condition (0 to disable).",
+          "minimum": 0,
+          "default": 1
+        },
         "impersonation": {
           "type": "object",
           "description": "RBAC grants for RBACPolicy apply-time ServiceAccount impersonation.",

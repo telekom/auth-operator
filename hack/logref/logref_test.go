@@ -389,11 +389,12 @@ var notPersonalKeys = strings.Fields(`
 	clusterRoleRef clusterRoleRefCount clusterRoleRefs commit concurrency conflictsWith count crbCount
 	crd currentUID decision deletionTimestamp disableCertRotation duration emergencyNamespaceCrossTenant
 	emergencyNamespaceTenant enableHTTP2 enableLeaderElection endpoint evaluatedCount existingOwnerKind
-	existingOwnerUID externalCount externalSAs extraKey fieldManagers generatedCount generatedSACount
+	existingOwnerUID expectedCount externalCount externalSAs extraKey failedCount fieldManagers generatedCount generatedSACount
 	generatedSAs generation got gracefulShutdownTimeout group groupCount groupVersion gvk gvr
 	health-probe-bind-address index isAggregating isDeleting isServiceAccount itemCount kind label
 	labelCount latency legacyOwner logFormat matchedField matchedRule matchingNamespaces method
-	metrics-bind-address missingCount missingRoleRefCount missingRoles mode namespaceCount newOwner
+	metrics-bind-address missingCount missingRoleRefCount missingRoles mode namespaceCount
+	namespaceStatusConcurrency newOwner
 	nodeKey observedGeneration oldOwner operation ownerError ownerUID phase policy policyRef port
 	rateLimit rbCount rbIndex rbacPolicy rbacPolicyConcurrency removedLabel requestCount requeueAfter
 	requiredGVKs resource resourceType resourceVersion resourcesChecked resourcesSkipped

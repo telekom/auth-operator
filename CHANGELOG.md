@@ -41,6 +41,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [Logging Reference](docs/logging-reference.md): every log message by binary,
   component and level, the authorization decision fields, personal data and
   verbosity guidance, kept in sync with the code by `go test ./hack/logref`.
+- The controller reports an `AuthOperatorRoleBindingsReady` condition on
+  Namespaces labelled `t-caas.telekom.com/owner`. It is `True` once every
+  RoleBinding that BindDefinitions and RestrictedBindDefinitions require in the
+  namespace exists with the expected owner and roleRef and the referenced
+  Role/ClusterRole exists (`AuthOperatorRoleBindingsReconciled`), or when no
+  definition selects the namespace (`AuthOperatorRoleBindingsNotRequired`). It
+  is `False` with `AuthOperatorRoleBindingsPending` while bindings or roles are
+  still being created, and with `AuthOperatorRoleBindingsFailed` when an owning
+  definition is stalled or violates its RBACPolicy. GitOps tools can gate
+  namespaced resources on it, for example with a Flux Kustomization
+  `healthCheckExprs` entry for `v1/Namespace` and `dependsOn`. The new
+  `--namespacestatus-concurrency` flag (Helm:
+  `controller.namespaceStatusConcurrency`, default `1`, `0` disables) controls
+  the reconciler.
 
 ### Changed
 
