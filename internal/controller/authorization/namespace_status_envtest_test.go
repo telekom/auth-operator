@@ -230,6 +230,31 @@ var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"
 		Expect(namespaceCondition(current, authorizationv1alpha1.NamespaceTerminationBlockedCondition)).NotTo(BeNil())
 	})
 
+	It("removes the condition when the owner label is removed and keeps the termination condition", func() {
+		ns := createNamespace(map[string]string{authorizationv1alpha1.LabelKeyOwner: authorizationv1alpha1.OwnerTenant})
+		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(
+			haveReason(corev1.ConditionTrue, authorizationv1alpha1.RoleBindingsNotRequiredReason))
+
+		terminatorCondition := corev1ac.Namespace(ns.Name).WithStatus(corev1ac.NamespaceStatus().WithConditions(
+			corev1ac.NamespaceCondition().
+				WithType(corev1.NamespaceConditionType(authorizationv1alpha1.NamespaceTerminationBlockedCondition)).
+				WithStatus(corev1.ConditionFalse).
+				WithReason(string(authorizationv1alpha1.NamespaceTerminationAllowedReason)).
+				WithMessage(string(authorizationv1alpha1.NamespaceTerminationAllowedMessage)).
+				WithLastTransitionTime(metav1.Now())))
+		Expect(libraryssa.ApplyStatus(ctx, k8sClient, terminatorCondition, pkgssa.FieldOwner)).To(Succeed())
+
+		current := &corev1.Namespace{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ns), current)).To(Succeed())
+		patch := client.MergeFrom(current.DeepCopy())
+		delete(current.Labels, authorizationv1alpha1.LabelKeyOwner)
+		Expect(k8sClient.Patch(ctx, current, patch)).To(Succeed())
+
+		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(BeNil())
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ns), current)).To(Succeed())
+		Expect(namespaceCondition(current, authorizationv1alpha1.NamespaceTerminationBlockedCondition)).NotTo(BeNil())
+	})
+
 	It("never writes the condition on namespaces without the owner label", func() {
 		ns := createNamespace(map[string]string{selectorKey: uniqueName("not-opted-in")})
 		Consistently(readCondition(ns.Name)).WithTimeout(3 * time.Second).Should(BeNil())
