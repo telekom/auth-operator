@@ -325,6 +325,7 @@ Do not pass raw logger instances across helper boundaries when `ctx` is availabl
 | `--rbacpolicy-concurrency` | Max concurrent RBACPolicy reconciliations | `5` |
 | `--restrictedbinddefinition-concurrency` | Max concurrent RestrictedBindDefinition reconciliations | `5` |
 | `--restrictedroledefinition-concurrency` | Max concurrent RestrictedRoleDefinition reconciliations | `5` |
+| `--namespacestatus-concurrency` | Max concurrent reconciliations of the `AuthOperatorRoleBindingsReady` namespace condition | `1` |
 | `--cache-sync-timeout` | Timeout for waiting for CRDs to become available | `2m0s` |
 | `--graceful-shutdown-timeout` | Timeout for graceful shutdown of the manager | `30s` |
 | `--wait-for-crds` | Wait for required CRDs before starting controllers | `true` |

@@ -287,6 +287,34 @@ the operator has cleaned up dependent resources.
 
 ---
 
+## Namespace — RoleBinding Readiness Condition
+
+The NamespaceStatus controller sets this condition on **Namespaces** that carry
+the `t-caas.telekom.com/owner` label. Namespaces without the label and
+terminating namespaces are skipped. Disable it with `--namespacestatus-concurrency=0`.
+
+### AuthOperatorRoleBindingsReady
+
+| Status | Reason | Message |
+|--------|--------|---------|
+| `False` | `AuthOperatorRoleBindingsFailed` | Definitions failed to reconcile: *\<definitions\>* |
+| `False` | `AuthOperatorRoleBindingsPending` | Waiting for RoleBindings: *\<rolebindings\>* |
+| `True` | `AuthOperatorRoleBindingsNotRequired` | No RoleBindings are required for this namespace |
+| `True` | `AuthOperatorRoleBindingsReconciled` | All required RoleBindings exist |
+
+Reasons are evaluated in the order above. **Failed** means an owning
+BindDefinition or RestrictedBindDefinition is `Stalled`, or a
+RestrictedBindDefinition reports policy violations; it needs human action.
+**Pending** means a required RoleBinding is missing, has the wrong roleRef or
+owner, its owner has not observed its latest generation, or the referenced
+Role/ClusterRole does not exist yet; it resolves on its own.
+
+**Purpose**: Lets GitOps tools wait until tenant permissions exist before
+applying namespaced resources, e.g. a Flux Kustomization `healthCheckExprs`
+entry on `v1/Namespace` that a dependent Kustomization `dependsOn`.
+
+---
+
 ## WebhookAuthorizer-Specific Conditions
 
 The WebhookAuthorizer controller (see issue #49) uses these conditions to

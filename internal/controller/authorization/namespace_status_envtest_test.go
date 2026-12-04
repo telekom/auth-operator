@@ -1,0 +1,237 @@
+// SPDX-FileCopyrightText: 2026 Deutsche Telekom AG
+// SPDX-License-Identifier: Apache-2.0
+
+package authorization
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	libraryssa "github.com/telekom/t-caas-go-library/pkg/ssa"
+	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	corev1ac "k8s.io/client-go/applyconfigurations/core/v1"
+	"k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/utils/ptr"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/config"
+	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+
+	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
+	"github.com/telekom/auth-operator/pkg/helpers"
+	pkgssa "github.com/telekom/auth-operator/pkg/ssa"
+)
+
+// These specs run only the NamespaceStatus controller so that the BindDefinition
+// controller cannot reconcile objects created by other specs in the shared envtest.
+var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"), func() {
+	const (
+		eventuallyTimeout = 30 * time.Second
+		selectorKey       = "namespace-status-envtest"
+	)
+	var ctx context.Context
+
+	BeforeAll(func() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(context.Background())
+
+		mgr, err := ctrl.NewManager(cfg, ctrl.Options{
+			Scheme:                 scheme.Scheme,
+			Metrics:                metricsserver.Options{BindAddress: "0"},
+			HealthProbeBindAddress: "0",
+			Controller:             config.Controller{SkipNameValidation: ptr.To(true)},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(NewNamespaceStatusReconciler(mgr.GetClient(), true).SetupWithManager(mgr, 1)).To(Succeed())
+
+		done := make(chan error, 1)
+		go func() { done <- mgr.Start(ctx) }()
+		DeferCleanup(func() {
+			cancel()
+			Eventually(done).WithTimeout(20 * time.Second).Should(Receive(Succeed()))
+		})
+		Expect(mgr.GetCache().WaitForCacheSync(ctx)).To(BeTrue())
+	})
+
+	uniqueName := func(prefix string) string {
+		return fmt.Sprintf("%s-%d", prefix, time.Now().UnixNano())
+	}
+
+	createNamespace := func(labels map[string]string) *corev1.Namespace {
+		ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "namespace-status-", Labels: labels}}
+		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(context.Background(), ns))).To(Succeed()) })
+		return ns
+	}
+
+	// createObservedBindDefinition mimics a BindDefinition the BindDefinition controller has already processed.
+	createObservedBindDefinition := func(selectorValue, clusterRole string) *authorizationv1alpha1.BindDefinition {
+		bd := &authorizationv1alpha1.BindDefinition{
+			ObjectMeta: metav1.ObjectMeta{Name: uniqueName("namespace-status")},
+			Spec: authorizationv1alpha1.BindDefinitionSpec{
+				TargetName: uniqueName("namespace-status"),
+				Subjects:   []rbacv1.Subject{{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: "tenant-user"}},
+				RoleBindings: []authorizationv1alpha1.NamespaceBinding{{
+					ClusterRoleRefs:   []string{clusterRole},
+					NamespaceSelector: []metav1.LabelSelector{{MatchLabels: map[string]string{selectorKey: selectorValue}}},
+				}},
+			},
+		}
+		Expect(k8sClient.Create(ctx, bd)).To(Succeed())
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(context.Background(), bd))).To(Succeed()) })
+		bd.Status.ObservedGeneration = bd.Generation
+		Expect(k8sClient.Status().Update(ctx, bd)).To(Succeed())
+		return bd
+	}
+
+	createOwnedRoleBinding := func(bd *authorizationv1alpha1.BindDefinition, namespace, clusterRole string) {
+		rb := &rbacv1.RoleBinding{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:            helpers.BuildBindingName(bd.Spec.TargetName, clusterRole),
+				Namespace:       namespace,
+				OwnerReferences: []metav1.OwnerReference{testBindDefinitionControllerOwnerRef(bd.Name, bd.UID)},
+			},
+			RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: clusterRole},
+			Subjects: bd.Spec.Subjects,
+		}
+		Expect(k8sClient.Create(ctx, rb)).To(Succeed())
+	}
+
+	readCondition := func(name string) func() *corev1.NamespaceCondition {
+		return func() *corev1.NamespaceCondition {
+			ns := &corev1.Namespace{}
+			if err := k8sClient.Get(ctx, client.ObjectKey{Name: name}, ns); err != nil {
+				return nil
+			}
+			return namespaceCondition(ns, authorizationv1alpha1.RoleBindingsReadyCondition)
+		}
+	}
+
+	haveReason := func(status corev1.ConditionStatus, reason authorizationv1alpha1.AuthZConditionReason) OmegaMatcher {
+		return And(Not(BeNil()), HaveField("Status", status), HaveField("Reason", string(reason)))
+	}
+
+	It("stays Pending until the RoleBinding and its ClusterRole exist, then becomes Reconciled", func() {
+		selectorValue := uniqueName("gated")
+		clusterRole := uniqueName("namespace-status-writer")
+		bd := createObservedBindDefinition(selectorValue, clusterRole)
+		ns := createNamespace(map[string]string{
+			authorizationv1alpha1.LabelKeyOwner: authorizationv1alpha1.OwnerTenant,
+			selectorKey:                         selectorValue,
+		})
+		rbName := helpers.BuildBindingName(bd.Spec.TargetName, clusterRole)
+
+		By("reporting Pending before the RoleBinding exists")
+		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(And(
+			haveReason(corev1.ConditionFalse, authorizationv1alpha1.RoleBindingsPendingReason),
+			HaveField("Message", ContainSubstring(rbName)),
+		))
+
+		By("staying Pending while the referenced ClusterRole is missing")
+		createOwnedRoleBinding(bd, ns.Name, clusterRole)
+		Consistently(readCondition(ns.Name)).WithTimeout(3 * time.Second).Should(
+			haveReason(corev1.ConditionFalse, authorizationv1alpha1.RoleBindingsPendingReason))
+
+		By("becoming Reconciled once the ClusterRole exists")
+		role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: clusterRole}}
+		Expect(k8sClient.Create(ctx, role)).To(Succeed())
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(context.Background(), role))).To(Succeed()) })
+		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(
+			haveReason(corev1.ConditionTrue, authorizationv1alpha1.RoleBindingsReconciledReason))
+
+		By("owning the condition with the dedicated status field manager")
+		current := &corev1.Namespace{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ns), current)).To(Succeed())
+		Expect(current.ManagedFields).To(ContainElement(And(
+			HaveField("Manager", namespaceStatusFieldOwner),
+			HaveField("Subresource", "status"),
+			HaveField("Operation", metav1.ManagedFieldsOperationApply),
+		)))
+
+		By("reporting NotRequired after the namespace stops matching the selector")
+		patch := client.MergeFrom(current.DeepCopy())
+		delete(current.Labels, selectorKey)
+		Expect(k8sClient.Patch(ctx, current, patch)).To(Succeed())
+		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(
+			haveReason(corev1.ConditionTrue, authorizationv1alpha1.RoleBindingsNotRequiredReason))
+	})
+
+	It("re-evaluates the namespace when a selecting BindDefinition is deleted", func() {
+		selectorValue := uniqueName("deleted")
+		bd := createObservedBindDefinition(selectorValue, uniqueName("namespace-status-missing"))
+		ns := createNamespace(map[string]string{
+			authorizationv1alpha1.LabelKeyOwner: authorizationv1alpha1.OwnerTenant,
+			selectorKey:                         selectorValue,
+		})
+		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(
+			haveReason(corev1.ConditionFalse, authorizationv1alpha1.RoleBindingsPendingReason))
+
+		Expect(k8sClient.Delete(ctx, bd)).To(Succeed())
+		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(
+			haveReason(corev1.ConditionTrue, authorizationv1alpha1.RoleBindingsNotRequiredReason))
+	})
+
+	It("reports Failed for a RestrictedBindDefinition with policy violations", func() {
+		ns := createNamespace(map[string]string{authorizationv1alpha1.LabelKeyOwner: authorizationv1alpha1.OwnerTenant})
+		rbd := &authorizationv1alpha1.RestrictedBindDefinition{
+			ObjectMeta: metav1.ObjectMeta{Name: uniqueName("namespace-status"), Namespace: ns.Name},
+			Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+				PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: "namespace-status-policy"},
+				TargetName: uniqueName("namespace-status"),
+				Subjects:   []rbacv1.Subject{{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: "tenant-user"}},
+				RoleBindings: []authorizationv1alpha1.NamespaceBinding{{
+					ClusterRoleRefs: []string{"edit"}, Namespace: ns.Name,
+				}},
+			},
+		}
+		Expect(k8sClient.Create(ctx, rbd)).To(Succeed())
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(context.Background(), rbd))).To(Succeed()) })
+		rbd.Status.ObservedGeneration = rbd.Generation
+		rbd.Status.PolicyViolations = []string{"ClusterRole edit is forbidden"}
+		Expect(k8sClient.Status().Update(ctx, rbd)).To(Succeed())
+
+		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(And(
+			haveReason(corev1.ConditionFalse, authorizationv1alpha1.RoleBindingsFailedReason),
+			HaveField("Message", ContainSubstring(rbd.Name)),
+		))
+	})
+
+	It("preserves the termination condition written by the shared auth-operator field manager", func() {
+		ns := createNamespace(map[string]string{authorizationv1alpha1.LabelKeyOwner: authorizationv1alpha1.OwnerTenant})
+		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(
+			haveReason(corev1.ConditionTrue, authorizationv1alpha1.RoleBindingsNotRequiredReason))
+
+		terminatorCondition := corev1ac.Namespace(ns.Name).WithStatus(corev1ac.NamespaceStatus().WithConditions(
+			corev1ac.NamespaceCondition().
+				WithType(corev1.NamespaceConditionType(authorizationv1alpha1.NamespaceTerminationBlockedCondition)).
+				WithStatus(corev1.ConditionFalse).
+				WithReason(string(authorizationv1alpha1.NamespaceTerminationAllowedReason)).
+				WithMessage(string(authorizationv1alpha1.NamespaceTerminationAllowedMessage)).
+				WithLastTransitionTime(metav1.Now())))
+		Expect(libraryssa.ApplyStatus(ctx, k8sClient, terminatorCondition, pkgssa.FieldOwner)).To(Succeed())
+
+		By("changing the RoleBindings condition after the terminator applied its condition")
+		selectorValue := uniqueName("coexist")
+		current := &corev1.Namespace{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ns), current)).To(Succeed())
+		patch := client.MergeFrom(current.DeepCopy())
+		current.Labels[selectorKey] = selectorValue
+		Expect(k8sClient.Patch(ctx, current, patch)).To(Succeed())
+		createObservedBindDefinition(selectorValue, uniqueName("namespace-status-missing"))
+		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(
+			haveReason(corev1.ConditionFalse, authorizationv1alpha1.RoleBindingsPendingReason))
+
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ns), current)).To(Succeed())
+		Expect(namespaceCondition(current, authorizationv1alpha1.NamespaceTerminationBlockedCondition)).NotTo(BeNil())
+	})
+
+	It("never writes the condition on namespaces without the owner label", func() {
+		ns := createNamespace(map[string]string{selectorKey: uniqueName("not-opted-in")})
+		Consistently(readCondition(ns.Name)).WithTimeout(3 * time.Second).Should(BeNil())
+	})
+})

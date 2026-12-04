@@ -328,6 +328,8 @@ Runs in: `controller`.
 | error | `timed out waiting for CRDs to be established` | `requiredGVKs` |
 | V(0) | `BindDefinition reconciler configured successfully` | — |
 | V(0) | `BindDefinition reconciler is disabled` | — |
+| V(0) | `NamespaceStatus reconciler configured successfully` | — |
+| V(0) | `NamespaceStatus reconciler is disabled` | — |
 | V(0) | `RBACPolicy reconciler configured successfully` | — |
 | V(0) | `RBACPolicy reconciler is disabled` | — |
 | V(0) | `RestrictedBindDefinition reconciler configured successfully` | — |
@@ -339,8 +341,9 @@ Runs in: `controller`.
 | V(0) | `WebhookAuthorizer reconciler configured successfully` | — |
 | V(0) | `WebhookAuthorizer reconciler is disabled` | — |
 | V(0) | `all required CRDs are established` | — |
-| V(0) | `controller configuration` | `enableLeaderElection`, `bindDefinitionConcurrency`, `roleDefinitionConcurrency`, `webhookAuthorizerConcurrency`, `rbacPolicyConcurrency`, `restrictedBindDefinitionConcurrency`, `restrictedRoleDefinitionConcurrency`, `cacheSyncTimeout`, `gracefulShutdownTimeout`, `namespace`, `trackerSyncInterval`, `trackerResyncInterval` |
+| V(0) | `controller configuration` | `enableLeaderElection`, `bindDefinitionConcurrency`, `roleDefinitionConcurrency`, `webhookAuthorizerConcurrency`, `rbacPolicyConcurrency`, `restrictedBindDefinitionConcurrency`, `restrictedRoleDefinitionConcurrency`, `namespaceStatusConcurrency`, `cacheSyncTimeout`, `gracefulShutdownTimeout`, `namespace`, `trackerSyncInterval`, `trackerResyncInterval` |
 | V(0) | `creating BindDefinition reconciler` | `concurrency` |
+| V(0) | `creating NamespaceStatus reconciler` | `concurrency` |
 | V(0) | `creating RBACPolicy reconciler` | `concurrency` |
 | V(0) | `creating RestrictedBindDefinition reconciler` | `concurrency` |
 | V(0) | `creating RestrictedRoleDefinition reconciler` | `concurrency` |
@@ -537,6 +540,12 @@ Runs in: `controller`.
 | V(0) | `constrained impersonation grant is inert on this API server` | `mode`, `reason`, `serverVersion` |
 | V(1) | `constrained impersonation grant leaves the legacy impersonate fallback reachable` | `mode` |
 | V(1) | `constrained impersonation support could not be determined` | `mode`, `reason`, `serverVersion` |
+
+#### `internal/controller/authorization/namespace_status_controller.go`
+
+| Level | Message | Keys |
+|-------|---------|------|
+| V(2) | `namespace RoleBindings evaluated` | `namespace`, `reason`, `expectedCount`, `missingCount`, `failedCount` |
 
 #### `internal/controller/authorization/rbacpolicy_controller.go`
 

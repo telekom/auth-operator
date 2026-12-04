@@ -35,6 +35,7 @@ spec:
         - --rbacpolicy-concurrency={{ .Values.controller.rbacPolicyConcurrency }}
         - --restrictedbinddefinition-concurrency={{ .Values.controller.restrictedBindDefinitionConcurrency }}
         - --restrictedroledefinition-concurrency={{ .Values.controller.restrictedRoleDefinitionConcurrency }}
+        - --namespacestatus-concurrency={{ .Values.controller.namespaceStatusConcurrency }}
         - --tracker-sync-interval={{ .Values.controller.tracker.syncInterval }}
         - --tracker-resync-interval={{ .Values.controller.tracker.resyncInterval }}
         {{- if kindIs "string" .Values.global.logLevel }}

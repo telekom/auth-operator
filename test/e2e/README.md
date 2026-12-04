@@ -57,6 +57,27 @@ KIND_CLUSTER=auth-operator-e2e-addon IMG=auth-operator:e2e-test \
 make kind-delete KIND_CLUSTER_NAME=auth-operator-e2e-addon
 ```
 
+### Namespace RoleBindings readiness gate
+
+`namespace_status_e2e_test.go` runs in the **E2E Helm Tests** CI job through
+the `helm` label filter. It installs a dedicated release with chart defaults,
+then verifies that a namespace labelled `t-caas.telekom.com/owner` reports
+`AuthOperatorRoleBindingsReady=False` (`AuthOperatorRoleBindingsPending`)
+while the ClusterRole referenced by a selecting BindDefinition is missing,
+becomes ready for `kubectl wait --for=condition=AuthOperatorRoleBindingsReady`
+once it exists, and then lets the bound subject create a Secret. It also covers
+`AuthOperatorRoleBindingsNotRequired` and namespaces without the owner label.
+
+To run only these specs on an isolated Kind cluster:
+
+```bash
+make kind-create kind-load-image KIND_CLUSTER_NAME=auth-operator-e2e-nsstatus
+KIND_CLUSTER=auth-operator-e2e-nsstatus IMG=auth-operator:e2e-test \
+  go test -tags=e2e ./test/e2e -v -ginkgo.v \
+  -ginkgo.label-filter=namespace-status -timeout=20m
+make kind-delete KIND_CLUSTER_NAME=auth-operator-e2e-nsstatus
+```
+
 ```
 test/e2e/
 ├── README.md                    # This file
@@ -65,6 +86,7 @@ test/e2e/
 ├── crd_e2e_test.go             # CRD functionality (dev/kustomize)
 ├── helm_e2e_test.go            # Helm chart installation
 ├── addon_namespace_e2e_test.go # Add-on ownership admission and RBAC isolation
+├── namespace_status_e2e_test.go # AuthOperatorRoleBindingsReady namespace gate
 ├── authorize_hardening_e2e_test.go # /authorize request checks, webhook TLS pinning and opt-outs
 ├── emergency_namespace_scope_e2e_test.go # Emergency namespace tenant scope, cross-tenant opt-out
 ├── serviceaccount_namespace_ownership_e2e_test.go # Strict SA namespace ownership, opt-outs, annotation guard
