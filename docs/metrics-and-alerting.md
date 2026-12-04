@@ -85,6 +85,13 @@ resources:
 | `auth_operator_reconcile_duration_seconds` | Histogram | `controller` | Wall-clock duration of each reconciliation. |
 | `auth_operator_reconcile_errors_total` | Counter | `controller`, `error_type` | Error count categorised by type: `api`, `validation`, `internal`. |
 
+The `controller` label is one of `RoleDefinition`, `BindDefinition`,
+`RoleBindingTerminator`, `WebhookAuthorizer`, `RBACPolicy`,
+`RestrictedBindDefinition`, `RestrictedRoleDefinition` and `NamespaceStatus`.
+For `NamespaceStatus`, `result` is `requeue` while a namespace is Pending,
+`degraded` while it is Failed and `skipped` for namespaces without the owner
+label.
+
 ### RBAC Resource Operations
 
 | Metric | Type | Labels | Description |

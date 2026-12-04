@@ -258,6 +258,8 @@ listed. Keys that name only platform-defined resources (`bindDefinition`,
 | `bindingName` | `tenant-pii` | `tenant-user` | `V(0)` | Name of a generated RoleBinding or ClusterRoleBinding |
 | `roleBinding` | `tenant-pii` | `tenant-user` | `error` | Name of a RoleBinding in a namespace being deleted, which a tenant can have created |
 | `roleBindingName` | `tenant-pii` | `tenant-user` | `error` | Name of a generated RoleBinding, or of a tenant's RoleBinding in a namespace being deleted |
+| `missingRoleBindings` | `tenant-pii` | `tenant-user` | `V(0)` | Names of RoleBindings a namespace still waits for (at most 5); restricted definitions let tenants choose them |
+| `failedDefinitions` | `tenant-pii` | `tenant-user` | `V(0)` | Kind and name of definitions that block a namespace (at most 5), including tenant-named RestrictedBindDefinitions |
 | `reference` | `tenant-pii` | `tenant-user` | `V(1)` | External ServiceAccount reference (`namespace/name`) |
 | `violations` | `tenant-pii` | `tenant-user` | `V(0)` | Policy violation texts; they quote namespace and role names |
 | `reason` | `tenant-pii` | `tenant-user` | `V(0)` | Free text; can quote a user, group or namespace |
@@ -545,6 +547,10 @@ Runs in: `controller`.
 
 | Level | Message | Keys |
 |-------|---------|------|
+| error | `failed to map BindDefinition to namespaces` | `bindDefinition` |
+| error | `failed to map RestrictedBindDefinition to namespaces` | `namespace`, `name` |
+| V(0) | `namespace RoleBindings condition changed` | `namespace`, `status`, `reason`, `missingRoleBindings`, `failedDefinitions` |
+| V(0) | `namespace RoleBindings condition removed` | `namespace` |
 | V(2) | `namespace RoleBindings evaluated` | `namespace`, `reason`, `expectedCount`, `missingCount`, `failedCount` |
 
 #### `internal/controller/authorization/rbacpolicy_controller.go`

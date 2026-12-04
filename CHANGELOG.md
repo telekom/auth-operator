@@ -52,7 +52,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   definition is stalled or violates its RBACPolicy. GitOps tools can gate
   namespaced resources on it, for example with a Flux Kustomization
   `healthCheckExprs` entry for `v1/Namespace` and `dependsOn`. Removing the
-  owner label removes the condition. The new
+  owner label removes the condition; after disabling the controller or rolling
+  back, `hack/remove-namespace-rolebindings-condition.sh` removes stale
+  conditions. Changes are recorded as events regarding the namespace, stored in
+  the `default` namespace. The new
   `--namespacestatus-concurrency` flag (Helm:
   `controller.namespaceStatusConcurrency`, default `1`, `0` disables) controls
   the reconciler.

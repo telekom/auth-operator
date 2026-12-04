@@ -298,21 +298,48 @@ value. Disable it with `--namespacestatus-concurrency=0`.
 
 | Status | Reason | Message |
 |--------|--------|---------|
-| `False` | `AuthOperatorRoleBindingsFailed` | Definitions failed to reconcile: *\<definitions\>* |
-| `False` | `AuthOperatorRoleBindingsPending` | Waiting for RoleBindings: *\<rolebindings\>* |
+| `False` | `AuthOperatorRoleBindingsFailed` | *\<n\>* definition(s) selecting this namespace failed to reconcile |
+| `False` | `AuthOperatorRoleBindingsPending` | Waiting for *\<missing\>* of *\<required\>* required RoleBindings |
 | `True` | `AuthOperatorRoleBindingsNotRequired` | No RoleBindings are required for this namespace |
 | `True` | `AuthOperatorRoleBindingsReconciled` | All required RoleBindings exist |
 
 Reasons are evaluated in the order above. **Failed** means an owning
 BindDefinition or RestrictedBindDefinition is `Stalled`, or a
 RestrictedBindDefinition reports policy violations; it needs human action.
-**Pending** means a required RoleBinding is missing, has the wrong roleRef or
-owner, its owner has not observed its latest generation, or the referenced
-Role/ClusterRole does not exist yet; it resolves on its own.
+A definition that is `Stalled` only because referenced roles do not exist yet
+(`RoleRefsValid=False`, reason `RoleRefNotFound`) counts as **Pending**, since
+the roles can still be created. **Pending** means a required RoleBinding is
+missing, has the wrong roleRef or owner, its owner has not observed its latest
+generation, or the referenced Role/ClusterRole does not exist yet; it resolves
+on its own. Pending namespaces are rechecked after 10 s, doubling for every
+minute they stay pending, up to 5 minutes. Settled namespaces are rechecked
+every 10 minutes, which also restores a condition that was edited by hand.
+
+Messages contain counts only, because tenants choose the names of
+RestrictedBindDefinitions and their RoleBindings. Each change of the condition
+is recorded as an event regarding the namespace (`Warning` for Failed) and
+logged by the controller as `namespace RoleBindings condition changed` with the
+missing RoleBindings and failing definitions (at most 5 each). Namespaces are
+cluster-scoped, so these events are stored in the `default` namespace, not in
+the namespace itself:
+
+```bash
+kubectl events -n default --for namespace/<name>
+```
 
 **Purpose**: Lets GitOps tools wait until tenant permissions exist before
 applying namespaced resources, e.g. a Flux Kustomization `healthCheckExprs`
 entry on `v1/Namespace` that a dependent Kustomization `dependsOn`.
+
+**Disabling or rolling back**: Once the controller no longer runs, nothing
+updates or removes the condition, so a stale `True` would still pass a gate.
+After setting `--namespacestatus-concurrency=0` or rolling back to a release
+without this controller, remove it from all namespaces:
+
+```bash
+DRY_RUN=true hack/remove-namespace-rolebindings-condition.sh  # list affected namespaces
+hack/remove-namespace-rolebindings-condition.sh
+```
 
 ---
 
