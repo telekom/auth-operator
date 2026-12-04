@@ -85,6 +85,7 @@ internal/controller/authorization/
   rbacpolicy_controller.go           # RBACPolicy reconciliation
   restrictedbinddefinition_controller.go  # RestrictedBindDefinition reconciliation
   restrictedroledefinition_controller.go  # RestrictedRoleDefinition reconciliation
+  namespace_status_controller.go     # AuthOperatorRoleBindingsReady namespace condition
   restricted_helpers.go              # Shared helpers for restricted CRDs
   *_helpers.go                       # Controller helpers
 internal/webhook/

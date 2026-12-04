@@ -8,20 +8,25 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	. "github.com/onsi/gomega"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 	"github.com/telekom/auth-operator/pkg/helpers"
+	"github.com/telekom/auth-operator/pkg/metrics"
 )
 
 const nsStatusTestNamespace = "tenant-ns"
@@ -70,6 +75,10 @@ func nsStatusTestClusterRole() *rbacv1.ClusterRole {
 	return &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "edit"}}
 }
 
+func newTestNamespaceStatusReconciler(c client.Client, includeRestricted bool) *NamespaceStatusReconciler {
+	return NewNamespaceStatusReconciler(c, events.NewFakeRecorder(100), includeRestricted)
+}
+
 func reconcileNamespaceStatus(t *testing.T, includeRestricted bool, objs ...client.Object) (*corev1.Namespace, reconcile.Result) {
 	t.Helper()
 	g := NewWithT(t)
@@ -85,7 +94,7 @@ func reconcileNamespaceStatus(t *testing.T, includeRestricted bool, objs ...clie
 		WithObjects(objs...).
 		WithStatusSubresource(statusObjs...).
 		Build()
-	r := NewNamespaceStatusReconciler(c, includeRestricted)
+	r := newTestNamespaceStatusReconciler(c, includeRestricted)
 
 	result, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}})
 	g.Expect(err).NotTo(HaveOccurred())
@@ -213,9 +222,9 @@ func TestNamespaceStatusReconcile(t *testing.T) {
 			g.Expect(cond.Reason).To(Equal(string(tt.wantReason)))
 			g.Expect(cond.Message).NotTo(BeEmpty())
 			if tt.wantRequeue {
-				g.Expect(result.RequeueAfter).To(BeNumerically(">", 0))
+				g.Expect(result.RequeueAfter).To(Equal(namespaceStatusPendingRequeueBase))
 			} else {
-				g.Expect(result.RequeueAfter).To(BeZero())
+				g.Expect(result.RequeueAfter).To(Equal(namespaceStatusResyncInterval))
 			}
 		})
 	}
@@ -247,7 +256,7 @@ func TestNamespaceStatusReconcileWithoutOwnerLabelWritesOnlyToRemoveCondition(t 
 		t.Parallel()
 		g := NewWithT(t)
 		c, applies := countingStatusApplyClient(t, nil, nsStatusTestNamespaceObj(false))
-		_, err := NewNamespaceStatusReconciler(c, false).Reconcile(context.Background(), req)
+		_, err := newTestNamespaceStatusReconciler(c, false).Reconcile(context.Background(), req)
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(*applies).To(BeZero())
 	})
@@ -256,7 +265,7 @@ func TestNamespaceStatusReconcileWithoutOwnerLabelWritesOnlyToRemoveCondition(t 
 		t.Parallel()
 		g := NewWithT(t)
 		c, applies := countingStatusApplyClient(t, nil, withStaleCondition())
-		_, err := NewNamespaceStatusReconciler(c, false).Reconcile(context.Background(), req)
+		_, err := newTestNamespaceStatusReconciler(c, false).Reconcile(context.Background(), req)
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(*applies).To(Equal(1))
 	})
@@ -266,7 +275,7 @@ func TestNamespaceStatusReconcileWithoutOwnerLabelWritesOnlyToRemoveCondition(t 
 		g := NewWithT(t)
 		applyErr := errors.New("apply rejected")
 		c, _ := countingStatusApplyClient(t, applyErr, withStaleCondition())
-		_, err := NewNamespaceStatusReconciler(c, false).Reconcile(context.Background(), req)
+		_, err := newTestNamespaceStatusReconciler(c, false).Reconcile(context.Background(), req)
 		g.Expect(err).To(MatchError(applyErr))
 	})
 }
@@ -286,14 +295,17 @@ func TestNamespaceStatusReconcilePreservesForeignConditions(t *testing.T) {
 	g.Expect(namespaceCondition(updated, authorizationv1alpha1.RoleBindingsReadyCondition)).NotTo(BeNil())
 }
 
-func TestBuildRoleBindingsReadyConditionMessageIsBounded(t *testing.T) {
+func TestBuildRoleBindingsReadyConditionMessagesCarryCountsOnly(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 
-	missing := []string{"rb-g", "rb-f", "rb-e", "rb-d", "rb-c", "rb-b", "rb-a"}
-	cond := buildRoleBindingsReadyCondition(map[string]expectedRoleBinding{"rb-a": {}}, missing, nil)
+	expected := map[string]expectedRoleBinding{"rb-a": {}, "rb-b": {}, "rb-c": {}}
+	pending := buildRoleBindingsReadyCondition(expected, []string{"rb-b", "rb-c"}, nil)
+	g.Expect(pending.Message).To(Equal("Waiting for 2 of 3 required RoleBindings"))
 
-	g.Expect(cond.Message).To(Equal("Waiting for RoleBindings: rb-a, rb-b, rb-c, rb-d, rb-e, ... +2 more"))
+	failed := buildRoleBindingsReadyCondition(expected, []string{"rb-b"}, []string{"RestrictedBindDefinition/team/secret-name"})
+	g.Expect(failed.Message).To(Equal("1 definition(s) selecting this namespace failed to reconcile"))
+	g.Expect(failed.Message).NotTo(ContainSubstring("secret-name"))
 }
 
 func TestIsControlledByBindDefinitionKind(t *testing.T) {
@@ -413,7 +425,7 @@ func TestNamespaceStatusMappers(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(newTestScheme()).
 		WithObjects(selected, notSelected, notOptedIn).
 		Build()
-	r := NewNamespaceStatusReconciler(c, true)
+	r := newTestNamespaceStatusReconciler(c, true)
 	want := []reconcile.Request{{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}}}
 
 	g.Expect(r.bindDefinitionToNamespaces(ctx, nsStatusTestBindDefinition())).To(Equal(want))
@@ -451,7 +463,7 @@ func TestNamespaceStatusReconcileNamespacedRoleRef(t *testing.T) {
 		ns, _ := reconcileNamespaceStatus(t, false, nsStatusTestNamespaceObj(true), bd.DeepCopy(), rb.DeepCopy(), roleElsewhere.DeepCopy())
 		cond := namespaceCondition(ns, authorizationv1alpha1.RoleBindingsReadyCondition)
 		g.Expect(cond.Reason).To(Equal(string(authorizationv1alpha1.RoleBindingsPendingReason)))
-		g.Expect(cond.Message).To(ContainSubstring(rb.Name))
+		g.Expect(cond.Message).To(Equal("Waiting for 1 of 1 required RoleBindings"))
 	})
 
 	t.Run("Role exists in the namespace", func(t *testing.T) {
@@ -481,7 +493,7 @@ func TestNamespaceStatusReconcileMissingNamespace(t *testing.T) {
 	g := NewWithT(t)
 
 	c := fake.NewClientBuilder().WithScheme(newTestScheme()).Build()
-	r := NewNamespaceStatusReconciler(c, false)
+	r := newTestNamespaceStatusReconciler(c, false)
 
 	result, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Name: "gone"}})
 	g.Expect(err).NotTo(HaveOccurred())
@@ -521,7 +533,7 @@ func TestNamespaceStatusReconcileDoesNotRewriteUnchangedCondition(t *testing.T) 
 	req := reconcile.Request{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}}
 
 	c, applies := countingStatusApplyClient(t, nil, nsStatusTestNamespaceObj(true))
-	r := NewNamespaceStatusReconciler(c, false)
+	r := newTestNamespaceStatusReconciler(c, false)
 
 	_, err := r.Reconcile(ctx, req)
 	g.Expect(err).NotTo(HaveOccurred())
@@ -546,7 +558,7 @@ func TestNamespaceStatusReconcileUpdatesChangedCondition(t *testing.T) {
 	req := reconcile.Request{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}}
 
 	c, applies := countingStatusApplyClient(t, nil, nsStatusTestNamespaceObj(true), nsStatusTestBindDefinition(), nsStatusTestClusterRole())
-	r := NewNamespaceStatusReconciler(c, false)
+	r := newTestNamespaceStatusReconciler(c, false)
 
 	_, err := r.Reconcile(ctx, req)
 	g.Expect(err).NotTo(HaveOccurred())
@@ -558,7 +570,7 @@ func TestNamespaceStatusReconcileUpdatesChangedCondition(t *testing.T) {
 	g.Expect(c.Create(ctx, nsStatusTestRoleBinding(testBindDefinitionControllerOwnerRef("tenant-bd", "bd-uid")))).To(Succeed())
 	result, err := r.Reconcile(ctx, req)
 	g.Expect(err).NotTo(HaveOccurred())
-	g.Expect(result).To(Equal(reconcile.Result{}))
+	g.Expect(result).To(Equal(reconcile.Result{RequeueAfter: namespaceStatusResyncInterval}))
 	g.Expect(*applies).To(Equal(2))
 
 	g.Expect(c.Get(ctx, req.NamespacedName, ns)).To(Succeed())
@@ -567,13 +579,38 @@ func TestNamespaceStatusReconcileUpdatesChangedCondition(t *testing.T) {
 	g.Expect(reconciled.Reason).To(Equal(string(authorizationv1alpha1.RoleBindingsReconciledReason)))
 }
 
+func TestNamespaceStatusReconcileRestoresEditedCondition(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+	ctx := context.Background()
+	req := reconcile.Request{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}}
+
+	// Someone set the condition to True by hand although the RoleBinding is still missing.
+	ns := nsStatusTestNamespaceObj(true)
+	ns.Status.Conditions = []corev1.NamespaceCondition{{
+		Type:   corev1.NamespaceConditionType(authorizationv1alpha1.RoleBindingsReadyCondition),
+		Status: corev1.ConditionTrue, Reason: string(authorizationv1alpha1.RoleBindingsReconciledReason),
+		Message: string(authorizationv1alpha1.RoleBindingsReconciledMessage), LastTransitionTime: metav1.Now(),
+	}}
+	c, applies := countingStatusApplyClient(t, nil, ns, nsStatusTestBindDefinition(), nsStatusTestClusterRole())
+
+	_, err := newTestNamespaceStatusReconciler(c, false).Reconcile(ctx, req)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(*applies).To(Equal(1))
+
+	g.Expect(c.Get(ctx, req.NamespacedName, ns)).To(Succeed())
+	cond := namespaceCondition(ns, authorizationv1alpha1.RoleBindingsReadyCondition)
+	g.Expect(string(cond.Status)).To(Equal(string(metav1.ConditionFalse)))
+	g.Expect(cond.Reason).To(Equal(string(authorizationv1alpha1.RoleBindingsPendingReason)))
+}
+
 func TestNamespaceStatusReconcileReturnsStatusApplyError(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 
 	applyErr := errors.New("apply rejected")
 	c, _ := countingStatusApplyClient(t, applyErr, nsStatusTestNamespaceObj(true))
-	r := NewNamespaceStatusReconciler(c, false)
+	r := newTestNamespaceStatusReconciler(c, false)
 
 	_, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}})
 	g.Expect(err).To(MatchError(applyErr))
@@ -600,4 +637,221 @@ func TestSummarizeNames(t *testing.T) {
 
 	g.Expect(summarizeNames([]string{"b", "a"})).To(Equal("a, b"))
 	g.Expect(summarizeNames([]string{"f", "e", "d", "c", "b", "a"})).To(Equal("a, b, c, d, e, ... +1 more"))
+}
+
+func TestDefinitionNeedsIntervention(t *testing.T) {
+	t.Parallel()
+
+	stalled := metav1.Condition{Type: "Stalled", Status: metav1.ConditionTrue, Reason: "Error"}
+	roleRefsMissing := metav1.Condition{
+		Type: string(authorizationv1alpha1.RoleRefValidCondition), Status: metav1.ConditionFalse,
+		Reason: string(authorizationv1alpha1.RoleRefInvalidReason),
+	}
+	targetNamespaceMissing := roleRefsMissing
+	targetNamespaceMissing.Reason = string(authorizationv1alpha1.TargetNamespaceNotFoundReason)
+
+	tests := []struct {
+		name       string
+		conditions []metav1.Condition
+		want       bool
+	}{
+		{name: "not stalled", conditions: []metav1.Condition{roleRefsMissing}},
+		{name: "stalled for another reason", conditions: []metav1.Condition{stalled}, want: true},
+		{name: "stalled because referenced roles do not exist yet", conditions: []metav1.Condition{stalled, roleRefsMissing}},
+		{name: "stalled with RoleRefsValid false for another reason", conditions: []metav1.Condition{stalled, targetNamespaceMissing}, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			bd := nsStatusTestBindDefinition()
+			bd.Status.Conditions = tt.conditions
+			NewWithT(t).Expect(definitionNeedsIntervention(bd)).To(Equal(tt.want))
+		})
+	}
+}
+
+func TestDefinitionChangeAffectsNamespacesPredicate(t *testing.T) {
+	t.Parallel()
+
+	stalled := metav1.Condition{Type: "Stalled", Status: metav1.ConditionTrue, Reason: "Error"}
+	bd := func(mutate func(*authorizationv1alpha1.BindDefinition)) *authorizationv1alpha1.BindDefinition {
+		obj := nsStatusTestBindDefinition()
+		obj.Status.Conditions = []metav1.Condition{
+			{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Reconciled", Message: "old"},
+		}
+		if mutate != nil {
+			mutate(obj)
+		}
+		return obj
+	}
+	rbd := func(violations ...string) *authorizationv1alpha1.RestrictedBindDefinition {
+		return &authorizationv1alpha1.RestrictedBindDefinition{
+			ObjectMeta: metav1.ObjectMeta{Name: "rbd", Namespace: "policy-ns", Generation: 1},
+			Status:     authorizationv1alpha1.RestrictedBindDefinitionStatus{ObservedGeneration: 1, PolicyViolations: violations},
+		}
+	}
+	now := metav1.Now()
+
+	tests := []struct {
+		name     string
+		old, new client.Object
+		want     bool
+	}{
+		{
+			name: "unrelated status change",
+			old:  bd(nil),
+			new:  bd(func(o *authorizationv1alpha1.BindDefinition) { o.Status.Conditions[0].Message = "new" }),
+		},
+		{
+			name: "label change",
+			old:  bd(nil),
+			new:  bd(func(o *authorizationv1alpha1.BindDefinition) { o.Labels = map[string]string{"team": "a"} }),
+		},
+		{
+			name: "spec change",
+			old:  bd(nil),
+			new:  bd(func(o *authorizationv1alpha1.BindDefinition) { o.Generation = 2 }),
+			want: true,
+		},
+		{
+			name: "definition finished reconciling a new generation",
+			old:  bd(func(o *authorizationv1alpha1.BindDefinition) { o.Generation = 2 }),
+			new: bd(func(o *authorizationv1alpha1.BindDefinition) {
+				o.Generation = 2
+				o.Status.ObservedGeneration = 2
+			}),
+			want: true,
+		},
+		{
+			name: "definition becomes stalled",
+			old:  bd(nil),
+			new: bd(func(o *authorizationv1alpha1.BindDefinition) {
+				o.Status.Conditions = append(o.Status.Conditions, stalled)
+			}),
+			want: true,
+		},
+		{
+			name: "deletion starts",
+			old:  bd(nil),
+			new:  bd(func(o *authorizationv1alpha1.BindDefinition) { o.DeletionTimestamp = &now }),
+			want: true,
+		},
+		{
+			name: "policy violations appear",
+			old:  rbd(),
+			new:  rbd("ClusterRole edit is forbidden"),
+			want: true,
+		},
+		{
+			name: "policy violations change text only",
+			old:  rbd("ClusterRole edit is forbidden"),
+			new:  rbd("ClusterRole admin is forbidden"),
+		},
+	}
+	pred := definitionChangeAffectsNamespacesPredicate()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			NewWithT(t).Expect(pred.Update(event.UpdateEvent{ObjectOld: tt.old, ObjectNew: tt.new})).To(Equal(tt.want))
+		})
+	}
+
+	g := NewWithT(t)
+	g.Expect(pred.Create(event.CreateEvent{Object: bd(nil)})).To(BeTrue())
+	g.Expect(pred.Delete(event.DeleteEvent{Object: bd(nil)})).To(BeTrue())
+}
+
+func TestNamespaceStatusReconcileStalledOnMissingRolesIsPending(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	bd := nsStatusTestBindDefinition()
+	bd.Status.Conditions = []metav1.Condition{
+		{Type: "Stalled", Status: metav1.ConditionTrue, Reason: "Error", LastTransitionTime: metav1.Now()},
+		{
+			Type: string(authorizationv1alpha1.RoleRefValidCondition), Status: metav1.ConditionFalse,
+			Reason: string(authorizationv1alpha1.RoleRefInvalidReason), LastTransitionTime: metav1.Now(),
+		},
+	}
+
+	ns, result := reconcileNamespaceStatus(t, false, nsStatusTestNamespaceObj(true), bd)
+
+	cond := namespaceCondition(ns, authorizationv1alpha1.RoleBindingsReadyCondition)
+	g.Expect(cond.Reason).To(Equal(string(authorizationv1alpha1.RoleBindingsPendingReason)))
+	g.Expect(result.RequeueAfter).To(Equal(namespaceStatusPendingRequeueBase))
+}
+
+func TestNamespaceStatusPendingBackoff(t *testing.T) {
+	t.Parallel()
+
+	pendingFor := func(d time.Duration) *corev1.Namespace {
+		ns := nsStatusTestNamespaceObj(true)
+		ns.Status.Conditions = []corev1.NamespaceCondition{{
+			Type:   corev1.NamespaceConditionType(authorizationv1alpha1.RoleBindingsReadyCondition),
+			Status: corev1.ConditionFalse, Reason: string(authorizationv1alpha1.RoleBindingsPendingReason),
+			LastTransitionTime: metav1.NewTime(time.Now().Add(-d)),
+		}}
+		return ns
+	}
+	tests := []struct {
+		name string
+		ns   *corev1.Namespace
+		want time.Duration
+	}{
+		{name: "no condition yet", ns: nsStatusTestNamespaceObj(true), want: 10 * time.Second},
+		{name: "pending for seconds", ns: pendingFor(30 * time.Second), want: 10 * time.Second},
+		{name: "pending for two minutes", ns: pendingFor(2*time.Minute + time.Second), want: 40 * time.Second},
+		{name: "pending for a long time", ns: pendingFor(time.Hour), want: 5 * time.Minute},
+		{name: "transition time in the future", ns: pendingFor(-time.Hour), want: 10 * time.Second},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			NewWithT(t).Expect(namespaceStatusPendingBackoff(tt.ns)).To(Equal(tt.want))
+		})
+	}
+}
+
+func TestNamespaceStatusReconcileRecordsEventsOnlyOnChange(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+	ctx := context.Background()
+	req := reconcile.Request{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}}
+
+	stalledBD := nsStatusTestBindDefinition()
+	stalledBD.Status.Conditions = []metav1.Condition{{
+		Type: "Stalled", Status: metav1.ConditionTrue, Reason: "Error", LastTransitionTime: metav1.Now(),
+	}}
+	c, _ := countingStatusApplyClient(t, nil, nsStatusTestNamespaceObj(true), stalledBD)
+	recorder := events.NewFakeRecorder(10)
+	r := NewNamespaceStatusReconciler(c, recorder, false)
+
+	_, err := r.Reconcile(ctx, req)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(recorder.Events).To(Receive(And(
+		ContainSubstring(corev1.EventTypeWarning),
+		ContainSubstring(string(authorizationv1alpha1.RoleBindingsFailedReason)),
+		ContainSubstring("1 definition(s)"),
+		Not(ContainSubstring(stalledBD.Name)),
+	)))
+
+	_, err = r.Reconcile(ctx, req)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(recorder.Events).NotTo(Receive())
+}
+
+func TestNamespaceStatusReconcileRecordsMetrics(t *testing.T) {
+	g := NewWithT(t)
+	total := func(result string) float64 {
+		return testutil.ToFloat64(metrics.ReconcileTotal.WithLabelValues(metrics.ControllerNamespaceStatus, result))
+	}
+	successBefore, skippedBefore, requeueBefore := total(metrics.ResultSuccess), total(metrics.ResultSkipped), total(metrics.ResultRequeue)
+
+	reconcileNamespaceStatus(t, false, nsStatusTestNamespaceObj(true))
+	reconcileNamespaceStatus(t, false, nsStatusTestNamespaceObj(false))
+	reconcileNamespaceStatus(t, false, nsStatusTestNamespaceObj(true), nsStatusTestBindDefinition())
+
+	g.Expect(total(metrics.ResultSuccess) - successBefore).To(BeNumerically(">=", 1))
+	g.Expect(total(metrics.ResultSkipped) - skippedBefore).To(BeNumerically(">=", 1))
+	g.Expect(total(metrics.ResultRequeue) - requeueBefore).To(BeNumerically(">=", 1))
 }

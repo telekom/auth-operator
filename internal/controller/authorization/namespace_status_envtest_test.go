@@ -16,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	corev1ac "k8s.io/client-go/applyconfigurations/core/v1"
 	"k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -47,7 +48,7 @@ var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"
 			Controller:             config.Controller{SkipNameValidation: ptr.To(true)},
 		})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(NewNamespaceStatusReconciler(mgr.GetClient(), true).SetupWithManager(mgr, 1)).To(Succeed())
+		Expect(NewNamespaceStatusReconciler(mgr.GetClient(), events.NewFakeRecorder(100), true).SetupWithManager(mgr, 1)).To(Succeed())
 
 		done := make(chan error, 1)
 		go func() { done <- mgr.Start(ctx) }()
@@ -124,12 +125,11 @@ var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"
 			authorizationv1alpha1.LabelKeyOwner: authorizationv1alpha1.OwnerTenant,
 			selectorKey:                         selectorValue,
 		})
-		rbName := helpers.BuildBindingName(bd.Spec.TargetName, clusterRole)
 
 		By("reporting Pending before the RoleBinding exists")
 		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(And(
 			haveReason(corev1.ConditionFalse, authorizationv1alpha1.RoleBindingsPendingReason),
-			HaveField("Message", ContainSubstring(rbName)),
+			HaveField("Message", Equal("Waiting for 1 of 1 required RoleBindings")),
 		))
 
 		By("staying Pending while the referenced ClusterRole is missing")
@@ -197,7 +197,7 @@ var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"
 
 		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(And(
 			haveReason(corev1.ConditionFalse, authorizationv1alpha1.RoleBindingsFailedReason),
-			HaveField("Message", ContainSubstring(rbd.Name)),
+			HaveField("Message", Equal("1 definition(s) selecting this namespace failed to reconcile")),
 		))
 	})
 

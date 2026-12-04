@@ -82,12 +82,12 @@ const (
 	RoleBindingsReadyCondition AuthZConditionType = "AuthOperatorRoleBindingsReady"
 	// RoleBindingsFailedReason is used when an owning definition cannot reconcile without intervention.
 	RoleBindingsFailedReason AuthZConditionReason = "AuthOperatorRoleBindingsFailed"
-	// RoleBindingsFailedMessage is the message format listing the definitions that failed.
-	RoleBindingsFailedMessage AuthZConditionMessage = "Definitions failed to reconcile: %s"
+	// RoleBindingsFailedMessage is the message format with the number of definitions that failed.
+	RoleBindingsFailedMessage AuthZConditionMessage = "%d definition(s) selecting this namespace failed to reconcile"
 	// RoleBindingsPendingReason is used while required RoleBindings or their roles do not exist yet.
 	RoleBindingsPendingReason AuthZConditionReason = "AuthOperatorRoleBindingsPending"
-	// RoleBindingsPendingMessage is the message format listing the RoleBindings still awaited.
-	RoleBindingsPendingMessage AuthZConditionMessage = "Waiting for RoleBindings: %s"
+	// RoleBindingsPendingMessage is the message format with the number of awaited and required RoleBindings.
+	RoleBindingsPendingMessage AuthZConditionMessage = "Waiting for %d of %d required RoleBindings"
 	// RoleBindingsNotRequiredReason is used when no definition selects the namespace.
 	RoleBindingsNotRequiredReason AuthZConditionReason = "AuthOperatorRoleBindingsNotRequired"
 	// RoleBindingsNotRequiredMessage is the message when no definition selects the namespace.

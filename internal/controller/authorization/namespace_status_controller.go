@@ -8,6 +8,8 @@ import (
 	"time"
 
 	libraryssa "github.com/telekom/t-caas-go-library/pkg/ssa"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -15,10 +17,12 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	corev1ac "k8s.io/client-go/applyconfigurations/core/v1"
+	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -27,14 +31,20 @@ import (
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 	conditions "github.com/telekom/auth-operator/pkg/conditions"
 	"github.com/telekom/auth-operator/pkg/helpers"
+	"github.com/telekom/auth-operator/pkg/metrics"
 	pkgssa "github.com/telekom/auth-operator/pkg/ssa"
+	"github.com/telekom/auth-operator/pkg/tracing"
 )
 
 const (
-	// namespaceStatusPendingRequeueInterval rechecks pending namespaces whose missing roles produce no watch event.
-	namespaceStatusPendingRequeueInterval = 10 * time.Second
-	// maxNamesInNamespaceConditionMessage bounds condition messages for namespaces with many bindings.
-	maxNamesInNamespaceConditionMessage = 5
+	// namespaceStatusPendingRequeueBase rechecks pending namespaces whose missing roles produce no watch event.
+	namespaceStatusPendingRequeueBase = 10 * time.Second
+	// namespaceStatusPendingRequeueMax caps the backoff for namespaces that stay pending.
+	namespaceStatusPendingRequeueMax = 5 * time.Minute
+	// namespaceStatusResyncInterval rechecks settled namespaces; the namespace predicate drops cache resyncs, so this corrects edited conditions.
+	namespaceStatusResyncInterval = 10 * time.Minute
+	// maxNamesInNamespaceStatusLog bounds the names logged for namespaces with many bindings.
+	maxNamesInNamespaceStatusLog = 5
 )
 
 // namespaceStatusFieldOwner differs from pkgssa.FieldOwner so SSA does not prune the terminator's condition.
@@ -47,18 +57,34 @@ var namespaceStatusFieldOwner = pkgssa.FieldOwnerFor("namespace-status")
 // +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=namespaces/status,verbs=get;patch
+// +kubebuilder:rbac:groups="",resources=events,verbs=create;patch;update
+// +kubebuilder:rbac:groups="events.k8s.io",resources=events,verbs=create;patch;update
 
 // NamespaceStatusReconciler reports on opted-in Namespaces whether all RoleBindings
 // that BindDefinitions and RestrictedBindDefinitions require there exist.
 type NamespaceStatusReconciler struct {
 	client            client.Client
+	recorder          events.EventRecorder
+	tracer            trace.Tracer
 	includeRestricted bool
 }
 
+// setTracer implements tracerSetter.
+func (r *NamespaceStatusReconciler) setTracer(t trace.Tracer) { r.tracer = t }
+
 // NewNamespaceStatusReconciler creates a NamespaceStatusReconciler. includeRestricted
 // must only be true when the RestrictedBindDefinition CRD is installed.
-func NewNamespaceStatusReconciler(cachedClient client.Client, includeRestricted bool) *NamespaceStatusReconciler {
-	return &NamespaceStatusReconciler{client: cachedClient, includeRestricted: includeRestricted}
+func NewNamespaceStatusReconciler(
+	cachedClient client.Client,
+	recorder events.EventRecorder,
+	includeRestricted bool,
+	opts ...ReconcilerOption,
+) *NamespaceStatusReconciler {
+	r := &NamespaceStatusReconciler{client: cachedClient, recorder: recorder, includeRestricted: includeRestricted}
+	for _, opt := range opts {
+		opt(r)
+	}
+	return r
 }
 
 // SetupWithManager sets up the controller with the Manager.
@@ -72,12 +98,53 @@ func (r *NamespaceStatusReconciler) SetupWithManager(mgr ctrl.Manager, concurren
 			handler.EnqueueRequestsFromMapFunc(roleBindingToNamespace),
 			builder.WithPredicates(predicate.NewPredicateFuncs(isControlledByBindDefinitionKind))).
 		Watches(&authorizationv1alpha1.BindDefinition{},
-			handler.EnqueueRequestsFromMapFunc(r.bindDefinitionToNamespaces))
+			handler.EnqueueRequestsFromMapFunc(r.bindDefinitionToNamespaces),
+			builder.WithPredicates(definitionChangeAffectsNamespacesPredicate()))
 	if r.includeRestricted {
 		b = b.Watches(&authorizationv1alpha1.RestrictedBindDefinition{},
-			handler.EnqueueRequestsFromMapFunc(r.restrictedBindDefinitionToNamespaces))
+			handler.EnqueueRequestsFromMapFunc(r.restrictedBindDefinitionToNamespaces),
+			builder.WithPredicates(definitionChangeAffectsNamespacesPredicate()))
 	}
 	return b.Complete(r)
+}
+
+// definitionStatusSummary holds the definition status fields the namespace condition depends on.
+type definitionStatusSummary struct {
+	observedGeneration  int64
+	needsIntervention   bool
+	hasPolicyViolations bool
+}
+
+func summarizeDefinitionStatus(obj client.Object) definitionStatusSummary {
+	switch def := obj.(type) {
+	case *authorizationv1alpha1.BindDefinition:
+		return definitionStatusSummary{
+			observedGeneration: def.Status.ObservedGeneration,
+			needsIntervention:  definitionNeedsIntervention(def),
+		}
+	case *authorizationv1alpha1.RestrictedBindDefinition:
+		return definitionStatusSummary{
+			observedGeneration:  def.Status.ObservedGeneration,
+			needsIntervention:   definitionNeedsIntervention(def),
+			hasPolicyViolations: len(def.Status.PolicyViolations) > 0,
+		}
+	}
+	return definitionStatusSummary{}
+}
+
+// definitionChangeAffectsNamespacesPredicate drops definition updates that cannot change any namespace's
+// condition, so status-only writes do not fan out to every selected namespace.
+func definitionChangeAffectsNamespacesPredicate() predicate.Predicate {
+	return predicate.Funcs{
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			if e.ObjectOld == nil || e.ObjectNew == nil {
+				return true
+			}
+			return e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration() ||
+				!e.ObjectOld.GetDeletionTimestamp().Equal(e.ObjectNew.GetDeletionTimestamp()) ||
+				summarizeDefinitionStatus(e.ObjectOld) != summarizeDefinitionStatus(e.ObjectNew)
+		},
+	}
 }
 
 // isControlledByBindDefinitionKind filters out RoleBindings the operator does not manage.
@@ -103,6 +170,7 @@ func (r *NamespaceStatusReconciler) bindDefinitionToNamespaces(ctx context.Conte
 	}
 	nsList, err := getNamespacesWithOwnerLabel(ctx, r.client)
 	if err != nil {
+		log.FromContext(ctx).Error(err, "failed to map BindDefinition to namespaces", "bindDefinition", bd.Name)
 		return nil
 	}
 	rbs := bd.Spec.RoleBindings
@@ -119,6 +187,8 @@ func (r *NamespaceStatusReconciler) restrictedBindDefinitionToNamespaces(ctx con
 	}
 	nsList, err := getNamespacesWithOwnerLabel(ctx, r.client)
 	if err != nil {
+		log.FromContext(ctx).Error(err, "failed to map RestrictedBindDefinition to namespaces",
+			"namespace", rbd.Namespace, "name", rbd.Name)
 		return nil
 	}
 	rbs := rbd.Spec.RoleBindings
@@ -128,17 +198,48 @@ func (r *NamespaceStatusReconciler) restrictedBindDefinitionToNamespaces(ctx con
 }
 
 // Reconcile computes the RoleBindings required in the Namespace and reports them in its status.
-func (r *NamespaceStatusReconciler) Reconcile(ctx context.Context, req reconcile.Request) (reconcile.Result, error) {
+func (r *NamespaceStatusReconciler) Reconcile(ctx context.Context, req reconcile.Request) (result reconcile.Result, retErr error) {
+	startTime := time.Now()
 	logger := log.FromContext(ctx)
+
+	if r.tracer != nil {
+		var span trace.Span
+		ctx, span = r.tracer.Start(ctx, "reconcile.NamespaceStatus",
+			trace.WithAttributes(
+				tracing.AttrController.String(metrics.ControllerNamespaceStatus),
+				tracing.AttrResource.String(req.Name),
+				tracing.AttrNamespace.String(req.Name),
+			))
+		defer func() {
+			if retErr != nil {
+				span.RecordError(retErr)
+				span.SetStatus(codes.Error, retErr.Error())
+			}
+			span.End()
+		}()
+	}
+
+	outcome := metrics.ResultSuccess
+	defer func() {
+		metrics.ReconcileDuration.WithLabelValues(metrics.ControllerNamespaceStatus).Observe(time.Since(startTime).Seconds())
+		if retErr != nil {
+			outcome = metrics.ResultError
+			metrics.ReconcileErrors.WithLabelValues(metrics.ControllerNamespaceStatus, metrics.ErrorTypeAPI).Inc()
+		}
+		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerNamespaceStatus, outcome).Inc()
+	}()
 
 	ns := &corev1.Namespace{}
 	if err := r.client.Get(ctx, req.NamespacedName, ns); err != nil {
+		outcome = metrics.ResultSkipped
 		return reconcile.Result{}, client.IgnoreNotFound(err)
 	}
 	if _, ok := ns.Labels[authorizationv1alpha1.LabelKeyOwner]; !ok {
+		outcome = metrics.ResultSkipped
 		return reconcile.Result{}, r.removeCondition(ctx, ns)
 	}
 	if conditions.IsNamespaceTerminating(ns) {
+		outcome = metrics.ResultSkipped
 		return reconcile.Result{}, nil
 	}
 
@@ -151,17 +252,54 @@ func (r *NamespaceStatusReconciler) Reconcile(ctx context.Context, req reconcile
 		return reconcile.Result{}, err
 	}
 	cond := buildRoleBindingsReadyCondition(expected, missing, failed)
-	if err := r.applyConditionIfChanged(ctx, ns, cond); err != nil {
+	changed, err := r.applyConditionIfChanged(ctx, ns, cond)
+	if err != nil {
 		return reconcile.Result{}, err
+	}
+	if changed {
+		r.reportConditionChange(ctx, ns, cond, missing, failed)
 	}
 	logger.V(2).Info("namespace RoleBindings evaluated",
 		"namespace", ns.Name, "reason", cond.Reason,
 		"expectedCount", len(expected), "missingCount", len(missing), "failedCount", len(failed))
 
-	if len(failed) == 0 && len(missing) > 0 {
-		return reconcile.Result{RequeueAfter: namespaceStatusPendingRequeueInterval}, nil
+	switch {
+	case len(failed) > 0:
+		outcome = metrics.ResultDegraded
+	case len(missing) > 0:
+		outcome = metrics.ResultRequeue
+		return reconcile.Result{RequeueAfter: namespaceStatusPendingBackoff(ns)}, nil
 	}
-	return reconcile.Result{}, nil
+	return reconcile.Result{RequeueAfter: namespaceStatusResyncInterval}, nil
+}
+
+// namespaceStatusPendingBackoff doubles the recheck interval for every minute the namespace has been pending.
+func namespaceStatusPendingBackoff(ns *corev1.Namespace) time.Duration {
+	cond := conditions.Get(conditions.NewNamespaceWrapper(ns), authorizationv1alpha1.RoleBindingsReadyCondition)
+	if cond == nil {
+		return namespaceStatusPendingRequeueBase
+	}
+	doublings := int(max(time.Since(cond.LastTransitionTime.Time), 0) / time.Minute)
+	if doublings >= 5 {
+		return namespaceStatusPendingRequeueMax
+	}
+	return min(namespaceStatusPendingRequeueBase<<doublings, namespaceStatusPendingRequeueMax)
+}
+
+// reportConditionChange records an event on the namespace and logs which bindings or definitions are involved.
+func (r *NamespaceStatusReconciler) reportConditionChange(
+	ctx context.Context, ns *corev1.Namespace, cond *metav1.Condition, missing, failed []string,
+) {
+	eventType := corev1.EventTypeNormal
+	if cond.Reason == string(authorizationv1alpha1.RoleBindingsFailedReason) {
+		eventType = corev1.EventTypeWarning
+	}
+	if r.recorder != nil {
+		r.recorder.Eventf(ns, nil, eventType, cond.Reason, authorizationv1alpha1.EventActionReconcile, "%s", cond.Message)
+	}
+	log.FromContext(ctx).Info("namespace RoleBindings condition changed",
+		"namespace", ns.Name, "status", cond.Status, "reason", cond.Reason,
+		"missingRoleBindings", summarizeNames(missing), "failedDefinitions", summarizeNames(failed))
 }
 
 func (r *NamespaceStatusReconciler) expectedRoleBindings(ctx context.Context, ns *corev1.Namespace) (
@@ -180,7 +318,7 @@ func (r *NamespaceStatusReconciler) expectedRoleBindings(ctx context.Context, ns
 		}
 		upToDate := bd.Status.ObservedGeneration == bd.Generation
 		if expandNamespaceBindings(bd, bd.Spec.TargetName, upToDate, bd.Spec.RoleBindings, ns, expected) &&
-			conditions.IsStalled(bd) {
+			definitionNeedsIntervention(bd) {
 			failed = append(failed, "BindDefinition/"+bd.Name)
 		}
 	}
@@ -199,11 +337,21 @@ func (r *NamespaceStatusReconciler) expectedRoleBindings(ctx context.Context, ns
 		}
 		upToDate := rbd.Status.ObservedGeneration == rbd.Generation
 		if expandNamespaceBindings(rbd, rbd.Spec.TargetName, upToDate, rbd.Spec.RoleBindings, ns, expected) &&
-			(len(rbd.Status.PolicyViolations) > 0 || conditions.IsStalled(rbd)) {
+			(len(rbd.Status.PolicyViolations) > 0 || definitionNeedsIntervention(rbd)) {
 			failed = append(failed, "RestrictedBindDefinition/"+rbd.Namespace+"/"+rbd.Name)
 		}
 	}
 	return expected, failed, nil
+}
+
+// definitionNeedsIntervention reports a stall that does not resolve on its own; missing roles may still be created.
+func definitionNeedsIntervention(def conditions.Getter) bool {
+	if !conditions.IsStalled(def) {
+		return false
+	}
+	roleRefs := conditions.Get(def, authorizationv1alpha1.RoleRefValidCondition)
+	return roleRefs == nil || roleRefs.Status != metav1.ConditionFalse ||
+		roleRefs.Reason != string(authorizationv1alpha1.RoleRefInvalidReason)
 }
 
 func (r *NamespaceStatusReconciler) unsatisfiedRoleBindings(ctx context.Context, nsName string, expected map[string]expectedRoleBinding) ([]string, error) {
@@ -258,23 +406,23 @@ func (r *NamespaceStatusReconciler) roleExists(ctx context.Context, nsName strin
 	return true, nil
 }
 
-func (r *NamespaceStatusReconciler) applyConditionIfChanged(ctx context.Context, ns *corev1.Namespace, cond *metav1.Condition) error {
+func (r *NamespaceStatusReconciler) applyConditionIfChanged(ctx context.Context, ns *corev1.Namespace, cond *metav1.Condition) (bool, error) {
 	nsSetter := conditions.NewNamespaceWrapper(ns)
 	if current := conditions.Get(nsSetter, authorizationv1alpha1.RoleBindingsReadyCondition); current != nil &&
 		current.Status == cond.Status && current.Reason == cond.Reason && current.Message == cond.Message {
-		return nil
+		return false, nil
 	}
 	conditions.Set(nsSetter, cond)
 
 	condAC := extractNamespaceCondition(ns, authorizationv1alpha1.RoleBindingsReadyCondition)
 	if condAC == nil {
-		return nil
+		return false, nil
 	}
 	ac := corev1ac.Namespace(ns.Name).WithStatus(corev1ac.NamespaceStatus().WithConditions(condAC))
 	if err := libraryssa.ApplyStatus(ctx, r.client, ac, namespaceStatusFieldOwner); err != nil {
-		return fmt.Errorf("apply Namespace %s status: %w", ns.Name, err)
+		return false, fmt.Errorf("apply Namespace %s status: %w", ns.Name, err)
 	}
-	return nil
+	return true, nil
 }
 
 // removeCondition drops the condition by applying a status without it under our field manager.
@@ -286,10 +434,12 @@ func (r *NamespaceStatusReconciler) removeCondition(ctx context.Context, ns *cor
 	if err := libraryssa.ApplyStatus(ctx, r.client, ac, namespaceStatusFieldOwner); err != nil {
 		return fmt.Errorf("remove condition from Namespace %s: %w", ns.Name, err)
 	}
+	log.FromContext(ctx).Info("namespace RoleBindings condition removed", "namespace", ns.Name)
 	return nil
 }
 
 // buildRoleBindingsReadyCondition evaluates Failed, Pending, NotRequired and Reconciled in that order.
+// Messages carry counts only; names are logged because tenants choose restricted definition names.
 func buildRoleBindingsReadyCondition(expected map[string]expectedRoleBinding, missing, failed []string) *metav1.Condition {
 	cond := &metav1.Condition{
 		Type:   string(authorizationv1alpha1.RoleBindingsReadyCondition),
@@ -298,10 +448,10 @@ func buildRoleBindingsReadyCondition(expected map[string]expectedRoleBinding, mi
 	switch {
 	case len(failed) > 0:
 		cond.Reason = string(authorizationv1alpha1.RoleBindingsFailedReason)
-		cond.Message = fmt.Sprintf(string(authorizationv1alpha1.RoleBindingsFailedMessage), summarizeNames(failed))
+		cond.Message = fmt.Sprintf(string(authorizationv1alpha1.RoleBindingsFailedMessage), len(failed))
 	case len(missing) > 0:
 		cond.Reason = string(authorizationv1alpha1.RoleBindingsPendingReason)
-		cond.Message = fmt.Sprintf(string(authorizationv1alpha1.RoleBindingsPendingMessage), summarizeNames(missing))
+		cond.Message = fmt.Sprintf(string(authorizationv1alpha1.RoleBindingsPendingMessage), len(missing), len(expected))
 	case len(expected) == 0:
 		cond.Status = metav1.ConditionTrue
 		cond.Reason = string(authorizationv1alpha1.RoleBindingsNotRequiredReason)
@@ -316,37 +466,53 @@ func buildRoleBindingsReadyCondition(expected map[string]expectedRoleBinding, mi
 
 func summarizeNames(names []string) string {
 	sorted := slices.Sorted(slices.Values(names))
-	if len(sorted) <= maxNamesInNamespaceConditionMessage {
+	if len(sorted) <= maxNamesInNamespaceStatusLog {
 		return strings.Join(sorted, ", ")
 	}
 	return fmt.Sprintf("%s, ... +%d more",
-		strings.Join(sorted[:maxNamesInNamespaceConditionMessage], ", "),
-		len(sorted)-maxNamesInNamespaceConditionMessage)
+		strings.Join(sorted[:maxNamesInNamespaceStatusLog], ", "),
+		len(sorted)-maxNamesInNamespaceStatusLog)
 }
 
-// namespaceBindingsSelectNamespace reports whether any binding currently targets ns, mirroring the controllers' resolve logic.
-func namespaceBindingsSelectNamespace(bindings []authorizationv1alpha1.NamespaceBinding, ns *corev1.Namespace) bool {
+// compiledNamespaceBinding holds the parsed targeting of a NamespaceBinding, mirroring the controllers' resolve logic.
+type compiledNamespaceBinding struct {
+	namespace string
+	selectors []labels.Selector
+}
+
+// compileNamespaceBinding parses a binding once; bindings without role refs or with invalid selectors select nothing.
+func compileNamespaceBinding(b authorizationv1alpha1.NamespaceBinding) (compiledNamespaceBinding, bool) {
+	if len(b.ClusterRoleRefs) == 0 && len(b.RoleRefs) == 0 {
+		return compiledNamespaceBinding{}, false
+	}
+	selectors, err := b.Selectors()
+	if err != nil {
+		return compiledNamespaceBinding{}, false
+	}
+	return compiledNamespaceBinding{namespace: b.Namespace, selectors: selectors}, true
+}
+
+func (c compiledNamespaceBinding) selects(ns *corev1.Namespace) bool {
+	if c.namespace != "" {
+		return c.namespace == ns.Name
+	}
+	set := labels.Set(ns.Labels)
+	return slices.ContainsFunc(c.selectors, func(s labels.Selector) bool { return s.Matches(set) })
+}
+
+func compileNamespaceBindings(bindings []authorizationv1alpha1.NamespaceBinding) []compiledNamespaceBinding {
+	compiled := make([]compiledNamespaceBinding, 0, len(bindings))
 	for _, b := range bindings {
-		if len(b.ClusterRoleRefs) == 0 && len(b.RoleRefs) == 0 {
-			continue
-		}
-		if b.Namespace != "" {
-			if b.Namespace == ns.Name {
-				return true
-			}
-			continue
-		}
-		for i := range b.NamespaceSelector {
-			selector, err := metav1.LabelSelectorAsSelector(&b.NamespaceSelector[i])
-			if err != nil {
-				continue
-			}
-			if selector.Matches(labels.Set(ns.Labels)) {
-				return true
-			}
+		if c, ok := compileNamespaceBinding(b); ok {
+			compiled = append(compiled, c)
 		}
 	}
-	return false
+	return compiled
+}
+
+// namespaceBindingsSelectNamespace reports whether any binding currently targets ns.
+func namespaceBindingsSelectNamespace(bindings []authorizationv1alpha1.NamespaceBinding, ns *corev1.Namespace) bool {
+	return slices.ContainsFunc(compileNamespaceBindings(bindings), func(c compiledNamespaceBinding) bool { return c.selects(ns) })
 }
 
 // getNamespacesWithOwnerLabel returns a list of namespaces that have the t-caas.telekom.com/owner label set.
@@ -360,10 +526,12 @@ func getNamespacesWithOwnerLabel(ctx context.Context, c client.Client) (*corev1.
 
 // filterNamespacesByBindings returns a list of namespaces that are selected by at least one of the given bindings.
 func filterNamespacesByBindings(nsList *corev1.NamespaceList, bindings []authorizationv1alpha1.NamespaceBinding) *corev1.NamespaceList {
+	compiled := compileNamespaceBindings(bindings)
 	var filtered corev1.NamespaceList
-	for _, ns := range nsList.Items {
-		if namespaceBindingsSelectNamespace(bindings, &ns) {
-			filtered.Items = append(filtered.Items, ns)
+	for i := range nsList.Items {
+		ns := &nsList.Items[i]
+		if slices.ContainsFunc(compiled, func(c compiledNamespaceBinding) bool { return c.selects(ns) }) {
+			filtered.Items = append(filtered.Items, *ns)
 		}
 	}
 	return &filtered
@@ -386,10 +554,6 @@ type expectedRoleBinding struct {
 	OwnerUpToDate bool          // owner's status.observedGeneration == generation
 }
 
-func namespaceBindingSelectsNamespace(b authorizationv1alpha1.NamespaceBinding, ns *corev1.Namespace) bool {
-	return namespaceBindingsSelectNamespace([]authorizationv1alpha1.NamespaceBinding{b}, ns)
-}
-
 // expandNamespaceBindings adds the RoleBindings that bindings produce in ns and reports whether any were added.
 func expandNamespaceBindings(owner client.Object, targetName string, upToDate bool,
 	bindings []authorizationv1alpha1.NamespaceBinding, ns *corev1.Namespace,
@@ -407,7 +571,7 @@ func expandNamespaceBindings(owner client.Object, targetName string, upToDate bo
 		added = true
 	}
 	for _, b := range bindings {
-		if !namespaceBindingSelectsNamespace(b, ns) {
+		if c, ok := compileNamespaceBinding(b); !ok || !c.selects(ns) {
 			continue
 		}
 		for _, ref := range b.ClusterRoleRefs {

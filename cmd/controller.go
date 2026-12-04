@@ -294,7 +294,10 @@ and their status is kept up to date.`,
 		if namespaceStatusConcurrency > 0 {
 			setupLog.Info("creating NamespaceStatus reconciler", "concurrency", namespaceStatusConcurrency)
 			namespaceStatusController := authorizationcontroller.NewNamespaceStatusReconciler(
-				mgr.GetClient(), includeRestricted)
+				mgr.GetClient(),
+				mgr.GetEventRecorder("NamespaceStatusReconciler"),
+				includeRestricted,
+				reconcilerOpts...)
 			if err := namespaceStatusController.SetupWithManager(mgr, namespaceStatusConcurrency); err != nil {
 				return fmt.Errorf("unable to setup controller NamespaceStatus with manager: %w", err)
 			}
