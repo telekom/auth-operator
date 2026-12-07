@@ -294,6 +294,12 @@ the `t-caas.telekom.com/owner` label. Removing the label removes the condition;
 other namespace conditions are kept. Terminating namespaces keep their last
 value. Disable it with `--namespacestatus-concurrency=0`.
 
+The condition covers the RoleBindings that definitions select for the
+namespace's current labels. It does not validate the ownership label shape
+(see [namespace ownership](api-reference/namespace-ownership.md)): without
+namespace admission, a namespace with `owner: tenant` but no `tenant` label
+reports only the bindings its labels select and updates once the label is added.
+
 ### AuthOperatorRoleBindingsReady
 
 | Status | Reason | Message |
@@ -330,6 +336,15 @@ kubectl events -n default --for namespace/<name>
 **Purpose**: Lets GitOps tools wait until tenant permissions exist before
 applying namespaced resources, e.g. a Flux Kustomization `healthCheckExprs`
 entry on `v1/Namespace` that a dependent Kustomization `dependsOn`.
+
+**Relation to `authorizeBeforeBinding`**: The
+[authorization bridge](operator-guide.md#authorization-before-binding) closes
+the same gap inside a single apply, but it needs an API-server authorization
+webhook, covers only opted-in BindDefinition entries and no
+RestrictedBindDefinitions. This condition needs no API-server configuration
+and covers every selecting definition, at the cost of a separate, dependent
+apply step. Bridged entries still produce RoleBindings, so they are counted
+here as usual.
 
 **Disabling or rolling back**: Once the controller no longer runs, nothing
 updates or removes the condition, so a stale `True` would still pass a gate.

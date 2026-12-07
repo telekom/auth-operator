@@ -90,7 +90,7 @@ The `controller` label is one of `RoleDefinition`, `BindDefinition`,
 `RestrictedBindDefinition`, `RestrictedRoleDefinition` and `NamespaceStatus`.
 For `NamespaceStatus`, `result` is `requeue` while a namespace is Pending,
 `degraded` while it is Failed and `skipped` for namespaces without the owner
-label.
+label, terminating namespaces and deleted namespaces.
 
 ### RBAC Resource Operations
 

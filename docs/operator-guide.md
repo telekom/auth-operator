@@ -353,7 +353,11 @@ must match when the Secret request is authorized. Grant namespace creation
 separately and carefully: this bridge does not confer it, and Kubernetes RBAC
 cannot constrain a `create namespaces` grant by `resourceNames`. A
 unordered GitOps execution does not guarantee the
-namespace is visible before the Secret is checked.
+namespace is visible before the Secret is checked. Where the API server cannot
+be configured, or for RestrictedBindDefinitions, gate the dependent apply on
+the namespace's
+[`AuthOperatorRoleBindingsReady` condition](condition-lifecycle.md#authoperatorrolebindingsready)
+instead.
 
 The API server needs an `AuthorizationConfiguration` (Kubernetes 1.32+;
 earlier versions require checking version-specific support) with **Node,
