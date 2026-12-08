@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 )
 
@@ -37,4 +38,34 @@ func TestControllerDeploymentNamespaceStatusConcurrencyRendering(t *testing.T) {
 	assertContains(t, helmTemplate(t), "--namespacestatus-concurrency=1")
 	assertContains(t, helmTemplate(t, "--set", "controller.namespaceStatusConcurrency=0"), "--namespacestatus-concurrency=0")
 	assertHelmTemplateFails(t, "minimum", "--set", "controller.namespaceStatusConcurrency=-1")
+}
+
+// TestControllerDeploymentNamespaceStatusConcurrencyReuseValues renders the chart as `helm upgrade --reuse-values`
+// does from a release without the key; an empty flag value would crash-loop the controller.
+func TestControllerDeploymentNamespaceStatusConcurrencyReuseValues(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skipf("helm not installed: %v", err)
+	}
+	chartCopy := filepath.Join(t.TempDir(), "auth-operator")
+	if err := os.CopyFS(chartCopy, os.DirFS(".")); err != nil {
+		t.Fatalf("copy chart: %v", err)
+	}
+	previousValues, err := os.ReadFile("testdata/values-before-creator-tracking.yaml")
+	if err != nil {
+		t.Fatalf("read previous values: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(chartCopy, "values.yaml"), previousValues, 0o600); err != nil {
+		t.Fatalf("replace copied values.yaml: %v", err)
+	}
+	render := func(args ...string) string {
+		allArgs := append([]string{"template", "auth-operator", chartCopy, "--namespace", "auth-operator-system"}, args...)
+		out, err := exec.CommandContext(t.Context(), "helm", allArgs...).CombinedOutput() // #nosec G204
+		if err != nil {
+			t.Fatalf("helm template failed: %v\n%s", err, out)
+		}
+		return string(out)
+	}
+
+	assertNotContains(t, render(), "--namespacestatus-concurrency")
+	assertContains(t, render("--set", "controller.namespaceStatusConcurrency=0"), "--namespacestatus-concurrency=0")
 }
