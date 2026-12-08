@@ -548,6 +548,7 @@ Runs in: `controller`.
 | Level | Message | Keys |
 |-------|---------|------|
 | error | `failed to map BindDefinition to namespaces` | `bindDefinition` |
+| error | `failed to map ClusterRole to namespaces` | `clusterRole` |
 | error | `failed to map RestrictedBindDefinition to namespaces` | `namespace`, `name` |
 | V(0) | `namespace RoleBindings condition changed` | `namespace`, `status`, `reason`, `missingRoleBindings`, `failedDefinitions` |
 | V(0) | `namespace RoleBindings condition removed` | `namespace` |

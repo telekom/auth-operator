@@ -153,7 +153,14 @@ var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"
 			HaveField("Operation", metav1.ManagedFieldsOperationApply),
 		)))
 
+		// Must finish well before the 10-minute resync, so it proves the ClusterRole watch.
+		By("returning to Pending when the ClusterRole is deleted")
+		Expect(k8sClient.Delete(ctx, role)).To(Succeed())
+		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(
+			haveReason(corev1.ConditionFalse, authorizationv1alpha1.RoleBindingsPendingReason))
+
 		By("reporting NotRequired after the namespace stops matching the selector")
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ns), current)).To(Succeed())
 		patch := client.MergeFrom(current.DeepCopy())
 		delete(current.Labels, selectorKey)
 		Expect(k8sClient.Patch(ctx, current, patch)).To(Succeed())

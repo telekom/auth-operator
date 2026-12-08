@@ -95,8 +95,14 @@ func (r *NamespaceStatusReconciler) SetupWithManager(mgr ctrl.Manager, concurren
 		// Reuse the label/phase predicate so our own status writes don't retrigger us.
 		For(&corev1.Namespace{}, builder.WithPredicates(namespaceLabelOrPhaseChangePredicate())).
 		Watches(&rbacv1.RoleBinding{},
-			handler.EnqueueRequestsFromMapFunc(roleBindingToNamespace),
+			handler.EnqueueRequestsFromMapFunc(objectNamespaceToRequest),
 			builder.WithPredicates(predicate.NewPredicateFuncs(isControlledByBindDefinitionKind))).
+		Watches(&rbacv1.Role{},
+			handler.EnqueueRequestsFromMapFunc(objectNamespaceToRequest),
+			builder.WithPredicates(roleExistenceChangedPredicate())).
+		Watches(&rbacv1.ClusterRole{},
+			handler.EnqueueRequestsFromMapFunc(r.clusterRoleToNamespaces),
+			builder.WithPredicates(roleExistenceChangedPredicate())).
 		Watches(&authorizationv1alpha1.BindDefinition{},
 			handler.EnqueueRequestsFromMapFunc(r.bindDefinitionToNamespaces),
 			builder.WithPredicates(definitionChangeAffectsNamespacesPredicate()))
@@ -157,9 +163,57 @@ func isControlledByBindDefinitionKind(obj client.Object) bool {
 		owner.Kind == authorizationv1alpha1.RestrictedBindDefinitionKind
 }
 
-// roleBindingToNamespace enqueues the namespace of a created, updated or deleted RoleBinding.
-func roleBindingToNamespace(_ context.Context, obj client.Object) []reconcile.Request {
+// roleExistenceChangedPredicate passes role creations and deletions; readiness only depends on a role existing.
+func roleExistenceChangedPredicate() predicate.Predicate {
+	return predicate.Funcs{
+		UpdateFunc:  func(event.UpdateEvent) bool { return false },
+		GenericFunc: func(event.GenericEvent) bool { return false },
+	}
+}
+
+// objectNamespaceToRequest enqueues the namespace of a namespaced object such as a RoleBinding or Role.
+func objectNamespaceToRequest(_ context.Context, obj client.Object) []reconcile.Request {
 	return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: obj.GetNamespace()}}}
+}
+
+// clusterRoleToNamespaces enqueues the opted-in namespaces selected by bindings that reference the ClusterRole.
+func (r *NamespaceStatusReconciler) clusterRoleToNamespaces(ctx context.Context, obj client.Object) []reconcile.Request {
+	logger := log.FromContext(ctx)
+	referencing := func(bindings []authorizationv1alpha1.NamespaceBinding) []authorizationv1alpha1.NamespaceBinding {
+		return slices.DeleteFunc(slices.Clone(bindings), func(b authorizationv1alpha1.NamespaceBinding) bool {
+			return !slices.Contains(b.ClusterRoleRefs, obj.GetName())
+		})
+	}
+
+	var bindings []authorizationv1alpha1.NamespaceBinding
+	bdList := &authorizationv1alpha1.BindDefinitionList{}
+	if err := r.client.List(ctx, bdList); err != nil {
+		logger.Error(err, "failed to map ClusterRole to namespaces", "clusterRole", obj.GetName())
+		return nil
+	}
+	for i := range bdList.Items {
+		bindings = append(bindings, referencing(bdList.Items[i].Spec.RoleBindings)...)
+	}
+	if r.includeRestricted {
+		rbdList := &authorizationv1alpha1.RestrictedBindDefinitionList{}
+		if err := r.client.List(ctx, rbdList); err != nil {
+			logger.Error(err, "failed to map ClusterRole to namespaces", "clusterRole", obj.GetName())
+			return nil
+		}
+		for i := range rbdList.Items {
+			bindings = append(bindings, referencing(rbdList.Items[i].Spec.RoleBindings)...)
+		}
+	}
+	if len(bindings) == 0 {
+		return nil
+	}
+
+	nsList, err := getNamespacesWithOwnerLabel(ctx, r.client)
+	if err != nil {
+		logger.Error(err, "failed to map ClusterRole to namespaces", "clusterRole", obj.GetName())
+		return nil
+	}
+	return toReconcileRequests(filterNamespacesByBindings(nsList, bindings))
 }
 
 // bindDefinitionToNamespaces enqueues the opted-in namespaces a BindDefinition selects.
