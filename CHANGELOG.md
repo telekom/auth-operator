@@ -49,7 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   definition selects the namespace (`AuthOperatorRoleBindingsNotRequired`). It
   is `False` with `AuthOperatorRoleBindingsPending` while bindings or roles are
   still being created, and with `AuthOperatorRoleBindingsFailed` when an owning
-  definition is stalled (other than by missing roles) or violates its
+  definition is stalled (other than by `missing-role-policy: error`) or violates its
   RBACPolicy. Messages carry counts only; the controller logs the names.
   Pending namespaces are rechecked with backoff (10 s to 5 minutes), settled
   ones every 10 minutes. GitOps tools can gate
@@ -67,6 +67,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A BindDefinition blocked by `missing-role-policy: error` reports `Stalled`
+  with reason `MissingRoleRefs` instead of `Error`.
 - `auth-operator` reports command errors (for example a missing kubeconfig)
   as an error log line, `command failed`, instead of cobra's `Error:` text
   and usage.

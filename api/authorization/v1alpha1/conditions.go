@@ -43,12 +43,16 @@ const (
 const (
 	// StalledReasonError indicates an error occurred during reconciliation.
 	StalledReasonError AuthZConditionReason = "Error"
+	// StalledReasonMissingRoleRefs indicates missing-role-policy=error blocks reconciliation until the roles exist.
+	StalledReasonMissingRoleRefs AuthZConditionReason = "MissingRoleRefs"
 )
 
 // Stalled condition messages.
 const (
 	// StalledMessageError is the message format when an error occurred.
 	StalledMessageError AuthZConditionMessage = "Error during reconciliation: %s"
+	// StalledMessageMissingRoleRefs is the message when missing-role-policy=error blocks reconciliation.
+	StalledMessageMissingRoleRefs AuthZConditionMessage = "Referenced roles are missing and missing-role-policy is error: %s"
 )
 
 // Finalizer-related condition constants.
