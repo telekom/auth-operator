@@ -81,6 +81,7 @@ encountered a persistent error; **absent** when healthy.
 | Status | Reason | Meaning |
 |--------|--------|---------|
 | `True` | `Error` | A reconciliation error occurred |
+| `True` | `MissingRoleRefs` | BindDefinition only: `missing-role-policy: error` blocks reconciliation until the referenced roles exist |
 | *(deleted)* | — | Reconciliation succeeded or progressing |
 
 **Lifecycle**: Set via `MarkStalled()` on unrecoverable errors. Deleted when
@@ -225,8 +226,9 @@ Reports whether all referenced ClusterRoles and Roles exist in the cluster.
 **Behavior**: When `False` and the `missing-role-policy` annotation is `warn`
 (the default), the operator still creates bindings but marks the resource as
 not fully healthy. This allows partial progress while surfacing the missing
-dependency. When the policy is set to `error`, reconciliation is blocked and
-no bindings are created until the missing roles are resolved. When the policy
+dependency. When the policy is set to `error`, reconciliation is blocked,
+no bindings are created until the missing roles are resolved, and a
+BindDefinition reports `Stalled` with reason `MissingRoleRefs`. When the policy
 is set to `ignore`, validation is skipped entirely and the condition is set
 to `Unknown`.
 
@@ -312,9 +314,9 @@ reports only the bindings its labels select and updates once the label is added.
 Reasons are evaluated in the order above. **Failed** means an owning
 BindDefinition or RestrictedBindDefinition is `Stalled`, or a
 RestrictedBindDefinition reports policy violations; it needs human action.
-A definition that is `Stalled` only because referenced roles do not exist yet
-(`RoleRefsValid=False`, reason `RoleRefNotFound`) counts as **Pending**, since
-the roles can still be created. **Pending** means a required RoleBinding is
+A BindDefinition that is `Stalled` with reason `MissingRoleRefs`
+(`missing-role-policy: error` while referenced roles do not exist yet) counts
+as **Pending**, since the roles can still be created. **Pending** means a required RoleBinding is
 missing, has the wrong roleRef or owner, its owner has not observed its latest
 generation, or the referenced Role/ClusterRole does not exist yet; it resolves
 on its own. Pending namespaces are rechecked after 10 s, doubling for every

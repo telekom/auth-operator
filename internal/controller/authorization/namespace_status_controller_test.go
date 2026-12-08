@@ -643,12 +643,13 @@ func TestDefinitionNeedsIntervention(t *testing.T) {
 	t.Parallel()
 
 	stalled := metav1.Condition{Type: "Stalled", Status: metav1.ConditionTrue, Reason: "Error"}
+	stalledOnMissingRoles := metav1.Condition{
+		Type: "Stalled", Status: metav1.ConditionTrue, Reason: string(authorizationv1alpha1.StalledReasonMissingRoleRefs),
+	}
 	roleRefsMissing := metav1.Condition{
 		Type: string(authorizationv1alpha1.RoleRefValidCondition), Status: metav1.ConditionFalse,
 		Reason: string(authorizationv1alpha1.RoleRefInvalidReason),
 	}
-	targetNamespaceMissing := roleRefsMissing
-	targetNamespaceMissing.Reason = string(authorizationv1alpha1.TargetNamespaceNotFoundReason)
 
 	tests := []struct {
 		name       string
@@ -656,9 +657,10 @@ func TestDefinitionNeedsIntervention(t *testing.T) {
 		want       bool
 	}{
 		{name: "not stalled", conditions: []metav1.Condition{roleRefsMissing}},
-		{name: "stalled for another reason", conditions: []metav1.Condition{stalled}, want: true},
-		{name: "stalled because referenced roles do not exist yet", conditions: []metav1.Condition{stalled, roleRefsMissing}},
-		{name: "stalled with RoleRefsValid false for another reason", conditions: []metav1.Condition{stalled, targetNamespaceMissing}, want: true},
+		{name: "stalled with an error", conditions: []metav1.Condition{stalled}, want: true},
+		{name: "stalled by missing-role-policy=error", conditions: []metav1.Condition{stalledOnMissingRoles, roleRefsMissing}},
+		// With missing-role-policy=warn, RoleRefsValid=False stays set when a later step fails.
+		{name: "stalled with an error while roles are missing", conditions: []metav1.Condition{stalled, roleRefsMissing}, want: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -767,7 +769,10 @@ func TestNamespaceStatusReconcileStalledOnMissingRolesIsPending(t *testing.T) {
 
 	bd := nsStatusTestBindDefinition()
 	bd.Status.Conditions = []metav1.Condition{
-		{Type: "Stalled", Status: metav1.ConditionTrue, Reason: "Error", LastTransitionTime: metav1.Now()},
+		{
+			Type: "Stalled", Status: metav1.ConditionTrue,
+			Reason: string(authorizationv1alpha1.StalledReasonMissingRoleRefs), LastTransitionTime: metav1.Now(),
+		},
 		{
 			Type: string(authorizationv1alpha1.RoleRefValidCondition), Status: metav1.ConditionFalse,
 			Reason: string(authorizationv1alpha1.RoleRefInvalidReason), LastTransitionTime: metav1.Now(),

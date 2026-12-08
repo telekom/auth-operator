@@ -344,14 +344,12 @@ func (r *NamespaceStatusReconciler) expectedRoleBindings(ctx context.Context, ns
 	return expected, failed, nil
 }
 
-// definitionNeedsIntervention reports a stall that does not resolve on its own; missing roles may still be created.
+// definitionNeedsIntervention reports a stall that does not resolve on its own. Only a BindDefinition stalled by
+// missing-role-policy=error recovers once the roles are created; RestrictedBindDefinitions never stall for that.
 func definitionNeedsIntervention(def conditions.Getter) bool {
-	if !conditions.IsStalled(def) {
-		return false
-	}
-	roleRefs := conditions.Get(def, authorizationv1alpha1.RoleRefValidCondition)
-	return roleRefs == nil || roleRefs.Status != metav1.ConditionFalse ||
-		roleRefs.Reason != string(authorizationv1alpha1.RoleRefInvalidReason)
+	stalled := conditions.Get(def, conditions.StalledConditionType)
+	return stalled != nil && stalled.Status == metav1.ConditionTrue &&
+		stalled.Reason != string(authorizationv1alpha1.StalledReasonMissingRoleRefs)
 }
 
 func (r *NamespaceStatusReconciler) unsatisfiedRoleBindings(ctx context.Context, nsName string, expected map[string]expectedRoleBinding) ([]string, error) {
