@@ -35,7 +35,10 @@ spec:
         - --rbacpolicy-concurrency={{ .Values.controller.rbacPolicyConcurrency }}
         - --restrictedbinddefinition-concurrency={{ .Values.controller.restrictedBindDefinitionConcurrency }}
         - --restrictedroledefinition-concurrency={{ .Values.controller.restrictedRoleDefinitionConcurrency }}
+        {{- /* Missing under helm upgrade --reuse-values from older releases: keep the CLI default, but render an explicit 0. */}}
+        {{- if hasKey .Values.controller "namespaceStatusConcurrency" }}
         - --namespacestatus-concurrency={{ .Values.controller.namespaceStatusConcurrency }}
+        {{- end }}
         - --tracker-sync-interval={{ .Values.controller.tracker.syncInterval }}
         - --tracker-resync-interval={{ .Values.controller.tracker.resyncInterval }}
         {{- if kindIs "string" .Values.global.logLevel }}

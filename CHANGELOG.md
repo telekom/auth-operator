@@ -62,7 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `controller="NamespaceStatus"` in the reconcile metrics. The new
   `--namespacestatus-concurrency` flag (Helm:
   `controller.namespaceStatusConcurrency`, default `1`, `0` disables) controls
-  the reconciler.
+  the reconciler; `helm upgrade --reuse-values` from older releases omits it
+  and keeps the default.
 
 ### Changed
 
