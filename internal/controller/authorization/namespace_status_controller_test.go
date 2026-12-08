@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/events"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -67,7 +68,8 @@ func nsStatusTestRoleBinding(owner metav1.OwnerReference) *rbacv1.RoleBinding {
 			Namespace:       nsStatusTestNamespace,
 			OwnerReferences: []metav1.OwnerReference{owner},
 		},
-		RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "edit"},
+		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "edit"},
+		Subjects: []rbacv1.Subject{{Kind: rbacv1.UserKind, Name: "alice", APIGroup: rbacv1.GroupName}},
 	}
 }
 
@@ -117,6 +119,39 @@ func TestNamespaceStatusReconcile(t *testing.T) {
 
 	outdatedBD := nsStatusTestBindDefinition()
 	outdatedBD.Generation = 2
+
+	withoutSubjects := nsStatusTestRoleBinding(ownedBy)
+	withoutSubjects.Subjects = nil
+	driftedSubjects := nsStatusTestRoleBinding(ownedBy)
+	driftedSubjects.Subjects = []rbacv1.Subject{{Kind: rbacv1.UserKind, Name: "bob", APIGroup: rbacv1.GroupName}}
+	// The API server defaults the User API group; extra subjects and ordering do not matter.
+	extraSubjects := nsStatusTestRoleBinding(ownedBy)
+	extraSubjects.Subjects = []rbacv1.Subject{
+		{Kind: rbacv1.GroupKind, Name: "auditors", APIGroup: rbacv1.GroupName},
+		{Kind: rbacv1.UserKind, Name: "alice"},
+	}
+
+	// The RestrictedBindDefinition controller leaves skipped ServiceAccounts out of the RoleBinding.
+	skippedSARBD := &authorizationv1alpha1.RestrictedBindDefinition{
+		ObjectMeta: metav1.ObjectMeta{Name: "tenant-rbd", Namespace: "policy-ns", UID: types.UID("rbd-uid"), Generation: 1},
+		Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+			TargetName: "restricted",
+			Subjects: []rbacv1.Subject{
+				{Kind: rbacv1.UserKind, Name: "alice", APIGroup: rbacv1.GroupName},
+				{Kind: rbacv1.ServiceAccountKind, Name: "flux", Namespace: "flux-system"},
+			},
+			RoleBindings: []authorizationv1alpha1.NamespaceBinding{{ClusterRoleRefs: []string{"edit"}, Namespace: nsStatusTestNamespace}},
+		},
+		Status: authorizationv1alpha1.RestrictedBindDefinitionStatus{
+			ObservedGeneration:     1,
+			SkippedServiceAccounts: []string{"flux-system/flux: auto-create disabled"},
+		},
+	}
+	skippedSARoleBinding := nsStatusTestRoleBinding(metav1.OwnerReference{
+		APIVersion: authorizationv1alpha1.GroupVersion.String(), Kind: authorizationv1alpha1.RestrictedBindDefinitionKind,
+		Name: "tenant-rbd", UID: "rbd-uid", Controller: ptr.To(true),
+	})
+	skippedSARoleBinding.Name = helpers.BuildBindingName("restricted", "edit")
 
 	violatingRBD := &authorizationv1alpha1.RestrictedBindDefinition{
 		ObjectMeta: metav1.ObjectMeta{Name: "tenant-rbd", Namespace: "policy-ns", UID: types.UID("rbd-uid")},
@@ -187,6 +222,42 @@ func TestNamespaceStatusReconcile(t *testing.T) {
 			},
 			wantStatus: metav1.ConditionTrue,
 			wantReason: authorizationv1alpha1.RoleBindingsReconciledReason,
+		},
+		{
+			name: "RoleBinding without subjects",
+			objs: []client.Object{
+				nsStatusTestNamespaceObj(true), nsStatusTestBindDefinition(), withoutSubjects, nsStatusTestClusterRole(),
+			},
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  authorizationv1alpha1.RoleBindingsPendingReason,
+			wantRequeue: true,
+		},
+		{
+			name: "RoleBinding subjects drifted",
+			objs: []client.Object{
+				nsStatusTestNamespaceObj(true), nsStatusTestBindDefinition(), driftedSubjects, nsStatusTestClusterRole(),
+			},
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  authorizationv1alpha1.RoleBindingsPendingReason,
+			wantRequeue: true,
+		},
+		{
+			name: "RoleBinding with extra subjects in another order",
+			objs: []client.Object{
+				nsStatusTestNamespaceObj(true), nsStatusTestBindDefinition(), extraSubjects, nsStatusTestClusterRole(),
+			},
+			wantStatus: metav1.ConditionTrue,
+			wantReason: authorizationv1alpha1.RoleBindingsReconciledReason,
+		},
+		{
+			name:              "RestrictedBindDefinition skipped a ServiceAccount",
+			includeRestricted: true,
+			objs: []client.Object{
+				nsStatusTestNamespaceObj(true), skippedSARBD, skippedSARoleBinding, nsStatusTestClusterRole(),
+			},
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  authorizationv1alpha1.RoleBindingsPendingReason,
+			wantRequeue: true,
 		},
 		{
 			name:       "stalled definition wins over missing RoleBinding",
