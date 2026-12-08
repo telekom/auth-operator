@@ -357,9 +357,9 @@ func (r *NamespaceStatusReconciler) reportConditionChange(
 }
 
 func (r *NamespaceStatusReconciler) expectedRoleBindings(ctx context.Context, ns *corev1.Namespace) (
-	expected map[string]expectedRoleBinding, failed []string, err error,
+	expected map[string][]expectedRoleBinding, failed []string, err error,
 ) {
-	expected = map[string]expectedRoleBinding{}
+	expected = map[string][]expectedRoleBinding{}
 
 	bdList := &authorizationv1alpha1.BindDefinitionList{}
 	if err := r.client.List(ctx, bdList); err != nil {
@@ -373,29 +373,53 @@ func (r *NamespaceStatusReconciler) expectedRoleBindings(ctx context.Context, ns
 		upToDate := bd.Status.ObservedGeneration == bd.Generation
 		if expandNamespaceBindings(bd, bd.Spec.TargetName, upToDate, bd.Spec.Subjects, bd.Spec.RoleBindings, ns, expected) &&
 			definitionNeedsIntervention(bd) {
-			failed = append(failed, "BindDefinition/"+bd.Name)
+			failed = append(failed, definitionRef(bd))
 		}
 	}
 
-	if !r.includeRestricted {
-		return expected, failed, nil
+	if r.includeRestricted {
+		rbdList := &authorizationv1alpha1.RestrictedBindDefinitionList{}
+		if err := r.client.List(ctx, rbdList); err != nil {
+			return nil, nil, fmt.Errorf("list RestrictedBindDefinitions: %w", err)
+		}
+		for i := range rbdList.Items {
+			rbd := &rbdList.Items[i]
+			if !rbd.DeletionTimestamp.IsZero() {
+				continue
+			}
+			upToDate := rbd.Status.ObservedGeneration == rbd.Generation
+			if expandNamespaceBindings(rbd, rbd.Spec.TargetName, upToDate, rbd.Spec.Subjects, rbd.Spec.RoleBindings, ns, expected) &&
+				(len(rbd.Status.PolicyViolations) > 0 || definitionNeedsIntervention(rbd)) {
+				failed = append(failed, definitionRef(rbd))
+			}
+		}
 	}
-	rbdList := &authorizationv1alpha1.RestrictedBindDefinitionList{}
-	if err := r.client.List(ctx, rbdList); err != nil {
-		return nil, nil, fmt.Errorf("list RestrictedBindDefinitions: %w", err)
-	}
-	for i := range rbdList.Items {
-		rbd := &rbdList.Items[i]
-		if !rbd.DeletionTimestamp.IsZero() {
+
+	failed = append(failed, conflictingClaimOwners(expected)...)
+	slices.Sort(failed)
+	return expected, slices.Compact(failed), nil
+}
+
+// conflictingClaimOwners returns the definitions that claim one RoleBinding name with different owners or roles;
+// e.g. targets "team-edit" with role "view" and "team" with role "edit-view" both generate "team-edit-view-binding".
+func conflictingClaimOwners(expected map[string][]expectedRoleBinding) []string {
+	var owners []string
+	for _, claims := range expected {
+		if !slices.ContainsFunc(claims[1:], func(c expectedRoleBinding) bool { return !c.sameClaim(claims[0]) }) {
 			continue
 		}
-		upToDate := rbd.Status.ObservedGeneration == rbd.Generation
-		if expandNamespaceBindings(rbd, rbd.Spec.TargetName, upToDate, rbd.Spec.Subjects, rbd.Spec.RoleBindings, ns, expected) &&
-			(len(rbd.Status.PolicyViolations) > 0 || definitionNeedsIntervention(rbd)) {
-			failed = append(failed, "RestrictedBindDefinition/"+rbd.Namespace+"/"+rbd.Name)
+		for _, c := range claims {
+			owners = append(owners, definitionRef(c.Owner))
 		}
 	}
-	return expected, failed, nil
+	return owners
+}
+
+func definitionRef(owner client.Object) string {
+	if owner.GetNamespace() == "" {
+		return authorizationv1alpha1.BindDefinitionKind + "/" + owner.GetName()
+	}
+	return authorizationv1alpha1.RestrictedBindDefinitionKind + "/" + owner.GetNamespace() + "/" + owner.GetName()
 }
 
 // definitionNeedsIntervention reports a stall that does not resolve on its own. Only a BindDefinition stalled by
@@ -406,7 +430,7 @@ func definitionNeedsIntervention(def conditions.Getter) bool {
 		stalled.Reason != string(authorizationv1alpha1.StalledReasonMissingRoleRefs)
 }
 
-func (r *NamespaceStatusReconciler) unsatisfiedRoleBindings(ctx context.Context, nsName string, expected map[string]expectedRoleBinding) ([]string, error) {
+func (r *NamespaceStatusReconciler) unsatisfiedRoleBindings(ctx context.Context, nsName string, expected map[string][]expectedRoleBinding) ([]string, error) {
 	rbList := &rbacv1.RoleBindingList{}
 	if err := r.client.List(ctx, rbList, client.InNamespace(nsName)); err != nil {
 		return nil, fmt.Errorf("list RoleBindings in %s: %w", nsName, err)
@@ -417,13 +441,14 @@ func (r *NamespaceStatusReconciler) unsatisfiedRoleBindings(ctx context.Context,
 	}
 
 	var missing []string
-	for name, exp := range expected {
-		if rb, ok := existing[name]; !ok || !roleBindingSatisfies(rb, exp) {
+	for name, claims := range expected {
+		rb, ok := existing[name]
+		if !ok || slices.ContainsFunc(claims, func(c expectedRoleBinding) bool { return !roleBindingSatisfies(rb, c) }) {
 			missing = append(missing, name)
 			continue
 		}
 		// A binding to a not-yet-existing role grants nothing, so it is not ready yet.
-		roleExists, err := r.roleExists(ctx, nsName, exp.RoleRef)
+		roleExists, err := r.roleExists(ctx, nsName, claims[0].RoleRef)
 		if err != nil {
 			return nil, err
 		}
@@ -492,7 +517,7 @@ func (r *NamespaceStatusReconciler) removeCondition(ctx context.Context, ns *cor
 
 // buildRoleBindingsReadyCondition evaluates Failed, Pending, NotRequired and Reconciled in that order.
 // Messages carry counts only; names are logged because tenants choose restricted definition names.
-func buildRoleBindingsReadyCondition(expected map[string]expectedRoleBinding, missing, failed []string) *metav1.Condition {
+func buildRoleBindingsReadyCondition(expected map[string][]expectedRoleBinding, missing, failed []string) *metav1.Condition {
 	cond := &metav1.Condition{
 		Type:   string(authorizationv1alpha1.RoleBindingsReadyCondition),
 		Status: metav1.ConditionFalse,
@@ -598,7 +623,7 @@ func toReconcileRequests(nsList *corev1.NamespaceList) []reconcile.Request {
 	return reqs
 }
 
-// expectedRoleBinding is one concrete RoleBinding the operator must create in a namespace.
+// expectedRoleBinding is one definition's claim on a RoleBinding the operator must create in a namespace.
 type expectedRoleBinding struct {
 	Name          string
 	RoleRef       rbacv1.RoleRef
@@ -607,20 +632,28 @@ type expectedRoleBinding struct {
 	Subjects      []rbacv1.Subject
 }
 
-// expandNamespaceBindings adds the RoleBindings that bindings produce in ns and reports whether any were added.
+func (e expectedRoleBinding) sameClaim(o expectedRoleBinding) bool {
+	return e.Owner.GetUID() == o.Owner.GetUID() && e.Owner.GetName() == o.Owner.GetName() &&
+		e.Owner.GetNamespace() == o.Owner.GetNamespace() && e.RoleRef == o.RoleRef
+}
+
+// expandNamespaceBindings adds the RoleBinding claims that bindings produce in ns and reports whether any were added.
 func expandNamespaceBindings(owner client.Object, targetName string, upToDate bool, subjects []rbacv1.Subject,
 	bindings []authorizationv1alpha1.NamespaceBinding, ns *corev1.Namespace,
-	out map[string]expectedRoleBinding,
+	out map[string][]expectedRoleBinding,
 ) bool {
 	added := false
 	add := func(kind, ref string) {
 		name := helpers.BuildBindingName(targetName, ref)
-		out[name] = expectedRoleBinding{
+		claim := expectedRoleBinding{
 			Name:          name,
 			RoleRef:       rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: kind, Name: ref},
 			Owner:         owner,
 			OwnerUpToDate: upToDate,
 			Subjects:      subjects,
+		}
+		if !slices.ContainsFunc(out[name], claim.sameClaim) {
+			out[name] = append(out[name], claim)
 		}
 		added = true
 	}

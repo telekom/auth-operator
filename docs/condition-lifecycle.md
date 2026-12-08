@@ -312,18 +312,22 @@ reports only the bindings its labels select and updates once the label is added.
 | `True` | `AuthOperatorRoleBindingsReconciled` | All required RoleBindings exist |
 
 Reasons are evaluated in the order above. **Failed** means an owning
-BindDefinition or RestrictedBindDefinition is `Stalled`, or a
-RestrictedBindDefinition reports policy violations; it needs human action.
-A BindDefinition that is `Stalled` with reason `MissingRoleRefs`
+BindDefinition or RestrictedBindDefinition is `Stalled`, a
+RestrictedBindDefinition reports policy violations, or two definitions generate
+the same RoleBinding name with different roles (for example target `team-edit`
+with role `view` and target `team` with role `edit-view`); it needs human
+action. A BindDefinition that is `Stalled` with reason `MissingRoleRefs`
 (`missing-role-policy: error` while referenced roles do not exist yet) counts
-as **Pending**, since the roles can still be created. **Pending** means a required RoleBinding is
-missing, has the wrong roleRef or owner, lacks one of the definition's subjects
-(including ServiceAccounts a RestrictedBindDefinition skipped because they do
-not exist), its owner has not observed its latest generation, or the referenced Role/ClusterRole does not exist yet; it resolves
+as **Pending**, since the roles can still be created. **Pending** means a
+required RoleBinding is missing, has the wrong roleRef or owner, lacks one of
+the definition's subjects (including ServiceAccounts a RestrictedBindDefinition
+skipped because they do not exist), its owner has not observed its latest
+generation, or the referenced Role/ClusterRole does not exist yet; it resolves
 on its own. Creating or deleting a referenced Role or ClusterRole re-evaluates
 the affected namespaces immediately. Pending namespaces are also rechecked
-after 10 s, doubling for every minute they stay pending, up to 5 minutes. Settled namespaces are rechecked
-every 10 minutes, which also restores a condition that was edited by hand.
+after 10 s, doubling for every minute they stay pending, up to 5 minutes.
+Settled namespaces are rechecked every 10 minutes, which also restores a
+condition that was edited by hand.
 
 Messages contain counts only, because tenants choose the names of
 RestrictedBindDefinitions and their RoleBindings. Each change of the condition

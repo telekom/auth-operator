@@ -44,13 +44,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The controller reports an `AuthOperatorRoleBindingsReady` condition on
   Namespaces labelled `t-caas.telekom.com/owner`. It is `True` once every
   RoleBinding that BindDefinitions and RestrictedBindDefinitions require in the
-  namespace exists with the expected owner, roleRef and subjects and the referenced
-  Role/ClusterRole exists (`AuthOperatorRoleBindingsReconciled`), or when no
-  definition selects the namespace (`AuthOperatorRoleBindingsNotRequired`). It
-  is `False` with `AuthOperatorRoleBindingsPending` while bindings, subjects or roles are
-  still missing, and with `AuthOperatorRoleBindingsFailed` when an owning
-  definition is stalled (other than by `missing-role-policy: error`) or violates its
-  RBACPolicy. Messages carry counts only; the controller logs the names.
+  namespace exists with the expected owner, roleRef and subjects and the
+  referenced Role/ClusterRole exists (`AuthOperatorRoleBindingsReconciled`), or
+  when no definition selects the namespace
+  (`AuthOperatorRoleBindingsNotRequired`). It is `False` with
+  `AuthOperatorRoleBindingsPending` while bindings, subjects or roles are still
+  missing, and with `AuthOperatorRoleBindingsFailed` when an owning definition
+  is stalled (other than by `missing-role-policy: error`), violates its
+  RBACPolicy, or collides with another definition's RoleBinding name. Messages
+  carry counts only; the controller logs the names.
   Pending namespaces are rechecked with backoff (10 s to 5 minutes), settled
   ones every 10 minutes, and creating or deleting a referenced role
   re-evaluates them immediately. GitOps tools can gate

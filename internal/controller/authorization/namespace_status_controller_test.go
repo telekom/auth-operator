@@ -131,6 +131,20 @@ func TestNamespaceStatusReconcile(t *testing.T) {
 		{Kind: rbacv1.UserKind, Name: "alice"},
 	}
 
+	// Targets "tenant-edit"/"view" and "tenant"/"edit-view" both generate "tenant-edit-view-binding".
+	collidingA := nsStatusTestBindDefinition()
+	collidingA.Spec.TargetName = "tenant-edit"
+	collidingA.Spec.RoleBindings[0].ClusterRoleRefs = []string{"view"}
+	collidingB := nsStatusTestBindDefinition()
+	collidingB.Name, collidingB.UID = "other-bd", "other-uid"
+	collidingB.Spec.RoleBindings[0].ClusterRoleRefs = []string{"edit-view"}
+
+	// Two entries of one definition selecting the namespace with the same role are a single claim.
+	duplicateEntries := nsStatusTestBindDefinition()
+	duplicateEntries.Spec.RoleBindings = append(duplicateEntries.Spec.RoleBindings, authorizationv1alpha1.NamespaceBinding{
+		ClusterRoleRefs: []string{"edit"}, Namespace: nsStatusTestNamespace,
+	})
+
 	// The RestrictedBindDefinition controller leaves skipped ServiceAccounts out of the RoleBinding.
 	skippedSARBD := &authorizationv1alpha1.RestrictedBindDefinition{
 		ObjectMeta: metav1.ObjectMeta{Name: "tenant-rbd", Namespace: "policy-ns", UID: types.UID("rbd-uid"), Generation: 1},
@@ -260,6 +274,22 @@ func TestNamespaceStatusReconcile(t *testing.T) {
 			wantRequeue: true,
 		},
 		{
+			name: "two definitions claim the same RoleBinding name",
+			objs: []client.Object{
+				nsStatusTestNamespaceObj(true), collidingA, collidingB, nsStatusTestClusterRole(),
+			},
+			wantStatus: metav1.ConditionFalse,
+			wantReason: authorizationv1alpha1.RoleBindingsFailedReason,
+		},
+		{
+			name: "one definition selecting the namespace twice with the same role",
+			objs: []client.Object{
+				nsStatusTestNamespaceObj(true), duplicateEntries, nsStatusTestRoleBinding(ownedBy), nsStatusTestClusterRole(),
+			},
+			wantStatus: metav1.ConditionTrue,
+			wantReason: authorizationv1alpha1.RoleBindingsReconciledReason,
+		},
+		{
 			name:       "stalled definition wins over missing RoleBinding",
 			objs:       []client.Object{nsStatusTestNamespaceObj(true), stalledBD, nsStatusTestClusterRole()},
 			wantStatus: metav1.ConditionFalse,
@@ -370,7 +400,7 @@ func TestBuildRoleBindingsReadyConditionMessagesCarryCountsOnly(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 
-	expected := map[string]expectedRoleBinding{"rb-a": {}, "rb-b": {}, "rb-c": {}}
+	expected := map[string][]expectedRoleBinding{"rb-a": {{}}, "rb-b": {{}}, "rb-c": {{}}}
 	pending := buildRoleBindingsReadyCondition(expected, []string{"rb-b", "rb-c"}, nil)
 	g.Expect(pending.Message).To(Equal("Waiting for 2 of 3 required RoleBindings"))
 
