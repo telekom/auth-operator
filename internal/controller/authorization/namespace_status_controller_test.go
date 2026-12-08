@@ -439,10 +439,103 @@ func TestNamespaceStatusMappers(t *testing.T) {
 	}
 	g.Expect(r.restrictedBindDefinitionToNamespaces(ctx, rbd)).To(Equal(want))
 
-	g.Expect(roleBindingToNamespace(ctx, nsStatusTestRoleBinding(metav1.OwnerReference{}))).To(Equal(want))
+	g.Expect(objectNamespaceToRequest(ctx, nsStatusTestRoleBinding(metav1.OwnerReference{}))).To(Equal(want))
+	g.Expect(objectNamespaceToRequest(ctx, &rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "r", Namespace: nsStatusTestNamespace}})).
+		To(Equal(want))
 
 	g.Expect(r.bindDefinitionToNamespaces(ctx, rbd)).To(BeEmpty())
 	g.Expect(r.restrictedBindDefinitionToNamespaces(ctx, nsStatusTestBindDefinition())).To(BeEmpty())
+}
+
+func TestNamespaceStatusClusterRoleMapper(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	selected := nsStatusTestNamespaceObj(true)
+	notOptedIn := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name: "not-opted-in", Labels: map[string]string{"tenant": "a"},
+	}}
+	viaRBD := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name: "via-rbd", Labels: map[string]string{authorizationv1alpha1.LabelKeyOwner: authorizationv1alpha1.OwnerTenant},
+	}}
+	rbd := &authorizationv1alpha1.RestrictedBindDefinition{
+		ObjectMeta: metav1.ObjectMeta{Name: "rbd", Namespace: "policy-ns"},
+		Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+			TargetName:   "restricted",
+			RoleBindings: []authorizationv1alpha1.NamespaceBinding{{ClusterRoleRefs: []string{"view"}, Namespace: "via-rbd"}},
+		},
+	}
+	c := fake.NewClientBuilder().WithScheme(newTestScheme()).
+		WithObjects(selected, notOptedIn, viaRBD, nsStatusTestBindDefinition(), rbd).
+		Build()
+	clusterRole := func(name string) *rbacv1.ClusterRole {
+		return &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name}}
+	}
+
+	tests := []struct {
+		name              string
+		clusterRole       string
+		includeRestricted bool
+		want              []string
+	}{
+		{name: "referenced by a BindDefinition", clusterRole: "edit", want: []string{nsStatusTestNamespace}},
+		{name: "referenced by a RestrictedBindDefinition", clusterRole: "view", includeRestricted: true, want: []string{"via-rbd"}},
+		{name: "RestrictedBindDefinitions disabled", clusterRole: "view"},
+		{name: "not referenced", clusterRole: "admin", includeRestricted: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var want []reconcile.Request
+			for _, name := range tt.want {
+				want = append(want, reconcile.Request{NamespacedName: types.NamespacedName{Name: name}})
+			}
+			got := newTestNamespaceStatusReconciler(c, tt.includeRestricted).clusterRoleToNamespaces(ctx, clusterRole(tt.clusterRole))
+			if len(want) == 0 {
+				NewWithT(t).Expect(got).To(BeEmpty())
+				return
+			}
+			NewWithT(t).Expect(got).To(Equal(want))
+		})
+	}
+}
+
+func TestRoleExistenceChangedPredicate(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	role := nsStatusTestClusterRole()
+	pred := roleExistenceChangedPredicate()
+	g.Expect(pred.Create(event.CreateEvent{Object: role})).To(BeTrue())
+	g.Expect(pred.Delete(event.DeleteEvent{Object: role})).To(BeTrue())
+	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: role, ObjectNew: role})).To(BeFalse())
+	g.Expect(pred.Generic(event.GenericEvent{Object: role})).To(BeFalse())
+}
+
+func TestNamespaceStatusReconcileDeletedClusterRoleIsPending(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+	ctx := context.Background()
+	req := reconcile.Request{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}}
+
+	role := nsStatusTestClusterRole()
+	c, _ := countingStatusApplyClient(t, nil, nsStatusTestNamespaceObj(true), nsStatusTestBindDefinition(),
+		nsStatusTestRoleBinding(testBindDefinitionControllerOwnerRef("tenant-bd", "bd-uid")), role)
+	r := newTestNamespaceStatusReconciler(c, false)
+
+	_, err := r.Reconcile(ctx, req)
+	g.Expect(err).NotTo(HaveOccurred())
+	ns := &corev1.Namespace{}
+	g.Expect(c.Get(ctx, req.NamespacedName, ns)).To(Succeed())
+	g.Expect(namespaceCondition(ns, authorizationv1alpha1.RoleBindingsReadyCondition).Reason).
+		To(Equal(string(authorizationv1alpha1.RoleBindingsReconciledReason)))
+
+	g.Expect(c.Delete(ctx, role)).To(Succeed())
+	_, err = r.Reconcile(ctx, req)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(c.Get(ctx, req.NamespacedName, ns)).To(Succeed())
+	g.Expect(namespaceCondition(ns, authorizationv1alpha1.RoleBindingsReadyCondition).Reason).
+		To(Equal(string(authorizationv1alpha1.RoleBindingsPendingReason)))
 }
 
 func TestNamespaceStatusReconcileNamespacedRoleRef(t *testing.T) {

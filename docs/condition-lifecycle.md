@@ -319,8 +319,9 @@ A BindDefinition that is `Stalled` with reason `MissingRoleRefs`
 as **Pending**, since the roles can still be created. **Pending** means a required RoleBinding is
 missing, has the wrong roleRef or owner, its owner has not observed its latest
 generation, or the referenced Role/ClusterRole does not exist yet; it resolves
-on its own. Pending namespaces are rechecked after 10 s, doubling for every
-minute they stay pending, up to 5 minutes. Settled namespaces are rechecked
+on its own. Creating or deleting a referenced Role or ClusterRole re-evaluates
+the affected namespaces immediately. Pending namespaces are also rechecked
+after 10 s, doubling for every minute they stay pending, up to 5 minutes. Settled namespaces are rechecked
 every 10 minutes, which also restores a condition that was edited by hand.
 
 Messages contain counts only, because tenants choose the names of

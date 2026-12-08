@@ -52,7 +52,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   definition is stalled (other than by `missing-role-policy: error`) or violates its
   RBACPolicy. Messages carry counts only; the controller logs the names.
   Pending namespaces are rechecked with backoff (10 s to 5 minutes), settled
-  ones every 10 minutes. GitOps tools can gate
+  ones every 10 minutes, and creating or deleting a referenced role
+  re-evaluates them immediately. GitOps tools can gate
   namespaced resources on it, for example with a Flux Kustomization
   `healthCheckExprs` entry for `v1/Namespace` and `dependsOn`. Removing the
   owner label removes the condition; after disabling the controller or rolling
