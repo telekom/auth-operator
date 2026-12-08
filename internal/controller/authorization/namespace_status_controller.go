@@ -371,7 +371,7 @@ func (r *NamespaceStatusReconciler) expectedRoleBindings(ctx context.Context, ns
 			continue
 		}
 		upToDate := bd.Status.ObservedGeneration == bd.Generation
-		if expandNamespaceBindings(bd, bd.Spec.TargetName, upToDate, bd.Spec.RoleBindings, ns, expected) &&
+		if expandNamespaceBindings(bd, bd.Spec.TargetName, upToDate, bd.Spec.Subjects, bd.Spec.RoleBindings, ns, expected) &&
 			definitionNeedsIntervention(bd) {
 			failed = append(failed, "BindDefinition/"+bd.Name)
 		}
@@ -390,7 +390,7 @@ func (r *NamespaceStatusReconciler) expectedRoleBindings(ctx context.Context, ns
 			continue
 		}
 		upToDate := rbd.Status.ObservedGeneration == rbd.Generation
-		if expandNamespaceBindings(rbd, rbd.Spec.TargetName, upToDate, rbd.Spec.RoleBindings, ns, expected) &&
+		if expandNamespaceBindings(rbd, rbd.Spec.TargetName, upToDate, rbd.Spec.Subjects, rbd.Spec.RoleBindings, ns, expected) &&
 			(len(rbd.Status.PolicyViolations) > 0 || definitionNeedsIntervention(rbd)) {
 			failed = append(failed, "RestrictedBindDefinition/"+rbd.Namespace+"/"+rbd.Name)
 		}
@@ -604,10 +604,11 @@ type expectedRoleBinding struct {
 	RoleRef       rbacv1.RoleRef
 	Owner         client.Object // *BindDefinition or *RestrictedBindDefinition
 	OwnerUpToDate bool          // owner's status.observedGeneration == generation
+	Subjects      []rbacv1.Subject
 }
 
 // expandNamespaceBindings adds the RoleBindings that bindings produce in ns and reports whether any were added.
-func expandNamespaceBindings(owner client.Object, targetName string, upToDate bool,
+func expandNamespaceBindings(owner client.Object, targetName string, upToDate bool, subjects []rbacv1.Subject,
 	bindings []authorizationv1alpha1.NamespaceBinding, ns *corev1.Namespace,
 	out map[string]expectedRoleBinding,
 ) bool {
@@ -619,6 +620,7 @@ func expandNamespaceBindings(owner client.Object, targetName string, upToDate bo
 			RoleRef:       rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: kind, Name: ref},
 			Owner:         owner,
 			OwnerUpToDate: upToDate,
+			Subjects:      subjects,
 		}
 		added = true
 	}
@@ -640,5 +642,18 @@ func roleBindingSatisfies(rb *rbacv1.RoleBinding, exp expectedRoleBinding) bool 
 	return rb.DeletionTimestamp.IsZero() &&
 		rb.RoleRef == exp.RoleRef && // immutable; controller recreates the binding on change
 		hasControllerOwnerRef(rb, exp.Owner) && // same-name binding created by someone else doesn't count
-		exp.OwnerUpToDate // subjects reflect the current spec
+		exp.OwnerUpToDate && // owner has processed its current spec
+		hasSubjects(rb.Subjects, exp.Subjects)
+}
+
+// hasSubjects reports whether every required subject is bound; RestrictedBindDefinitions leave out skipped ServiceAccounts.
+func hasSubjects(bound, required []rbacv1.Subject) bool {
+	keys := make(map[string]struct{}, len(bound))
+	for _, s := range bound {
+		keys[pkgssa.SubjectKey(s.Kind, s.APIGroup, s.Name, s.Namespace)] = struct{}{}
+	}
+	return !slices.ContainsFunc(required, func(s rbacv1.Subject) bool {
+		_, ok := keys[pkgssa.SubjectKey(s.Kind, s.APIGroup, s.Name, s.Namespace)]
+		return !ok
+	})
 }

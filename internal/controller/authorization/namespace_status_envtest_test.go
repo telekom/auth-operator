@@ -90,7 +90,7 @@ var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"
 		return bd
 	}
 
-	createOwnedRoleBinding := func(bd *authorizationv1alpha1.BindDefinition, namespace, clusterRole string) {
+	createOwnedRoleBinding := func(bd *authorizationv1alpha1.BindDefinition, namespace, clusterRole string) *rbacv1.RoleBinding {
 		rb := &rbacv1.RoleBinding{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:            helpers.BuildBindingName(bd.Spec.TargetName, clusterRole),
@@ -101,6 +101,7 @@ var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"
 			Subjects: bd.Spec.Subjects,
 		}
 		Expect(k8sClient.Create(ctx, rb)).To(Succeed())
+		return rb
 	}
 
 	readCondition := func(name string) func() *corev1.NamespaceCondition {
@@ -133,7 +134,7 @@ var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"
 		))
 
 		By("staying Pending while the referenced ClusterRole is missing")
-		createOwnedRoleBinding(bd, ns.Name, clusterRole)
+		rb := createOwnedRoleBinding(bd, ns.Name, clusterRole)
 		Consistently(readCondition(ns.Name)).WithTimeout(3 * time.Second).Should(
 			haveReason(corev1.ConditionFalse, authorizationv1alpha1.RoleBindingsPendingReason))
 
@@ -153,7 +154,18 @@ var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"
 			HaveField("Operation", metav1.ManagedFieldsOperationApply),
 		)))
 
-		// Must finish well before the 10-minute resync, so it proves the ClusterRole watch.
+		// Both steps must finish well before the 10-minute resync, so they prove the watches.
+		By("returning to Pending when the RoleBinding loses its subject")
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rb), rb)).To(Succeed())
+		rb.Subjects = []rbacv1.Subject{{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: "someone-else"}}
+		Expect(k8sClient.Update(ctx, rb)).To(Succeed())
+		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(
+			haveReason(corev1.ConditionFalse, authorizationv1alpha1.RoleBindingsPendingReason))
+		rb.Subjects = bd.Spec.Subjects
+		Expect(k8sClient.Update(ctx, rb)).To(Succeed())
+		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(
+			haveReason(corev1.ConditionTrue, authorizationv1alpha1.RoleBindingsReconciledReason))
+
 		By("returning to Pending when the ClusterRole is deleted")
 		Expect(k8sClient.Delete(ctx, role)).To(Succeed())
 		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(
