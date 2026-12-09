@@ -273,6 +273,15 @@ var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"
 				WithLastTransitionTime(metav1.Now())))
 		Expect(libraryssa.ApplyStatus(ctx, k8sClient, terminatorCondition, pkgssa.FieldOwner)).To(Succeed())
 
+		By("letting another field manager co-own the RoleBindings condition")
+		cond := readCondition(ns.Name)()
+		Expect(cond).NotTo(BeNil())
+		coOwned := corev1ac.Namespace(ns.Name).WithStatus(corev1ac.NamespaceStatus().WithConditions(
+			corev1ac.NamespaceCondition().
+				WithType(cond.Type).WithStatus(cond.Status).WithReason(cond.Reason).
+				WithMessage(cond.Message).WithLastTransitionTime(cond.LastTransitionTime)))
+		Expect(libraryssa.ApplyStatus(ctx, k8sClient, coOwned, "namespace-status-envtest-foreign")).To(Succeed())
+
 		current := &corev1.Namespace{}
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ns), current)).To(Succeed())
 		patch := client.MergeFrom(current.DeepCopy())

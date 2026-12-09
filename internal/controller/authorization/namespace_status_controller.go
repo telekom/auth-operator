@@ -2,6 +2,7 @@ package authorization
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -545,13 +546,24 @@ func (r *NamespaceStatusReconciler) applyConditionIfChanged(ctx context.Context,
 	return true, nil
 }
 
-// removeCondition drops the condition by applying a status without it under our field manager.
+// removeCondition deletes the condition with a JSON patch; an empty SSA apply would keep it while another manager co-owns it.
 func (r *NamespaceStatusReconciler) removeCondition(ctx context.Context, ns *corev1.Namespace) error {
-	if conditions.Get(conditions.NewNamespaceWrapper(ns), authorizationv1alpha1.RoleBindingsReadyCondition) == nil {
+	conditionType := string(authorizationv1alpha1.RoleBindingsReadyCondition)
+	idx := slices.IndexFunc(ns.Status.Conditions, func(c corev1.NamespaceCondition) bool { return string(c.Type) == conditionType })
+	if idx < 0 {
 		return nil
 	}
-	ac := corev1ac.Namespace(ns.Name).WithStatus(corev1ac.NamespaceStatus())
-	if err := libraryssa.ApplyStatus(ctx, r.client, ac, namespaceStatusFieldOwner); err != nil {
+	patch, err := json.Marshal([]map[string]any{
+		{"op": "test", "path": fmt.Sprintf("/status/conditions/%d/type", idx), "value": conditionType},
+		{"op": "remove", "path": fmt.Sprintf("/status/conditions/%d", idx)},
+	})
+	if err != nil {
+		return fmt.Errorf("build condition removal patch for Namespace %s: %w", ns.Name, err)
+	}
+	if err := r.client.Status().Patch(ctx, ns, client.RawPatch(types.JSONPatchType, patch)); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
 		return fmt.Errorf("remove condition from Namespace %s: %w", ns.Name, err)
 	}
 	log.FromContext(ctx).Info("namespace RoleBindings condition removed", "namespace", ns.Name)

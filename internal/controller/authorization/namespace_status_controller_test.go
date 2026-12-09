@@ -414,18 +414,21 @@ func TestNamespaceStatusReconcileWithoutOwnerLabelWritesOnlyToRemoveCondition(t 
 	req := reconcile.Request{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}}
 	withStaleCondition := func() *corev1.Namespace {
 		ns := nsStatusTestNamespaceObj(false)
-		ns.Status.Conditions = []corev1.NamespaceCondition{{
-			Type:   corev1.NamespaceConditionType(authorizationv1alpha1.RoleBindingsReadyCondition),
-			Status: corev1.ConditionTrue, Reason: string(authorizationv1alpha1.RoleBindingsReconciledReason),
-			LastTransitionTime: metav1.Now(),
-		}}
+		ns.Status.Conditions = []corev1.NamespaceCondition{
+			{Type: "ExternalCondition", Status: corev1.ConditionTrue, Reason: "External", LastTransitionTime: metav1.Now()},
+			{
+				Type:   corev1.NamespaceConditionType(authorizationv1alpha1.RoleBindingsReadyCondition),
+				Status: corev1.ConditionTrue, Reason: string(authorizationv1alpha1.RoleBindingsReconciledReason),
+				LastTransitionTime: metav1.Now(),
+			},
+		}
 		return ns
 	}
 
 	t.Run("never had the condition", func(t *testing.T) {
 		t.Parallel()
 		g := NewWithT(t)
-		c, applies := countingStatusApplyClient(t, nil, nsStatusTestNamespaceObj(false))
+		c, applies := countingStatusWriteClient(t, nil, nsStatusTestNamespaceObj(false))
 		_, err := newTestNamespaceStatusReconciler(c, false).Reconcile(context.Background(), req)
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(*applies).To(BeZero())
@@ -434,17 +437,22 @@ func TestNamespaceStatusReconcileWithoutOwnerLabelWritesOnlyToRemoveCondition(t 
 	t.Run("still has a stale condition", func(t *testing.T) {
 		t.Parallel()
 		g := NewWithT(t)
-		c, applies := countingStatusApplyClient(t, nil, withStaleCondition())
+		c, applies := countingStatusWriteClient(t, nil, withStaleCondition())
 		_, err := newTestNamespaceStatusReconciler(c, false).Reconcile(context.Background(), req)
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(*applies).To(Equal(1))
+
+		ns := &corev1.Namespace{}
+		g.Expect(c.Get(context.Background(), req.NamespacedName, ns)).To(Succeed())
+		g.Expect(namespaceCondition(ns, authorizationv1alpha1.RoleBindingsReadyCondition)).To(BeNil())
+		g.Expect(namespaceCondition(ns, "ExternalCondition")).NotTo(BeNil())
 	})
 
 	t.Run("removal fails", func(t *testing.T) {
 		t.Parallel()
 		g := NewWithT(t)
 		applyErr := errors.New("apply rejected")
-		c, _ := countingStatusApplyClient(t, applyErr, withStaleCondition())
+		c, _ := countingStatusWriteClient(t, applyErr, withStaleCondition())
 		_, err := newTestNamespaceStatusReconciler(c, false).Reconcile(context.Background(), req)
 		g.Expect(err).To(MatchError(applyErr))
 	})
@@ -708,7 +716,7 @@ func TestNamespaceStatusReconcileDeletedClusterRoleIsPending(t *testing.T) {
 	req := reconcile.Request{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}}
 
 	role := nsStatusTestClusterRole()
-	c, _ := countingStatusApplyClient(t, nil, nsStatusTestNamespaceObj(true), nsStatusTestBindDefinition(),
+	c, _ := countingStatusWriteClient(t, nil, nsStatusTestNamespaceObj(true), nsStatusTestBindDefinition(),
 		nsStatusTestRoleBinding(testBindDefinitionControllerOwnerRef("tenant-bd", "bd-uid")), role)
 	r := newTestNamespaceStatusReconciler(c, false)
 
@@ -782,10 +790,10 @@ func TestNamespaceStatusReconcileMissingNamespace(t *testing.T) {
 	g.Expect(result).To(Equal(reconcile.Result{}))
 }
 
-// countingStatusApplyClient counts Namespace status applies so tests can assert that unchanged conditions are not rewritten.
-func countingStatusApplyClient(t *testing.T, applyErr error, objs ...client.Object) (client.Client, *int) {
+// countingStatusWriteClient counts Namespace status applies and patches so tests can assert that unchanged conditions are not rewritten.
+func countingStatusWriteClient(t *testing.T, writeErr error, objs ...client.Object) (client.Client, *int) {
 	t.Helper()
-	applies := 0
+	writes := 0
 	var statusObjs []client.Object
 	for _, o := range objs {
 		if _, ok := o.(*corev1.Namespace); ok {
@@ -797,15 +805,22 @@ func countingStatusApplyClient(t *testing.T, applyErr error, objs ...client.Obje
 		WithStatusSubresource(statusObjs...).
 		WithInterceptorFuncs(interceptor.Funcs{
 			SubResourceApply: func(ctx context.Context, c client.Client, subResource string, obj runtime.ApplyConfiguration, opts ...client.SubResourceApplyOption) error {
-				applies++
-				if applyErr != nil {
-					return applyErr
+				writes++
+				if writeErr != nil {
+					return writeErr
 				}
 				return c.SubResource(subResource).Apply(ctx, obj, opts...)
 			},
+			SubResourcePatch: func(ctx context.Context, c client.Client, subResource string, obj client.Object, patch client.Patch, opts ...client.SubResourcePatchOption) error {
+				writes++
+				if writeErr != nil {
+					return writeErr
+				}
+				return c.SubResource(subResource).Patch(ctx, obj, patch, opts...)
+			},
 		}).
 		Build()
-	return c, &applies
+	return c, &writes
 }
 
 func TestNamespaceStatusReconcileDoesNotRewriteUnchangedCondition(t *testing.T) {
@@ -814,7 +829,7 @@ func TestNamespaceStatusReconcileDoesNotRewriteUnchangedCondition(t *testing.T) 
 	ctx := context.Background()
 	req := reconcile.Request{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}}
 
-	c, applies := countingStatusApplyClient(t, nil, nsStatusTestNamespaceObj(true))
+	c, applies := countingStatusWriteClient(t, nil, nsStatusTestNamespaceObj(true))
 	r := newTestNamespaceStatusReconciler(c, false)
 
 	_, err := r.Reconcile(ctx, req)
@@ -839,7 +854,7 @@ func TestNamespaceStatusReconcileUpdatesChangedCondition(t *testing.T) {
 	ctx := context.Background()
 	req := reconcile.Request{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}}
 
-	c, applies := countingStatusApplyClient(t, nil, nsStatusTestNamespaceObj(true), nsStatusTestBindDefinition(), nsStatusTestClusterRole())
+	c, applies := countingStatusWriteClient(t, nil, nsStatusTestNamespaceObj(true), nsStatusTestBindDefinition(), nsStatusTestClusterRole())
 	r := newTestNamespaceStatusReconciler(c, false)
 
 	_, err := r.Reconcile(ctx, req)
@@ -874,7 +889,7 @@ func TestNamespaceStatusReconcileRestoresEditedCondition(t *testing.T) {
 		Status: corev1.ConditionTrue, Reason: string(authorizationv1alpha1.RoleBindingsReconciledReason),
 		Message: string(authorizationv1alpha1.RoleBindingsReconciledMessage), LastTransitionTime: metav1.Now(),
 	}}
-	c, applies := countingStatusApplyClient(t, nil, ns, nsStatusTestBindDefinition(), nsStatusTestClusterRole())
+	c, applies := countingStatusWriteClient(t, nil, ns, nsStatusTestBindDefinition(), nsStatusTestClusterRole())
 
 	_, err := newTestNamespaceStatusReconciler(c, false).Reconcile(ctx, req)
 	g.Expect(err).NotTo(HaveOccurred())
@@ -891,7 +906,7 @@ func TestNamespaceStatusReconcileReturnsStatusApplyError(t *testing.T) {
 	g := NewWithT(t)
 
 	applyErr := errors.New("apply rejected")
-	c, _ := countingStatusApplyClient(t, applyErr, nsStatusTestNamespaceObj(true))
+	c, _ := countingStatusWriteClient(t, applyErr, nsStatusTestNamespaceObj(true))
 	r := newTestNamespaceStatusReconciler(c, false)
 
 	_, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}})
@@ -1109,7 +1124,7 @@ func TestNamespaceStatusReconcileRecordsEventsOnlyOnChange(t *testing.T) {
 	stalledBD.Status.Conditions = []metav1.Condition{{
 		Type: "Stalled", Status: metav1.ConditionTrue, Reason: "Error", LastTransitionTime: metav1.Now(),
 	}}
-	c, _ := countingStatusApplyClient(t, nil, nsStatusTestNamespaceObj(true), stalledBD)
+	c, _ := countingStatusWriteClient(t, nil, nsStatusTestNamespaceObj(true), stalledBD)
 	recorder := events.NewFakeRecorder(10)
 	r := NewNamespaceStatusReconciler(c, recorder, false)
 
