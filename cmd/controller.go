@@ -5,12 +5,14 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
-	"k8s.io/apimachinery/pkg/api/meta"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	clientgodiscovery "k8s.io/client-go/discovery"
 	"k8s.io/client-go/rest"
@@ -30,6 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 )
 
@@ -293,10 +296,19 @@ and their status is kept up to date.`,
 		}
 
 		if namespaceStatusConcurrency > 0 {
+			discoveryClient, err := clientgodiscovery.NewDiscoveryClientForConfig(cfg)
+			if err != nil {
+				return fmt.Errorf("unable to create discovery client: %w", err)
+			}
 			// Restricted RoleBindings gate namespaces whenever their CRDs exist, even if their controllers run elsewhere.
-			namespaceStatusIncludeRestricted, err := restrictedBindingAPIsInstalled(mgr.GetRESTMapper())
+			namespaceStatusIncludeRestricted, err := restrictedBindingAPIsInstalled(discoveryClient)
 			if err != nil {
 				return fmt.Errorf("unable to detect RestrictedBindDefinition APIs: %w", err)
+			}
+			if !namespaceStatusIncludeRestricted {
+				if err := mgr.Add(restartWhenRestrictedAPIsAppear(discoveryClient, restrictedAPIRecheckInterval)); err != nil {
+					return fmt.Errorf("unable to add RestrictedBindDefinition API watcher: %w", err)
+				}
 			}
 			setupLog.Info("creating NamespaceStatus reconciler", "concurrency", namespaceStatusConcurrency,
 				"includeRestricted", namespaceStatusIncludeRestricted)
@@ -419,18 +431,49 @@ func waitForRequiredCRDs(ctx context.Context, cfg *rest.Config, timeout time.Dur
 	return nil
 }
 
+// restrictedAPIRecheckInterval is how often NamespaceStatus checks for restricted CRDs installed after startup.
+const restrictedAPIRecheckInterval = 2 * time.Minute
+
+var errRestrictedAPIsAppeared = errors.New("RBACPolicy and RestrictedBindDefinition APIs became available; restarting to watch them")
+
 // restrictedBindingAPIsInstalled reports whether the RBACPolicy and RestrictedBindDefinition CRDs are served.
-func restrictedBindingAPIsInstalled(mapper meta.RESTMapper) (bool, error) {
-	for _, kind := range []string{"RBACPolicy", authorizationv1alpha1.RestrictedBindDefinitionKind} {
-		gk := authorizationv1alpha1.GroupVersion.WithKind(kind).GroupKind()
-		if _, err := mapper.RESTMapping(gk, authorizationv1alpha1.GroupVersion.Version); err != nil {
-			if meta.IsNoMatchError(err) {
-				return false, nil
+func restrictedBindingAPIsInstalled(discoveryClient clientgodiscovery.DiscoveryInterface) (bool, error) {
+	groupVersion := authorizationv1alpha1.GroupVersion.String()
+	resources, err := discoveryClient.ServerResourcesForGroupVersion(groupVersion)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("discover %s: %w", groupVersion, err)
+	}
+	served := func(kind string) bool {
+		return slices.ContainsFunc(resources.APIResources, func(r metav1.APIResource) bool { return r.Kind == kind })
+	}
+	return served("RBACPolicy") && served(authorizationv1alpha1.RestrictedBindDefinitionKind), nil
+}
+
+// restartWhenRestrictedAPIsAppear stops the manager once the restricted APIs are served, so the restarted
+// controller watches them; controller-runtime cannot add watches to a running controller after a CRD appears.
+func restartWhenRestrictedAPIsAppear(discoveryClient clientgodiscovery.DiscoveryInterface, interval time.Duration) manager.RunnableFunc {
+	return func(ctx context.Context) error {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-ticker.C:
+				installed, err := restrictedBindingAPIsInstalled(discoveryClient)
+				if err != nil {
+					setupLog.V(1).Info("RestrictedBindDefinition API check failed", "error", err.Error())
+					continue
+				}
+				if installed {
+					return errRestrictedAPIsAppeared
+				}
 			}
-			return false, fmt.Errorf("discover %s: %w", kind, err)
 		}
 	}
-	return true, nil
 }
 
 // validateConcurrency checks that all concurrency values are non-negative.

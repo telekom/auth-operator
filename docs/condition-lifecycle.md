@@ -302,6 +302,11 @@ namespace's current labels. It does not validate the ownership label shape
 namespace admission, a namespace with `owner: tenant` but no `tenant` label
 reports only the bindings its labels select and updates once the label is added.
 
+RestrictedBindDefinitions count whenever the RBACPolicy and
+RestrictedBindDefinition APIs are served, even if their controllers are
+disabled. If those CRDs are installed after the controller started, it exits
+within about two minutes so that the restarted pod watches them.
+
 ### AuthOperatorRoleBindingsReady
 
 | Status | Reason | Message |
