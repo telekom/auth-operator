@@ -88,8 +88,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `(*T).SetupWebhookWithManager` methods, the `*Validator` types and the
   validation helpers (`ValidateWebhookAuthorizer`,
   `ValidateRoleDefinitionAggregateFrom`, `AddonNamespaceSelectorIsScoped`,
-  `ValidateNamespaceAdmissionSelectorLabelGroups`) are no longer part of the
-  API package. `AuthZConditionType`, `AuthZConditionReason` and
+  `ValidateNamespaceAdmissionSelectorLabelGroups`) now live under `internal/`
+  and cannot be imported from outside this module; there is no public
+  replacement. `AuthZConditionType`, `AuthZConditionReason` and
   `AuthZConditionMessage` are now defined in the API package and
   `pkg/conditions` aliases them. Webhook paths, manifests and admission
   behavior are unchanged.
