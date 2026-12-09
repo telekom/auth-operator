@@ -112,7 +112,10 @@ func (r *NamespaceStatusReconciler) SetupWithManager(mgr ctrl.Manager, concurren
 	if r.includeRestricted {
 		b = b.Watches(&authorizationv1alpha1.RestrictedBindDefinition{},
 			handler.EnqueueRequestsFromMapFunc(r.restrictedBindDefinitionToNamespaces),
-			builder.WithPredicates(definitionChangeAffectsNamespacesPredicate()))
+			builder.WithPredicates(definitionChangeAffectsNamespacesPredicate())).
+			Watches(&authorizationv1alpha1.RBACPolicy{},
+				handler.EnqueueRequestsFromMapFunc(r.rbacPolicyToNamespaces),
+				builder.WithPredicates(policyScopeChangedPredicate()))
 	}
 	return b.Complete(r)
 }
@@ -262,6 +265,45 @@ func (r *NamespaceStatusReconciler) restrictedBindDefinitionToNamespaces(ctx con
 	// filter namespaces based on the restricted bind definition's role bindings
 	filteredNamespaces := filterNamespacesByBindings(nsList, rbs)
 	return toReconcileRequests(filteredNamespaces)
+}
+
+// policyScopeChangedPredicate passes policy creation, deletion and spec changes, which can change appliesTo.
+func policyScopeChangedPredicate() predicate.Predicate {
+	return predicate.Funcs{
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			if e.ObjectOld == nil || e.ObjectNew == nil {
+				return true
+			}
+			return e.ObjectOld.GetGeneration() != e.ObjectNew.GetGeneration() ||
+				!e.ObjectOld.GetDeletionTimestamp().Equal(e.ObjectNew.GetDeletionTimestamp())
+		},
+	}
+}
+
+// rbacPolicyToNamespaces enqueues the opted-in namespaces selected by RestrictedBindDefinitions referencing the policy,
+// regardless of its current scope, so namespaces that just left the scope are re-evaluated too.
+func (r *NamespaceStatusReconciler) rbacPolicyToNamespaces(ctx context.Context, obj client.Object) []reconcile.Request {
+	logger := log.FromContext(ctx)
+	rbdList := &authorizationv1alpha1.RestrictedBindDefinitionList{}
+	if err := r.client.List(ctx, rbdList); err != nil {
+		logger.Error(err, "failed to map RBACPolicy to namespaces", "rbacPolicy", obj.GetName())
+		return nil
+	}
+	var bindings []authorizationv1alpha1.NamespaceBinding
+	for i := range rbdList.Items {
+		if rbdList.Items[i].Spec.PolicyRef.Name == obj.GetName() {
+			bindings = append(bindings, rbdList.Items[i].Spec.RoleBindings...)
+		}
+	}
+	if len(bindings) == 0 {
+		return nil
+	}
+	nsList, err := getNamespacesWithOwnerLabel(ctx, r.client)
+	if err != nil {
+		logger.Error(err, "failed to map RBACPolicy to namespaces", "rbacPolicy", obj.GetName())
+		return nil
+	}
+	return toReconcileRequests(filterNamespacesByBindings(nsList, bindings))
 }
 
 // Reconcile computes the RoleBindings required in the Namespace and reports them in its status.

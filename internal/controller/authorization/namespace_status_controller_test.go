@@ -678,6 +678,62 @@ func TestNamespaceStatusClusterRoleMapper(t *testing.T) {
 	}
 }
 
+func TestNamespaceStatusRBACPolicyMapper(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+	ctx := context.Background()
+
+	outsideScope := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name:   "outside-scope",
+		Labels: map[string]string{authorizationv1alpha1.LabelKeyOwner: authorizationv1alpha1.OwnerTenant},
+	}}
+	referencing := &authorizationv1alpha1.RestrictedBindDefinition{
+		ObjectMeta: metav1.ObjectMeta{Name: "referencing", Namespace: "policy-ns"},
+		Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+			PolicyRef:    authorizationv1alpha1.RBACPolicyReference{Name: nsStatusTestPolicy().Name},
+			TargetName:   "restricted",
+			RoleBindings: []authorizationv1alpha1.NamespaceBinding{{ClusterRoleRefs: []string{"view"}, Namespace: "outside-scope"}},
+		},
+	}
+	unrelated := referencing.DeepCopy()
+	unrelated.Name = "unrelated"
+	unrelated.Spec.PolicyRef.Name = "other-policy"
+	unrelated.Spec.RoleBindings[0].Namespace = nsStatusTestNamespace
+	c := fake.NewClientBuilder().WithScheme(newTestScheme()).
+		WithObjects(nsStatusTestNamespaceObj(true), outsideScope, referencing, unrelated).
+		Build()
+	r := newTestNamespaceStatusReconciler(c, true)
+
+	// The namespace is selected although the policy does not cover it, so narrowing and widening both re-evaluate it.
+	g.Expect(r.rbacPolicyToNamespaces(ctx, nsStatusTestPolicy())).
+		To(Equal([]reconcile.Request{{NamespacedName: types.NamespacedName{Name: "outside-scope"}}}))
+	unreferenced := nsStatusTestPolicy()
+	unreferenced.Name = "unreferenced-policy"
+	g.Expect(r.rbacPolicyToNamespaces(ctx, unreferenced)).To(BeEmpty())
+}
+
+func TestPolicyScopeChangedPredicate(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	old := nsStatusTestPolicy()
+	old.Generation = 1
+	specChanged := old.DeepCopy()
+	specChanged.Generation = 2
+	labelChanged := old.DeepCopy()
+	labelChanged.Labels = map[string]string{"team": "a"}
+	now := metav1.Now()
+	deleting := old.DeepCopy()
+	deleting.DeletionTimestamp = &now
+
+	pred := policyScopeChangedPredicate()
+	g.Expect(pred.Create(event.CreateEvent{Object: old})).To(BeTrue())
+	g.Expect(pred.Delete(event.DeleteEvent{Object: old})).To(BeTrue())
+	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: specChanged})).To(BeTrue())
+	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: deleting})).To(BeTrue())
+	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: labelChanged})).To(BeFalse())
+}
+
 func TestManagedRoleBindingPredicate(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)

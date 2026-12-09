@@ -195,12 +195,12 @@ var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"
 			haveReason(corev1.ConditionTrue, authorizationv1alpha1.RoleBindingsNotRequiredReason))
 	})
 
-	It("reports Failed for a RestrictedBindDefinition with policy violations", func() {
+	It("reports Failed for a RestrictedBindDefinition with policy violations once its policy covers the namespace", func() {
 		ns := createNamespace(map[string]string{authorizationv1alpha1.LabelKeyOwner: authorizationv1alpha1.OwnerTenant})
 		rbacPolicy := &authorizationv1alpha1.RBACPolicy{
 			ObjectMeta: metav1.ObjectMeta{Name: uniqueName("namespace-status-policy")},
 			Spec: authorizationv1alpha1.RBACPolicySpec{
-				AppliesTo: authorizationv1alpha1.PolicyScope{Namespaces: []string{ns.Name}},
+				AppliesTo: authorizationv1alpha1.PolicyScope{Namespaces: []string{"namespace-status-elsewhere"}},
 			},
 		}
 		Expect(k8sClient.Create(ctx, rbacPolicy)).To(Succeed())
@@ -224,6 +224,15 @@ var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"
 		rbd.Status.PolicyViolations = []string{"ClusterRole edit is forbidden"}
 		Expect(k8sClient.Status().Update(ctx, rbd)).To(Succeed())
 
+		By("ignoring the definition while its policy does not cover the namespace")
+		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(
+			haveReason(corev1.ConditionTrue, authorizationv1alpha1.RoleBindingsNotRequiredReason))
+
+		// The definition's status does not change, so only the RBACPolicy watch can re-evaluate the namespace.
+		By("reporting Failed once the policy scope is widened")
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rbacPolicy), rbacPolicy)).To(Succeed())
+		rbacPolicy.Spec.AppliesTo.Namespaces = append(rbacPolicy.Spec.AppliesTo.Namespaces, ns.Name)
+		Expect(k8sClient.Update(ctx, rbacPolicy)).To(Succeed())
 		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(And(
 			haveReason(corev1.ConditionFalse, authorizationv1alpha1.RoleBindingsFailedReason),
 			HaveField("Message", Equal("1 definition(s) selecting this namespace failed to reconcile")),

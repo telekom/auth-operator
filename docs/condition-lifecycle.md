@@ -329,9 +329,10 @@ required RoleBinding is missing, has the wrong roleRef or owner, lacks one of
 the definition's subjects (including ServiceAccounts a RestrictedBindDefinition
 skipped because they do not exist), its owner has not observed its latest
 generation, or the referenced Role/ClusterRole does not exist yet; it resolves
-on its own. Creating or deleting a referenced Role or ClusterRole re-evaluates
-the affected namespaces immediately. Pending namespaces are also rechecked
-after 10 s, doubling for every minute they stay pending, up to 5 minutes.
+on its own. Creating or deleting a referenced Role or ClusterRole, and changing
+or deleting an RBACPolicy, re-evaluates the affected namespaces immediately.
+Pending namespaces are also rechecked after 10 s, doubling for every minute
+they stay pending, up to 5 minutes.
 Settled namespaces are rechecked every 10 minutes, which also restores a
 condition that was edited by hand.
 
