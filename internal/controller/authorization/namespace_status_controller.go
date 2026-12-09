@@ -383,8 +383,9 @@ func (r *NamespaceStatusReconciler) expectedRoleBindings(ctx context.Context, ns
 			continue
 		}
 		upToDate := bd.Status.ObservedGeneration == bd.Generation
+		// Status from an older generation may describe a failure the new spec already fixed; its claims stay Pending.
 		if expandNamespaceBindings(bd, bd.Spec.TargetName, upToDate, bd.Spec.Subjects, bd.Spec.RoleBindings, ns, expected) &&
-			definitionNeedsIntervention(bd) {
+			upToDate && definitionNeedsIntervention(bd) {
 			failed = append(failed, definitionRef(bd))
 		}
 	}
@@ -409,7 +410,7 @@ func (r *NamespaceStatusReconciler) expectedRoleBindings(ctx context.Context, ns
 			}
 			upToDate := rbd.Status.ObservedGeneration == rbd.Generation
 			if expandNamespaceBindings(rbd, rbd.Spec.TargetName, upToDate, rbd.Spec.Subjects, rbd.Spec.RoleBindings, ns, expected) &&
-				(len(rbd.Status.PolicyViolations) > 0 || definitionNeedsIntervention(rbd)) {
+				upToDate && (len(rbd.Status.PolicyViolations) > 0 || definitionNeedsIntervention(rbd)) {
 				failed = append(failed, definitionRef(rbd))
 			}
 		}
