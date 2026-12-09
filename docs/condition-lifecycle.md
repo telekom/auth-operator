@@ -361,6 +361,15 @@ kubectl events -n default --for namespace/<name>
 applying namespaced resources, e.g. a Flux Kustomization `healthCheckExprs`
 entry on `v1/Namespace` that a dependent Kustomization `dependsOn`.
 
+**Label changes on existing namespaces**: A new namespace has no condition
+until it is evaluated, so a gate waits for it. When the labels of an existing
+namespace change, its previous condition stays visible until the controller
+re-evaluates it, usually within a second. Namespace conditions have no
+`observedGeneration`, and label changes do not change `metadata.generation`, so
+a gate cannot tell whether the condition already reflects the new labels.
+Create namespaces with their final ownership labels, or let a dependent apply
+retry, when a label change grants new permissions.
+
 **Relation to `authorizeBeforeBinding`**: The
 [authorization bridge](operator-guide.md#authorization-before-binding) closes
 the same gap inside a single apply, but it needs an API-server authorization
