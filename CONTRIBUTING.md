@@ -109,9 +109,10 @@ change that pins it:
 go mod edit -require=github.com/telekom/auth-operator/api@vX.Y.Z
 ```
 
-The release workflow runs `make verify-api-require RELEASE_TAG=vX.Y.Z` first
-and fails when the pin is missing. After the tag is validated it creates
-`api/vX.Y.Z` on the same commit, so Go can resolve the api module version.
+After validating the tag, and before publishing anything, the release workflow
+runs `make verify-api-require RELEASE_TAG=vX.Y.Z` and fails when the pin is
+missing. It then creates `api/vX.Y.Z` on the same commit, so Go can resolve the
+api module version; the GitHub release waits for that tag.
 
 ### 1. Find or Create an Issue
 
