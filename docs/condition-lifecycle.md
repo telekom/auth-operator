@@ -365,6 +365,12 @@ kubectl events -n default --for namespace/<name>
 applying namespaced resources, e.g. a Flux Kustomization `healthCheckExprs`
 entry on `v1/Namespace` that a dependent Kustomization `dependsOn`.
 
+**RBAC propagation**: The condition confirms the RBAC objects auth-operator
+observed, not that every API server already authorizes with them. Each API
+server authorizes from its own RBAC cache, so a dependent apply can still get a
+short-lived `Forbidden` right after the condition becomes `True`. Consumers
+must retry; Flux retries a failed Kustomization after its `retryInterval`.
+
 **Label changes on existing namespaces**: A new namespace has no condition
 until it is evaluated, so a gate waits for it. When the labels of an existing
 namespace change, its previous condition stays visible until the controller
