@@ -501,17 +501,11 @@ func (r *NamespaceStatusReconciler) expectedRoleBindings(ctx context.Context, ns
 			if !rbd.DeletionTimestamp.IsZero() || !namespaceBindingsSelectNamespace(rbd.Spec.RoleBindings, ns) {
 				continue
 			}
-			governed, err := r.policyGovernsNamespace(ctx, rbd, ns, labelGetter)
+			definitionFailed, err := r.expandRestrictedBindDefinition(ctx, rbd, ns, labelGetter, expected)
 			if err != nil {
 				return nil, nil, err
 			}
-			if !governed {
-				continue
-			}
-			// The policy is live here, so a missing/deleting-policy status is stale until the definition re-evaluates it.
-			upToDate := rbd.Status.ObservedGeneration == rbd.Generation && !reportsPolicyUnavailable(rbd)
-			if expandNamespaceBindings(rbd, rbd.Spec.TargetName, upToDate, rbd.Spec.Subjects, rbd.Spec.RoleBindings, ns, expected) &&
-				upToDate && (len(rbd.Status.PolicyViolations) > 0 || definitionNeedsIntervention(rbd)) {
+			if definitionFailed {
 				failed = append(failed, definitionRef(rbd))
 			}
 		}
@@ -522,26 +516,56 @@ func (r *NamespaceStatusReconciler) expectedRoleBindings(ctx context.Context, ns
 	return expected, slices.Compact(failed), nil
 }
 
-// policyGovernsNamespace keeps tenants from affecting namespaces outside their RBACPolicy's appliesTo scope.
-// A RestrictedBindDefinition without a live policy creates no bindings, so it is ignored.
-func (r *NamespaceStatusReconciler) policyGovernsNamespace(ctx context.Context,
+// expandRestrictedBindDefinition adds the claims of a RestrictedBindDefinition selecting ns and reports whether it failed.
+func (r *NamespaceStatusReconciler) expandRestrictedBindDefinition(ctx context.Context,
 	rbd *authorizationv1alpha1.RestrictedBindDefinition, ns *corev1.Namespace, labelGetter *clientLabelGetter,
+	expected map[string][]expectedRoleBinding,
 ) (bool, error) {
+	rbacPolicy, governed, err := r.governingPolicy(ctx, rbd, ns, labelGetter)
+	if err != nil || !governed {
+		return false, err
+	}
+	// The policy is live here, so a missing/deleting-policy status is stale until the definition re-evaluates it.
+	upToDate := rbd.Status.ObservedGeneration == rbd.Generation && !reportsPolicyUnavailable(rbd)
+	if !expandNamespaceBindings(rbd, rbd.Spec.TargetName, upToDate, rbd.Spec.Subjects, rbd.Spec.RoleBindings, ns, expected) ||
+		!upToDate {
+		return false, nil
+	}
+	if definitionNeedsIntervention(rbd) {
+		return true, nil
+	}
+	if len(rbd.Status.PolicyViolations) == 0 {
+		return false, nil
+	}
+	// ObservedGeneration does not cover policy edits, so violations count only while the live policy still has them.
+	violations := policy.EvaluateBindDefinition(ctx, rbacPolicy, rbd, labelGetter)
+	if err := labelGetter.Err(); err != nil {
+		return false, fmt.Errorf("evaluate RBACPolicy %s: %w", rbacPolicy.Name, err)
+	}
+	return len(violations) > 0, nil
+}
+
+// governingPolicy returns the live RBACPolicy of the definition and whether its appliesTo scope covers the namespace,
+// which keeps tenants from affecting namespaces outside it. A RestrictedBindDefinition without a live policy creates
+// no bindings, so it governs nothing.
+func (r *NamespaceStatusReconciler) governingPolicy(ctx context.Context,
+	rbd *authorizationv1alpha1.RestrictedBindDefinition, ns *corev1.Namespace, labelGetter *clientLabelGetter,
+) (*authorizationv1alpha1.RBACPolicy, bool, error) {
 	rbacPolicy := &authorizationv1alpha1.RBACPolicy{}
 	if err := r.client.Get(ctx, types.NamespacedName{Name: rbd.Spec.PolicyRef.Name}, rbacPolicy); err != nil {
 		if apierrors.IsNotFound(err) {
-			return false, nil
+			return nil, false, nil
 		}
-		return false, fmt.Errorf("get RBACPolicy %s: %w", rbd.Spec.PolicyRef.Name, err)
+		return nil, false, fmt.Errorf("get RBACPolicy %s: %w", rbd.Spec.PolicyRef.Name, err)
 	}
 	if !rbacPolicy.DeletionTimestamp.IsZero() {
-		return false, nil
+		return nil, false, nil
 	}
 	governed := policy.NamespaceInScope(ctx, rbacPolicy.Spec.AppliesTo, ns.Name, labelGetter)
 	if err := labelGetter.Err(); err != nil {
-		return false, fmt.Errorf("evaluate RBACPolicy %s scope: %w", rbacPolicy.Name, err)
+		return nil, false, fmt.Errorf("evaluate RBACPolicy %s scope: %w", rbacPolicy.Name, err)
 	}
-	return governed, nil
+	return rbacPolicy, governed, nil
 }
 
 func reportsPolicyUnavailable(rbd *authorizationv1alpha1.RestrictedBindDefinition) bool {

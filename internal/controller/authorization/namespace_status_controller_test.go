@@ -351,6 +351,12 @@ func TestNamespaceStatusReconcile(t *testing.T) {
 	missingPolicyRBD := violatingRBD.DeepCopy()
 	missingPolicyRBD.Spec.PolicyRef.Name = "missing-policy"
 
+	// The policy was edited to allow the role, but the definition has not re-evaluated it yet.
+	relaxedPolicy := nsStatusTestPolicy()
+	relaxedPolicy.Spec.BindingLimits = &authorizationv1alpha1.BindingLimits{
+		ClusterRoleBindingLimits: &authorizationv1alpha1.RoleRefLimits{AllowedRoleRefs: []string{"view"}},
+	}
+
 	// The policy exists again, but the definition still reports it as missing.
 	stalePolicyRBD := violatingRBD.DeepCopy()
 	stalePolicyRBD.Status.PolicyViolations = []string{`policy "tenant-policy" not found`}
@@ -519,6 +525,14 @@ func TestNamespaceStatusReconcile(t *testing.T) {
 			objs:              []client.Object{nsStatusTestNamespaceObj(true), violatingRBD, nsStatusTestPolicy()},
 			wantStatus:        metav1.ConditionFalse,
 			wantReason:        authorizationv1alpha1.RoleBindingsFailedReason,
+		},
+		{
+			name:              "policy violations the edited policy no longer has",
+			includeRestricted: true,
+			objs:              []client.Object{nsStatusTestNamespaceObj(true), violatingRBD, relaxedPolicy},
+			wantStatus:        metav1.ConditionFalse,
+			wantReason:        authorizationv1alpha1.RoleBindingsPendingReason,
+			wantRequeue:       true,
 		},
 		{
 			name:        "stall from a previous generation",

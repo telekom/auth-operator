@@ -293,6 +293,17 @@ var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"
 			haveReason(corev1.ConditionFalse, authorizationv1alpha1.RoleBindingsFailedReason),
 			HaveField("Message", Equal("1 definition(s) selecting this namespace failed to reconcile")),
 		))
+
+		// The definition's recorded violations stay, as before its controller re-evaluates the edited policy.
+		By("reporting Pending once the policy allows the definition")
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rbacPolicy), rbacPolicy)).To(Succeed())
+		rbacPolicy.Spec.BindingLimits = &authorizationv1alpha1.BindingLimits{
+			ClusterRoleBindingLimits: &authorizationv1alpha1.RoleRefLimits{AllowedRoleRefs: []string{"edit"}},
+		}
+		rbacPolicy.Spec.SubjectLimits = &authorizationv1alpha1.SubjectLimits{AllowedKinds: []string{rbacv1.UserKind}}
+		Expect(k8sClient.Update(ctx, rbacPolicy)).To(Succeed())
+		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(
+			haveReason(corev1.ConditionFalse, authorizationv1alpha1.RoleBindingsPendingReason))
 	})
 
 	It("preserves the termination condition written by the shared auth-operator field manager", func() {
