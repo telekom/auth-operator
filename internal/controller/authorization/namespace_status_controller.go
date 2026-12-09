@@ -441,7 +441,7 @@ func (r *NamespaceStatusReconciler) expectedRoleBindings(ctx context.Context, ns
 		labelGetter := newLabelGetter(r.client)
 		for i := range rbdList.Items {
 			rbd := &rbdList.Items[i]
-			if !rbd.DeletionTimestamp.IsZero() {
+			if !rbd.DeletionTimestamp.IsZero() || !namespaceBindingsSelectNamespace(rbd.Spec.RoleBindings, ns) {
 				continue
 			}
 			governed, err := r.policyGovernsNamespace(ctx, rbd, ns, labelGetter)

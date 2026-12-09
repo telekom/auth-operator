@@ -734,6 +734,42 @@ func TestPolicyScopeChangedPredicate(t *testing.T) {
 	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: labelChanged})).To(BeFalse())
 }
 
+func TestNamespaceStatusReconcileReadsPoliciesOnlyForSelectingDefinitions(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	rbd := func(name, policyName, namespace string) *authorizationv1alpha1.RestrictedBindDefinition {
+		return &authorizationv1alpha1.RestrictedBindDefinition{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "policy-ns"},
+			Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+				PolicyRef:    authorizationv1alpha1.RBACPolicyReference{Name: policyName},
+				TargetName:   name,
+				RoleBindings: []authorizationv1alpha1.NamespaceBinding{{ClusterRoleRefs: []string{"view"}, Namespace: namespace}},
+			},
+		}
+	}
+	var policyReads []string
+	c := fake.NewClientBuilder().WithScheme(newTestScheme()).
+		WithObjects(nsStatusTestNamespaceObj(true), nsStatusTestPolicy(),
+			rbd("selecting", nsStatusTestPolicy().Name, nsStatusTestNamespace),
+			rbd("elsewhere", "elsewhere-policy", "other-tenant")).
+		WithStatusSubresource(&corev1.Namespace{}).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				if _, ok := obj.(*authorizationv1alpha1.RBACPolicy); ok {
+					policyReads = append(policyReads, key.Name)
+				}
+				return c.Get(ctx, key, obj, opts...)
+			},
+		}).
+		Build()
+
+	_, err := newTestNamespaceStatusReconciler(c, true).Reconcile(context.Background(),
+		reconcile.Request{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}})
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(policyReads).To(ConsistOf(nsStatusTestPolicy().Name))
+}
+
 func TestManagedRoleBindingPredicate(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
