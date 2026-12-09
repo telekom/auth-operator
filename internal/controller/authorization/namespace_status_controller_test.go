@@ -156,7 +156,7 @@ func TestNamespaceStatusReconcile(t *testing.T) {
 
 	// The RestrictedBindDefinition controller leaves skipped ServiceAccounts out of the RoleBinding.
 	skippedSARBD := &authorizationv1alpha1.RestrictedBindDefinition{
-		ObjectMeta: metav1.ObjectMeta{Name: "tenant-rbd", Namespace: "policy-ns", UID: types.UID("rbd-uid"), Generation: 1},
+		ObjectMeta: metav1.ObjectMeta{Name: "tenant-rbd", UID: types.UID("rbd-uid"), Generation: 1},
 		Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
 			PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: nsStatusTestPolicy().Name},
 			TargetName: "restricted",
@@ -178,7 +178,7 @@ func TestNamespaceStatusReconcile(t *testing.T) {
 	skippedSARoleBinding.Name = helpers.BuildBindingName("restricted", "edit")
 
 	violatingRBD := &authorizationv1alpha1.RestrictedBindDefinition{
-		ObjectMeta: metav1.ObjectMeta{Name: "tenant-rbd", Namespace: "policy-ns", UID: types.UID("rbd-uid")},
+		ObjectMeta: metav1.ObjectMeta{Name: "tenant-rbd", UID: types.UID("rbd-uid")},
 		Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
 			PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: nsStatusTestPolicy().Name},
 			TargetName: "restricted",
@@ -609,7 +609,7 @@ func TestNamespaceStatusMappers(t *testing.T) {
 	g.Expect(r.bindDefinitionToNamespaces(ctx, nsStatusTestBindDefinition())).To(Equal(want))
 
 	rbd := &authorizationv1alpha1.RestrictedBindDefinition{
-		ObjectMeta: metav1.ObjectMeta{Name: "rbd", Namespace: "policy-ns"},
+		ObjectMeta: metav1.ObjectMeta{Name: "rbd"},
 		Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
 			TargetName:   "restricted",
 			RoleBindings: nsStatusTestBindDefinition().Spec.RoleBindings,
@@ -637,7 +637,7 @@ func TestNamespaceStatusClusterRoleMapper(t *testing.T) {
 		Name: "via-rbd", Labels: map[string]string{authorizationv1alpha1.LabelKeyOwner: authorizationv1alpha1.OwnerTenant},
 	}}
 	rbd := &authorizationv1alpha1.RestrictedBindDefinition{
-		ObjectMeta: metav1.ObjectMeta{Name: "rbd", Namespace: "policy-ns"},
+		ObjectMeta: metav1.ObjectMeta{Name: "rbd"},
 		Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
 			TargetName:   "restricted",
 			RoleBindings: []authorizationv1alpha1.NamespaceBinding{{ClusterRoleRefs: []string{"view"}, Namespace: "via-rbd"}},
@@ -688,7 +688,7 @@ func TestNamespaceStatusRBACPolicyMapper(t *testing.T) {
 		Labels: map[string]string{authorizationv1alpha1.LabelKeyOwner: authorizationv1alpha1.OwnerTenant},
 	}}
 	referencing := &authorizationv1alpha1.RestrictedBindDefinition{
-		ObjectMeta: metav1.ObjectMeta{Name: "referencing", Namespace: "policy-ns"},
+		ObjectMeta: metav1.ObjectMeta{Name: "referencing"},
 		Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
 			PolicyRef:    authorizationv1alpha1.RBACPolicyReference{Name: nsStatusTestPolicy().Name},
 			TargetName:   "restricted",
@@ -740,7 +740,7 @@ func TestNamespaceStatusReconcileReadsPoliciesOnlyForSelectingDefinitions(t *tes
 
 	rbd := func(name, policyName, namespace string) *authorizationv1alpha1.RestrictedBindDefinition {
 		return &authorizationv1alpha1.RestrictedBindDefinition{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "policy-ns"},
+			ObjectMeta: metav1.ObjectMeta{Name: name},
 			Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
 				PolicyRef:    authorizationv1alpha1.RBACPolicyReference{Name: policyName},
 				TargetName:   name,
@@ -768,6 +768,17 @@ func TestNamespaceStatusReconcileReadsPoliciesOnlyForSelectingDefinitions(t *tes
 		reconcile.Request{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}})
 	g.Expect(err).NotTo(HaveOccurred())
 	g.Expect(policyReads).To(ConsistOf(nsStatusTestPolicy().Name))
+}
+
+func TestDefinitionRef(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	bd := nsStatusTestBindDefinition()
+	rbd := &authorizationv1alpha1.RestrictedBindDefinition{ObjectMeta: metav1.ObjectMeta{Name: bd.Name}}
+
+	g.Expect(definitionRef(bd)).To(Equal("BindDefinition/tenant-bd"))
+	g.Expect(definitionRef(rbd)).To(Equal("RestrictedBindDefinition/tenant-bd"))
 }
 
 func TestManagedRoleBindingPredicate(t *testing.T) {
@@ -1077,7 +1088,7 @@ func TestDefinitionChangeAffectsNamespacesPredicate(t *testing.T) {
 	}
 	rbd := func(violations ...string) *authorizationv1alpha1.RestrictedBindDefinition {
 		return &authorizationv1alpha1.RestrictedBindDefinition{
-			ObjectMeta: metav1.ObjectMeta{Name: "rbd", Namespace: "policy-ns", Generation: 1},
+			ObjectMeta: metav1.ObjectMeta{Name: "rbd", Generation: 1},
 			Status:     authorizationv1alpha1.RestrictedBindDefinitionStatus{ObservedGeneration: 1, PolicyViolations: violations},
 		}
 	}

@@ -258,7 +258,7 @@ func (r *NamespaceStatusReconciler) restrictedBindDefinitionToNamespaces(ctx con
 	nsList, err := getNamespacesWithOwnerLabel(ctx, r.client)
 	if err != nil {
 		log.FromContext(ctx).Error(err, "failed to map RestrictedBindDefinition to namespaces",
-			"namespace", rbd.Namespace, "name", rbd.Name)
+			"restrictedBindDefinition", rbd.Name)
 		return nil
 	}
 	rbs := rbd.Spec.RoleBindings
@@ -501,11 +501,12 @@ func conflictingClaimOwners(expected map[string][]expectedRoleBinding) []string 
 	return owners
 }
 
+// definitionRef names a definition by kind; both kinds are cluster-scoped and may share a name.
 func definitionRef(owner client.Object) string {
-	if owner.GetNamespace() == "" {
-		return authorizationv1alpha1.BindDefinitionKind + "/" + owner.GetName()
+	if _, ok := owner.(*authorizationv1alpha1.RestrictedBindDefinition); ok {
+		return authorizationv1alpha1.RestrictedBindDefinitionKind + "/" + owner.GetName()
 	}
-	return authorizationv1alpha1.RestrictedBindDefinitionKind + "/" + owner.GetNamespace() + "/" + owner.GetName()
+	return authorizationv1alpha1.BindDefinitionKind + "/" + owner.GetName()
 }
 
 // definitionNeedsIntervention reports a stall that does not resolve on its own. Only a BindDefinition stalled by

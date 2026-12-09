@@ -208,7 +208,7 @@ var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"
 			Expect(client.IgnoreNotFound(k8sClient.Delete(context.Background(), rbacPolicy))).To(Succeed())
 		})
 		rbd := &authorizationv1alpha1.RestrictedBindDefinition{
-			ObjectMeta: metav1.ObjectMeta{Name: uniqueName("namespace-status"), Namespace: ns.Name},
+			ObjectMeta: metav1.ObjectMeta{Name: uniqueName("namespace-status")},
 			Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
 				PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: rbacPolicy.Name},
 				TargetName: uniqueName("namespace-status"),

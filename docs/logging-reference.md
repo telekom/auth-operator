@@ -244,7 +244,7 @@ listed. Keys that name only platform-defined resources (`bindDefinition`,
 | `newValue` | `tenant-pii` | `tenant-user` | `V(2)` | Namespace label value after a change |
 | `removedValue` | `tenant-pii` | `tenant-user` | `V(1)` | Value of a removed namespace label |
 | `rbd` | `tenant-pii` | `tenant-user` | `V(0)` | RestrictedBindDefinition name, chosen by a tenant |
-| `restrictedBindDefinition` | `tenant-pii` | `tenant-user` | `V(1)` | RestrictedBindDefinition name, chosen by a tenant |
+| `restrictedBindDefinition` | `tenant-pii` | `tenant-user` | `error` | RestrictedBindDefinition name, chosen by a tenant |
 | `currentName` | `tenant-pii` | `tenant-user` | `V(0)` | Name of a RestrictedBindDefinition that conflicts with an owner |
 | `ownerName` | `tenant-pii` | `tenant-user` | `V(0)` | Name of the RestrictedBindDefinition that owns a binding |
 | `rrd` | `tenant-pii` | `tenant-user` | `V(0)` | RestrictedRoleDefinition name, chosen by a tenant |
@@ -550,7 +550,7 @@ Runs in: `controller`.
 | error | `failed to map BindDefinition to namespaces` | `bindDefinition` |
 | error | `failed to map ClusterRole to namespaces` | `clusterRole` |
 | error | `failed to map RBACPolicy to namespaces` | `rbacPolicy` |
-| error | `failed to map RestrictedBindDefinition to namespaces` | `namespace`, `name` |
+| error | `failed to map RestrictedBindDefinition to namespaces` | `restrictedBindDefinition` |
 | V(0) | `namespace RoleBindings condition changed` | `namespace`, `status`, `reason`, `missingRoleBindings`, `failedDefinitions` |
 | V(0) | `namespace RoleBindings condition removed` | `namespace` |
 | V(2) | `namespace RoleBindings evaluated` | `namespace`, `reason`, `expectedCount`, `missingCount`, `failedCount` |
