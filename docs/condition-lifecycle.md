@@ -316,7 +316,10 @@ BindDefinition or RestrictedBindDefinition is `Stalled`, a
 RestrictedBindDefinition reports policy violations, or two definitions generate
 the same RoleBinding name with different roles (for example target `team-edit`
 with role `view` and target `team` with role `edit-view`); it needs human
-action. A BindDefinition that is `Stalled` with reason `MissingRoleRefs`
+action. A RestrictedBindDefinition only counts for namespaces inside its
+RBACPolicy's `appliesTo` scope, and not at all while that policy is missing or
+being deleted, so a tenant cannot block another tenant's namespace. A
+BindDefinition that is `Stalled` with reason `MissingRoleRefs`
 (`missing-role-policy: error` while referenced roles do not exist yet) counts
 as **Pending**, since the roles can still be created. **Pending** means a
 required RoleBinding is missing, has the wrong roleRef or owner, lacks one of

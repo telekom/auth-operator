@@ -77,6 +77,15 @@ func nsStatusTestClusterRole() *rbacv1.ClusterRole {
 	return &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "edit"}}
 }
 
+func nsStatusTestPolicy() *authorizationv1alpha1.RBACPolicy {
+	return &authorizationv1alpha1.RBACPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: "tenant-policy"},
+		Spec: authorizationv1alpha1.RBACPolicySpec{
+			AppliesTo: authorizationv1alpha1.PolicyScope{Namespaces: []string{nsStatusTestNamespace}},
+		},
+	}
+}
+
 func newTestNamespaceStatusReconciler(c client.Client, includeRestricted bool) *NamespaceStatusReconciler {
 	return NewNamespaceStatusReconciler(c, events.NewFakeRecorder(100), includeRestricted)
 }
@@ -149,6 +158,7 @@ func TestNamespaceStatusReconcile(t *testing.T) {
 	skippedSARBD := &authorizationv1alpha1.RestrictedBindDefinition{
 		ObjectMeta: metav1.ObjectMeta{Name: "tenant-rbd", Namespace: "policy-ns", UID: types.UID("rbd-uid"), Generation: 1},
 		Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+			PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: nsStatusTestPolicy().Name},
 			TargetName: "restricted",
 			Subjects: []rbacv1.Subject{
 				{Kind: rbacv1.UserKind, Name: "alice", APIGroup: rbacv1.GroupName},
@@ -170,6 +180,7 @@ func TestNamespaceStatusReconcile(t *testing.T) {
 	violatingRBD := &authorizationv1alpha1.RestrictedBindDefinition{
 		ObjectMeta: metav1.ObjectMeta{Name: "tenant-rbd", Namespace: "policy-ns", UID: types.UID("rbd-uid")},
 		Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+			PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: nsStatusTestPolicy().Name},
 			TargetName: "restricted",
 			RoleBindings: []authorizationv1alpha1.NamespaceBinding{{
 				ClusterRoleRefs: []string{"view"},
@@ -178,6 +189,21 @@ func TestNamespaceStatusReconcile(t *testing.T) {
 		},
 		Status: authorizationv1alpha1.RestrictedBindDefinitionStatus{PolicyViolations: []string{"role view is forbidden"}},
 	}
+
+	// Another tenant's RestrictedBindDefinition targets this namespace, outside its policy's appliesTo.
+	crossTenantRBD := violatingRBD.DeepCopy()
+	crossTenantRBD.Spec.PolicyRef.Name = "other-tenant-policy"
+	otherTenantPolicy := nsStatusTestPolicy()
+	otherTenantPolicy.Name = "other-tenant-policy"
+	otherTenantPolicy.Spec.AppliesTo = authorizationv1alpha1.PolicyScope{Namespaces: []string{"other-tenant"}}
+
+	selectorPolicy := nsStatusTestPolicy()
+	selectorPolicy.Spec.AppliesTo = authorizationv1alpha1.PolicyScope{
+		NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"tenant": "a"}},
+	}
+
+	missingPolicyRBD := violatingRBD.DeepCopy()
+	missingPolicyRBD.Spec.PolicyRef.Name = "missing-policy"
 
 	tests := []struct {
 		name              string
@@ -267,7 +293,7 @@ func TestNamespaceStatusReconcile(t *testing.T) {
 			name:              "RestrictedBindDefinition skipped a ServiceAccount",
 			includeRestricted: true,
 			objs: []client.Object{
-				nsStatusTestNamespaceObj(true), skippedSARBD, skippedSARoleBinding, nsStatusTestClusterRole(),
+				nsStatusTestNamespaceObj(true), skippedSARBD, skippedSARoleBinding, nsStatusTestClusterRole(), nsStatusTestPolicy(),
 			},
 			wantStatus:  metav1.ConditionFalse,
 			wantReason:  authorizationv1alpha1.RoleBindingsPendingReason,
@@ -298,9 +324,30 @@ func TestNamespaceStatusReconcile(t *testing.T) {
 		{
 			name:              "RestrictedBindDefinition with policy violations",
 			includeRestricted: true,
-			objs:              []client.Object{nsStatusTestNamespaceObj(true), violatingRBD},
+			objs:              []client.Object{nsStatusTestNamespaceObj(true), violatingRBD, nsStatusTestPolicy()},
 			wantStatus:        metav1.ConditionFalse,
 			wantReason:        authorizationv1alpha1.RoleBindingsFailedReason,
+		},
+		{
+			name:              "RestrictedBindDefinition in scope of a selector-based policy",
+			includeRestricted: true,
+			objs:              []client.Object{nsStatusTestNamespaceObj(true), violatingRBD, selectorPolicy},
+			wantStatus:        metav1.ConditionFalse,
+			wantReason:        authorizationv1alpha1.RoleBindingsFailedReason,
+		},
+		{
+			name:              "another tenant's RestrictedBindDefinition outside its policy scope",
+			includeRestricted: true,
+			objs:              []client.Object{nsStatusTestNamespaceObj(true), crossTenantRBD, otherTenantPolicy},
+			wantStatus:        metav1.ConditionTrue,
+			wantReason:        authorizationv1alpha1.RoleBindingsNotRequiredReason,
+		},
+		{
+			name:              "RestrictedBindDefinition whose RBACPolicy does not exist",
+			includeRestricted: true,
+			objs:              []client.Object{nsStatusTestNamespaceObj(true), missingPolicyRBD},
+			wantStatus:        metav1.ConditionTrue,
+			wantReason:        authorizationv1alpha1.RoleBindingsNotRequiredReason,
 		},
 		{
 			name:       "RestrictedBindDefinitions ignored when CRD is not enabled",

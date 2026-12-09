@@ -32,6 +32,7 @@ import (
 	conditions "github.com/telekom/auth-operator/pkg/conditions"
 	"github.com/telekom/auth-operator/pkg/helpers"
 	"github.com/telekom/auth-operator/pkg/metrics"
+	"github.com/telekom/auth-operator/pkg/policy"
 	pkgssa "github.com/telekom/auth-operator/pkg/ssa"
 	"github.com/telekom/auth-operator/pkg/tracing"
 )
@@ -52,6 +53,7 @@ var namespaceStatusFieldOwner = pkgssa.FieldOwnerFor("namespace-status")
 
 // +kubebuilder:rbac:groups=authorization.t-caas.telekom.com,resources=binddefinitions,verbs=get;list;watch
 // +kubebuilder:rbac:groups=authorization.t-caas.telekom.com,resources=restrictedbinddefinitions,verbs=get;list;watch
+// +kubebuilder:rbac:groups=authorization.t-caas.telekom.com,resources=rbacpolicies,verbs=get;list;watch
 // +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=rolebindings,verbs=get;list;watch
 // +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterroles,verbs=get;list;watch
 // +kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles,verbs=get;list;watch
@@ -382,9 +384,17 @@ func (r *NamespaceStatusReconciler) expectedRoleBindings(ctx context.Context, ns
 		if err := r.client.List(ctx, rbdList); err != nil {
 			return nil, nil, fmt.Errorf("list RestrictedBindDefinitions: %w", err)
 		}
+		labelGetter := newLabelGetter(r.client)
 		for i := range rbdList.Items {
 			rbd := &rbdList.Items[i]
 			if !rbd.DeletionTimestamp.IsZero() {
+				continue
+			}
+			governed, err := r.policyGovernsNamespace(ctx, rbd, ns, labelGetter)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !governed {
 				continue
 			}
 			upToDate := rbd.Status.ObservedGeneration == rbd.Generation
@@ -398,6 +408,28 @@ func (r *NamespaceStatusReconciler) expectedRoleBindings(ctx context.Context, ns
 	failed = append(failed, conflictingClaimOwners(expected)...)
 	slices.Sort(failed)
 	return expected, slices.Compact(failed), nil
+}
+
+// policyGovernsNamespace keeps tenants from affecting namespaces outside their RBACPolicy's appliesTo scope.
+// A RestrictedBindDefinition without a live policy creates no bindings, so it is ignored.
+func (r *NamespaceStatusReconciler) policyGovernsNamespace(ctx context.Context,
+	rbd *authorizationv1alpha1.RestrictedBindDefinition, ns *corev1.Namespace, labelGetter *clientLabelGetter,
+) (bool, error) {
+	rbacPolicy := &authorizationv1alpha1.RBACPolicy{}
+	if err := r.client.Get(ctx, types.NamespacedName{Name: rbd.Spec.PolicyRef.Name}, rbacPolicy); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("get RBACPolicy %s: %w", rbd.Spec.PolicyRef.Name, err)
+	}
+	if !rbacPolicy.DeletionTimestamp.IsZero() {
+		return false, nil
+	}
+	governed := policy.NamespaceInScope(ctx, rbacPolicy.Spec.AppliesTo, ns.Name, labelGetter)
+	if err := labelGetter.Err(); err != nil {
+		return false, fmt.Errorf("evaluate RBACPolicy %s scope: %w", rbacPolicy.Name, err)
+	}
+	return governed, nil
 }
 
 // conflictingClaimOwners returns the definitions that claim one RoleBinding name with different owners or roles;

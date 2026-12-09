@@ -197,10 +197,20 @@ var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"
 
 	It("reports Failed for a RestrictedBindDefinition with policy violations", func() {
 		ns := createNamespace(map[string]string{authorizationv1alpha1.LabelKeyOwner: authorizationv1alpha1.OwnerTenant})
+		rbacPolicy := &authorizationv1alpha1.RBACPolicy{
+			ObjectMeta: metav1.ObjectMeta{Name: uniqueName("namespace-status-policy")},
+			Spec: authorizationv1alpha1.RBACPolicySpec{
+				AppliesTo: authorizationv1alpha1.PolicyScope{Namespaces: []string{ns.Name}},
+			},
+		}
+		Expect(k8sClient.Create(ctx, rbacPolicy)).To(Succeed())
+		DeferCleanup(func() {
+			Expect(client.IgnoreNotFound(k8sClient.Delete(context.Background(), rbacPolicy))).To(Succeed())
+		})
 		rbd := &authorizationv1alpha1.RestrictedBindDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: uniqueName("namespace-status"), Namespace: ns.Name},
 			Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
-				PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: "namespace-status-policy"},
+				PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: rbacPolicy.Name},
 				TargetName: uniqueName("namespace-status"),
 				Subjects:   []rbacv1.Subject{{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: "tenant-user"}},
 				RoleBindings: []authorizationv1alpha1.NamespaceBinding{{
