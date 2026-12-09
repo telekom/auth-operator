@@ -358,6 +358,7 @@ Runs in: `controller`.
 | V(0) | `waiting for required CRDs to be established` | `timeout` |
 | V(1) | `API server /metrics capability probe unavailable; constrained impersonation support will be inferred from the server version` | `error` |
 | V(1) | `API server version lookup unavailable for capability detection` | `error` |
+| V(1) | `RestrictedBindDefinition API check failed` | `error` |
 
 ### Webhook server setup
 
