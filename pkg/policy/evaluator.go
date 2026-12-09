@@ -48,7 +48,7 @@ func EvaluateBindDefinition(
 	// declared governance scope. Static namespace entries and NamespaceSelector are
 	// combined with OR semantics.
 	for i, nb := range rbd.Spec.RoleBindings {
-		if nb.Namespace != "" && !namespaceInScope(ctx, policy.Spec.AppliesTo, nb.Namespace, labelGetter) {
+		if nb.Namespace != "" && !NamespaceInScope(ctx, policy.Spec.AppliesTo, nb.Namespace, labelGetter) {
 			violations = append(violations, Violation{
 				Field:   fmt.Sprintf("spec.roleBindings[%d].namespace", i),
 				Message: fmt.Sprintf("namespace %q is outside the policy's appliesTo scope", nb.Namespace),
@@ -72,7 +72,7 @@ func EvaluateBindDefinition(
 				continue
 			}
 			for _, namespace := range namespaces {
-				if !namespaceInScope(ctx, policy.Spec.AppliesTo, namespace, labelGetter) {
+				if !NamespaceInScope(ctx, policy.Spec.AppliesTo, namespace, labelGetter) {
 					violations = append(violations, Violation{
 						Field:   fmt.Sprintf("%s (resolved: %s)", fieldPath, namespace),
 						Message: fmt.Sprintf("namespace %q is outside the policy's appliesTo scope", namespace),
@@ -86,7 +86,7 @@ func EvaluateBindDefinition(
 		if subject.Kind != rbacv1.ServiceAccountKind || subject.Namespace == "" {
 			continue
 		}
-		if !namespaceInScope(ctx, policy.Spec.AppliesTo, subject.Namespace, labelGetter) {
+		if !NamespaceInScope(ctx, policy.Spec.AppliesTo, subject.Namespace, labelGetter) {
 			violations = append(violations, Violation{
 				Field:   fmt.Sprintf("spec.subjects[%d].namespace", i),
 				Message: fmt.Sprintf("ServiceAccount namespace %q is outside the policy's appliesTo scope", subject.Namespace),

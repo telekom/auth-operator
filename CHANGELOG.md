@@ -52,7 +52,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   missing, and with `AuthOperatorRoleBindingsFailed` when an owning definition
   is stalled (other than by `missing-role-policy: error`), violates its
   RBACPolicy, or collides with another definition's RoleBinding name. Messages
-  carry counts only; the controller logs the names.
+  carry counts only; the controller logs the names. RestrictedBindDefinitions
+  only count inside their RBACPolicy's `appliesTo` scope.
   Pending namespaces are rechecked with backoff (10 s to 5 minutes), settled
   ones every 10 minutes, and creating or deleting a referenced role
   re-evaluates them immediately. GitOps tools can gate
