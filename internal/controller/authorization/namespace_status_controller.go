@@ -655,16 +655,22 @@ type compiledNamespaceBinding struct {
 	selectors []labels.Selector
 }
 
-// compileNamespaceBinding parses a binding once; bindings without role refs or with invalid selectors select nothing.
+// compileNamespaceBinding parses a binding once; bindings without role refs select nothing.
+// Invalid selectors are skipped individually, so a valid match still claims the namespace and the definition's stall counts.
 func compileNamespaceBinding(b authorizationv1alpha1.NamespaceBinding) (compiledNamespaceBinding, bool) {
 	if len(b.ClusterRoleRefs) == 0 && len(b.RoleRefs) == 0 {
 		return compiledNamespaceBinding{}, false
 	}
-	selectors, err := b.Selectors()
-	if err != nil {
-		return compiledNamespaceBinding{}, false
+	if b.Namespace != "" {
+		return compiledNamespaceBinding{namespace: b.Namespace}, true
 	}
-	return compiledNamespaceBinding{namespace: b.Namespace, selectors: selectors}, true
+	selectors := make([]labels.Selector, 0, len(b.NamespaceSelector))
+	for i := range b.NamespaceSelector {
+		if selector, err := metav1.LabelSelectorAsSelector(&b.NamespaceSelector[i]); err == nil {
+			selectors = append(selectors, selector)
+		}
+	}
+	return compiledNamespaceBinding{selectors: selectors}, true
 }
 
 func (c compiledNamespaceBinding) selects(ns *corev1.Namespace) bool {

@@ -139,6 +139,12 @@ func TestNamespaceStatusReconcile(t *testing.T) {
 	outdatedBD := nsStatusTestBindDefinition()
 	outdatedBD.Generation = 2
 
+	// Admission normally rejects the malformed selector; the binding controller stalls on the whole entry.
+	mixedSelectorBD := stalledBD.DeepCopy()
+	mixedSelectorBD.Spec.RoleBindings[0].NamespaceSelector = append([]metav1.LabelSelector{{
+		MatchExpressions: []metav1.LabelSelectorRequirement{{Key: "tenant", Operator: "Bogus", Values: []string{"a"}}},
+	}}, mixedSelectorBD.Spec.RoleBindings[0].NamespaceSelector...)
+
 	withoutSubjects := nsStatusTestRoleBinding(ownedBy)
 	withoutSubjects.Subjects = nil
 	driftedSubjects := nsStatusTestRoleBinding(ownedBy)
@@ -331,6 +337,12 @@ func TestNamespaceStatusReconcile(t *testing.T) {
 			},
 			wantStatus: metav1.ConditionTrue,
 			wantReason: authorizationv1alpha1.RoleBindingsReconciledReason,
+		},
+		{
+			name:       "stalled definition with a malformed selector next to a matching one",
+			objs:       []client.Object{nsStatusTestNamespaceObj(true), mixedSelectorBD, nsStatusTestClusterRole()},
+			wantStatus: metav1.ConditionFalse,
+			wantReason: authorizationv1alpha1.RoleBindingsFailedReason,
 		},
 		{
 			name:       "stalled definition wins over missing RoleBinding",
@@ -585,6 +597,17 @@ func TestNamespaceBindingsSelectNamespace(t *testing.T) {
 					{Key: "tenant", Operator: "Bogus", Values: []string{"a"}},
 				}}},
 			},
+		},
+		{
+			name: "valid selector next to an invalid one still matches",
+			binding: authorizationv1alpha1.NamespaceBinding{
+				ClusterRoleRefs: []string{"edit"},
+				NamespaceSelector: []metav1.LabelSelector{
+					{MatchExpressions: []metav1.LabelSelectorRequirement{{Key: "tenant", Operator: "Bogus", Values: []string{"a"}}}},
+					{MatchLabels: map[string]string{"tenant": "a"}},
+				},
+			},
+			want: true,
 		},
 	}
 
