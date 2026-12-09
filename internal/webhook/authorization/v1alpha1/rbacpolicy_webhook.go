@@ -21,16 +21,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
-)
 
-const (
-	// PolicyRefField is the field index path for lookups by policy reference name.
-	// This must match the index registered in pkg/indexer.
-	PolicyRefField = ".spec.policyRef.name"
-
-	// HasDefaultAssignmentField indexes RBACPolicy by whether defaultAssignment is set.
-	// Used by admission-time default-policy enforcement to avoid full-policy scans.
-	HasDefaultAssignmentField = ".spec.hasDefaultAssignment"
+	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 )
 
 // RBACPolicyValidator implements admission.Validator for RBACPolicy.
@@ -43,11 +35,11 @@ type RBACPolicyValidator struct {
 	Reader client.Reader
 }
 
-var _ admission.Validator[*RBACPolicy] = &RBACPolicyValidator{}
+var _ admission.Validator[*authorizationv1alpha1.RBACPolicy] = &RBACPolicyValidator{}
 
-// SetupWebhookWithManager will setup the manager to manage the webhooks.
-func (r *RBACPolicy) SetupWebhookWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewWebhookManagedBy(mgr, r).
+// SetupRBACPolicyWebhookWithManager registers the RBACPolicy validating webhook with the manager.
+func SetupRBACPolicyWebhookWithManager(mgr ctrl.Manager) error {
+	return ctrl.NewWebhookManagedBy(mgr, &authorizationv1alpha1.RBACPolicy{}).
 		WithValidator(&RBACPolicyValidator{
 			Client: mgr.GetClient(),
 			Reader: mgr.GetAPIReader(),
@@ -58,8 +50,8 @@ func (r *RBACPolicy) SetupWebhookWithManager(mgr ctrl.Manager) error {
 // +kubebuilder:webhook:path=/validate-authorization-t-caas-telekom-com-v1alpha1-rbacpolicy,mutating=false,failurePolicy=fail,sideEffects=None,groups=authorization.t-caas.telekom.com,resources=rbacpolicies,verbs=create;update;delete,versions=v1alpha1,name=rbacpolicy.validating.webhook.auth.t-caas.telekom.de,admissionReviewVersions=v1
 
 // ValidateCreate implements admission.Validator for RBACPolicy.
-func (v *RBACPolicyValidator) ValidateCreate(ctx context.Context, obj *RBACPolicy) (admission.Warnings, error) {
-	ctx, cancel := context.WithTimeout(ctx, WebhookCacheTimeout)
+func (v *RBACPolicyValidator) ValidateCreate(ctx context.Context, obj *authorizationv1alpha1.RBACPolicy) (admission.Warnings, error) {
+	ctx, cancel := context.WithTimeout(ctx, authorizationv1alpha1.WebhookCacheTimeout)
 	defer cancel()
 
 	logger := log.FromContext(ctx).WithName("rbacpolicy-webhook")
@@ -76,8 +68,8 @@ func (v *RBACPolicyValidator) ValidateCreate(ctx context.Context, obj *RBACPolic
 }
 
 // ValidateUpdate implements admission.Validator for RBACPolicy.
-func (v *RBACPolicyValidator) ValidateUpdate(ctx context.Context, oldObj, newObj *RBACPolicy) (admission.Warnings, error) {
-	ctx, cancel := context.WithTimeout(ctx, WebhookCacheTimeout)
+func (v *RBACPolicyValidator) ValidateUpdate(ctx context.Context, oldObj, newObj *authorizationv1alpha1.RBACPolicy) (admission.Warnings, error) {
+	ctx, cancel := context.WithTimeout(ctx, authorizationv1alpha1.WebhookCacheTimeout)
 	defer cancel()
 
 	logger := log.FromContext(ctx).WithName("rbacpolicy-webhook")
@@ -95,8 +87,8 @@ func (v *RBACPolicyValidator) ValidateUpdate(ctx context.Context, oldObj, newObj
 
 // ValidateDelete checks if any RestrictedBindDefinitions or RestrictedRoleDefinitions
 // still reference this policy. If so, deletion is blocked.
-func (v *RBACPolicyValidator) ValidateDelete(ctx context.Context, obj *RBACPolicy) (admission.Warnings, error) {
-	ctx, cancel := context.WithTimeout(ctx, WebhookCacheTimeout)
+func (v *RBACPolicyValidator) ValidateDelete(ctx context.Context, obj *authorizationv1alpha1.RBACPolicy) (admission.Warnings, error) {
+	ctx, cancel := context.WithTimeout(ctx, authorizationv1alpha1.WebhookCacheTimeout)
 	defer cancel()
 
 	logger := log.FromContext(ctx).WithName("rbacpolicy-webhook")
@@ -114,7 +106,7 @@ func (v *RBACPolicyValidator) ValidateDelete(ctx context.Context, obj *RBACPolic
 	}
 	if hasRBDReference {
 		return nil, apierrors.NewForbidden(
-			schema.GroupResource{Group: GroupVersion.Group, Resource: "rbacpolicies"},
+			schema.GroupResource{Group: authorizationv1alpha1.GroupVersion.Group, Resource: "rbacpolicies"},
 			obj.Name,
 			fmt.Errorf("cannot delete: RestrictedBindDefinition(s) still reference this policy"),
 		)
@@ -127,7 +119,7 @@ func (v *RBACPolicyValidator) ValidateDelete(ctx context.Context, obj *RBACPolic
 	}
 	if hasRRDReference {
 		return nil, apierrors.NewForbidden(
-			schema.GroupResource{Group: GroupVersion.Group, Resource: "rbacpolicies"},
+			schema.GroupResource{Group: authorizationv1alpha1.GroupVersion.Group, Resource: "rbacpolicies"},
 			obj.Name,
 			fmt.Errorf("cannot delete: RestrictedRoleDefinition(s) still reference this policy"),
 		)
@@ -143,7 +135,7 @@ func (v *RBACPolicyValidator) defaultPolicyReader() client.Reader {
 	return v.Client
 }
 
-func (v *RBACPolicyValidator) validateDefaultAssignmentDoesNotOverlap(ctx context.Context, obj *RBACPolicy) error {
+func (v *RBACPolicyValidator) validateDefaultAssignmentDoesNotOverlap(ctx context.Context, obj *authorizationv1alpha1.RBACPolicy) error {
 	if obj.Spec.DefaultAssignment == nil {
 		return nil
 	}
@@ -152,7 +144,7 @@ func (v *RBACPolicyValidator) validateDefaultAssignmentDoesNotOverlap(ctx contex
 	reader := v.defaultPolicyReader()
 	continueToken := ""
 	for {
-		policyList := &RBACPolicyList{}
+		policyList := &authorizationv1alpha1.RBACPolicyList{}
 		nextContinueToken, err := listAdmissionPage(ctx, reader, policyList, continueToken)
 		if err != nil {
 			log.FromContext(ctx).Error(err, "failed to list RBACPolicies for defaultAssignment overlap validation")
@@ -178,13 +170,13 @@ func (v *RBACPolicyValidator) validateDefaultAssignmentDoesNotOverlap(ctx contex
 
 	if len(allErrs) > 0 {
 		return apierrors.NewInvalid(
-			schema.GroupKind{Group: GroupVersion.Group, Kind: "RBACPolicy"},
+			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: "RBACPolicy"},
 			obj.Name, allErrs)
 	}
 	return nil
 }
 
-func defaultAssignmentOverlapErrors(current *DefaultPolicyAssignment, existingPolicy string, existing *DefaultPolicyAssignment, fldPath *field.Path) field.ErrorList {
+func defaultAssignmentOverlapErrors(current *authorizationv1alpha1.DefaultPolicyAssignment, existingPolicy string, existing *authorizationv1alpha1.DefaultPolicyAssignment, fldPath *field.Path) field.ErrorList {
 	var allErrs field.ErrorList
 
 	existingGroups := make(map[string]struct{}, len(existing.Groups))
@@ -201,7 +193,7 @@ func defaultAssignmentOverlapErrors(current *DefaultPolicyAssignment, existingPo
 		}
 	}
 
-	existingServiceAccounts := make(map[SARef]struct{}, len(existing.ServiceAccounts))
+	existingServiceAccounts := make(map[authorizationv1alpha1.SARef]struct{}, len(existing.ServiceAccounts))
 	for _, serviceAccount := range existing.ServiceAccounts {
 		existingServiceAccounts[serviceAccount] = struct{}{}
 	}
@@ -221,7 +213,7 @@ func defaultAssignmentOverlapErrors(current *DefaultPolicyAssignment, existingPo
 func policyHasRestrictedBindDefinitionReference(ctx context.Context, reader client.Reader, policyName string) (bool, error) {
 	continueToken := ""
 	for {
-		rbdList := &RestrictedBindDefinitionList{}
+		rbdList := &authorizationv1alpha1.RestrictedBindDefinitionList{}
 		nextContinueToken, err := listAdmissionPage(ctx, reader, rbdList, continueToken)
 		if err != nil {
 			return false, err
@@ -241,7 +233,7 @@ func policyHasRestrictedBindDefinitionReference(ctx context.Context, reader clie
 func policyHasRestrictedRoleDefinitionReference(ctx context.Context, reader client.Reader, policyName string) (bool, error) {
 	continueToken := ""
 	for {
-		rrdList := &RestrictedRoleDefinitionList{}
+		rrdList := &authorizationv1alpha1.RestrictedRoleDefinitionList{}
 		nextContinueToken, err := listAdmissionPage(ctx, reader, rrdList, continueToken)
 		if err != nil {
 			return false, err
@@ -260,7 +252,7 @@ func policyHasRestrictedRoleDefinitionReference(ctx context.Context, reader clie
 
 // validateRBACPolicySpec validates the semantic correctness of the RBACPolicy spec
 // beyond what CEL/kubebuilder markers can express.
-func validateRBACPolicySpec(obj *RBACPolicy) error {
+func validateRBACPolicySpec(obj *authorizationv1alpha1.RBACPolicy) error {
 	var allErrs field.ErrorList
 
 	if obj.Spec.AppliesTo.NamespaceSelector == nil && len(obj.Spec.AppliesTo.Namespaces) == 0 {
@@ -351,7 +343,7 @@ func validateRBACPolicySpec(obj *RBACPolicy) error {
 
 	if len(allErrs) > 0 {
 		return apierrors.NewInvalid(
-			schema.GroupKind{Group: GroupVersion.Group, Kind: "RBACPolicy"},
+			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: "RBACPolicy"},
 			obj.Name, allErrs)
 	}
 
@@ -359,7 +351,7 @@ func validateRBACPolicySpec(obj *RBACPolicy) error {
 }
 
 // validateDefaultAssignment validates the optional default policy assignment block.
-func validateDefaultAssignment(da *DefaultPolicyAssignment, fldPath *field.Path) field.ErrorList {
+func validateDefaultAssignment(da *authorizationv1alpha1.DefaultPolicyAssignment, fldPath *field.Path) field.ErrorList {
 	if da == nil {
 		return nil
 	}
@@ -394,29 +386,29 @@ func validateDefaultAssignment(da *DefaultPolicyAssignment, fldPath *field.Path)
 
 // validateConstrainedImpersonationLimits validates the policy-side limits on
 // constrained impersonation grants.
-func validateConstrainedImpersonationLimits(limits *ConstrainedImpersonationLimits, fldPath *field.Path) field.ErrorList {
+func validateConstrainedImpersonationLimits(limits *authorizationv1alpha1.ConstrainedImpersonationLimits, fldPath *field.Path) field.ErrorList {
 	if limits == nil {
 		return nil
 	}
 
 	var allErrs field.ErrorList
 
-	validModes := make([]string, 0, len(AllImpersonationModes()))
-	for _, m := range AllImpersonationModes() {
+	validModes := make([]string, 0, len(authorizationv1alpha1.AllImpersonationModes()))
+	for _, m := range authorizationv1alpha1.AllImpersonationModes() {
 		validModes = append(validModes, string(m))
 	}
 	for i, mode := range limits.AllowedModes {
-		if !slices.Contains(AllImpersonationModes(), mode) {
+		if !slices.Contains(authorizationv1alpha1.AllImpersonationModes(), mode) {
 			allErrs = append(allErrs, field.NotSupported(fldPath.Child("allowedModes").Index(i), string(mode), validModes))
 		}
 	}
 
-	validResources := make([]string, 0, len(AllImpersonationIdentityResources()))
-	for _, r := range AllImpersonationIdentityResources() {
+	validResources := make([]string, 0, len(authorizationv1alpha1.AllImpersonationIdentityResources()))
+	for _, r := range authorizationv1alpha1.AllImpersonationIdentityResources() {
 		validResources = append(validResources, string(r))
 	}
 	for i, resource := range limits.AllowedIdentityResources {
-		if !slices.Contains(AllImpersonationIdentityResources(), resource) {
+		if !slices.Contains(authorizationv1alpha1.AllImpersonationIdentityResources(), resource) {
 			allErrs = append(allErrs, field.NotSupported(
 				fldPath.Child("allowedIdentityResources").Index(i), string(resource), validResources))
 		}
@@ -425,7 +417,7 @@ func validateConstrainedImpersonationLimits(limits *ConstrainedImpersonationLimi
 	allErrs = append(allErrs, validateNameMatchLimits(limits.IdentityNameLimits, fldPath.Child("identityNameLimits"))...)
 
 	for i, verb := range limits.ForbiddenActionVerbs {
-		if IsImpersonationVerb(verb) {
+		if authorizationv1alpha1.IsImpersonationVerb(verb) {
 			allErrs = append(allErrs, field.Invalid(fldPath.Child("forbiddenActionVerbs").Index(i), verb,
 				"must be the bare underlying verb (e.g. \"delete\"), not the impersonate-on:<mode>: encoded form"))
 		}
@@ -450,7 +442,7 @@ func validateConstrainedImpersonationLimits(limits *ConstrainedImpersonationLimi
 // silently skips those modes and falls back to legacy impersonation, quietly
 // bypassing every constrained-impersonation restriction. Combining the fields is
 // therefore rejected rather than accepted-and-degraded.
-func validateImpersonationConfig(ic *ImpersonationConfig, fldPath *field.Path) field.ErrorList {
+func validateImpersonationConfig(ic *authorizationv1alpha1.ImpersonationConfig, fldPath *field.Path) field.ErrorList {
 	if ic == nil {
 		return nil
 	}
@@ -496,7 +488,7 @@ func validateImpersonationConfig(ic *ImpersonationConfig, fldPath *field.Path) f
 }
 
 // validateImpersonationExclusivity enforces the header-mixing guardrail.
-func validateImpersonationExclusivity(ic *ImpersonationConfig, fldPath *field.Path) field.ErrorList {
+func validateImpersonationExclusivity(ic *authorizationv1alpha1.ImpersonationConfig, fldPath *field.Path) field.ErrorList {
 	var allErrs field.ErrorList
 
 	if ic.ServiceAccountRef == nil {
@@ -525,7 +517,7 @@ func validateImpersonationExclusivity(ic *ImpersonationConfig, fldPath *field.Pa
 	return allErrs
 }
 
-func validateImpersonationIdentityFields(ic *ImpersonationConfig, fldPath *field.Path) field.ErrorList {
+func validateImpersonationIdentityFields(ic *authorizationv1alpha1.ImpersonationConfig, fldPath *field.Path) field.ErrorList {
 	var allErrs field.ErrorList
 
 	// UID, Groups and Extra are only meaningful for the user-info mode, which needs
@@ -542,20 +534,20 @@ func validateImpersonationIdentityFields(ic *ImpersonationConfig, fldPath *field
 		}
 	}
 
-	if strings.HasPrefix(ic.UserName, NodeUsernamePrefix) {
+	if strings.HasPrefix(ic.UserName, authorizationv1alpha1.NodeUsernamePrefix) {
 		allErrs = append(allErrs, field.Forbidden(fldPath.Child("userName"),
 			fmt.Sprintf("node usernames (%s...) are not supported as an apply identity: the API server forces the "+
-				"impersonated groups to [%s], which cannot write RBAC objects", NodeUsernamePrefix, NodesGroup)))
+				"impersonated groups to [%s], which cannot write RBAC objects", authorizationv1alpha1.NodeUsernamePrefix, authorizationv1alpha1.NodesGroup)))
 	}
-	if strings.HasPrefix(ic.UserName, ServiceAccountUsernamePrefix) {
+	if strings.HasPrefix(ic.UserName, authorizationv1alpha1.ServiceAccountUsernamePrefix) {
 		allErrs = append(allErrs, field.Invalid(fldPath.Child("userName"), ic.UserName,
 			"use serviceAccountRef for ServiceAccount identities so the username is rendered consistently"))
 	}
 
 	for i, group := range ic.Groups {
-		if group == SystemMastersGroup {
+		if group == authorizationv1alpha1.SystemMastersGroup {
 			allErrs = append(allErrs, field.Forbidden(fldPath.Child("groups").Index(i),
-				fmt.Sprintf("impersonating the %q group is not allowed by constrained impersonation", SystemMastersGroup)))
+				fmt.Sprintf("impersonating the %q group is not allowed by constrained impersonation", authorizationv1alpha1.SystemMastersGroup)))
 		}
 		if group == "" {
 			allErrs = append(allErrs, field.Invalid(fldPath.Child("groups").Index(i), group,
@@ -569,7 +561,7 @@ func validateImpersonationIdentityFields(ic *ImpersonationConfig, fldPath *field
 // validateImpersonationExtra mirrors the apiserver's validateExtra() checks so an
 // invalid extra key is rejected here instead of producing requests the apiserver
 // always denies.
-func validateImpersonationExtra(extra []ImpersonationExtra, fldPath *field.Path) field.ErrorList {
+func validateImpersonationExtra(extra []authorizationv1alpha1.ImpersonationExtra, fldPath *field.Path) field.ErrorList {
 	var allErrs field.ErrorList
 
 	seen := make(map[string]int, len(extra))
@@ -612,7 +604,7 @@ func validateImpersonationExtra(extra []ImpersonationExtra, fldPath *field.Path)
 // validateImpersonationDeclaredMode verifies that the configured identity really
 // selects the declared mode. Without this check a mode declaration would be
 // decorative and a silent legacy fallback would go unnoticed.
-func validateImpersonationDeclaredMode(ic *ImpersonationConfig, fldPath *field.Path) field.ErrorList {
+func validateImpersonationDeclaredMode(ic *authorizationv1alpha1.ImpersonationConfig, fldPath *field.Path) field.ErrorList {
 	if ic.Mode == "" {
 		return nil
 	}
@@ -632,7 +624,7 @@ func validateImpersonationDeclaredMode(ic *ImpersonationConfig, fldPath *field.P
 }
 
 // validateRoleRefLimitsSelectors validates label selectors within RoleRefLimits.
-func validateRoleRefLimitsSelectors(limits *RoleRefLimits, fldPath *field.Path) field.ErrorList {
+func validateRoleRefLimitsSelectors(limits *authorizationv1alpha1.RoleRefLimits, fldPath *field.Path) field.ErrorList {
 	if limits == nil {
 		return nil
 	}
@@ -657,7 +649,7 @@ func validateRoleRefLimitsSelectors(limits *RoleRefLimits, fldPath *field.Path) 
 
 // validateNameMatchLimits validates that prefix and suffix arrays in NameMatchLimits
 // do not contain empty strings (which would match everything).
-func validateNameMatchLimits(limits *NameMatchLimits, fldPath *field.Path) field.ErrorList {
+func validateNameMatchLimits(limits *authorizationv1alpha1.NameMatchLimits, fldPath *field.Path) field.ErrorList {
 	if limits == nil {
 		return nil
 	}

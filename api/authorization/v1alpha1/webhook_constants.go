@@ -18,9 +18,15 @@ const TargetRoleField = ".spec.targetRole"
 // This index must be registered with the manager before use.
 const TargetNamespaceField = ".spec.targetNamespace"
 
-// maxVersionLength is the upper bound for API version strings (e.g. "v1beta2").
-// Shared by RoleDefinition and RestrictedRoleDefinition validation.
-const maxVersionLength = 20
+const (
+	// PolicyRefField is the field index path for lookups by policy reference name.
+	// This must match the index registered in pkg/indexer.
+	PolicyRefField = ".spec.policyRef.name"
+
+	// HasDefaultAssignmentField indexes RBACPolicy by whether defaultAssignment is set.
+	// Used by admission-time default-policy enforcement to avoid full-policy scans.
+	HasDefaultAssignmentField = ".spec.hasDefaultAssignment"
+)
 
 // WebhookCacheTimeout is the maximum duration webhook handlers wait for
 // cache-backed List or Get calls. Informer-cache reads normally complete in
@@ -28,19 +34,3 @@ const maxVersionLength = 20
 // API-server scenarios. Shared by CRD validation webhooks and authorization
 // webhook handlers.
 const WebhookCacheTimeout = 5 * time.Second
-
-// roleTargetCollision reports whether two role targets collide after the caller
-// has already matched candidates by spec.targetName. ClusterRole targets always
-// collide (cluster-scoped names are unique); Role targets only collide when
-// targetNamespace also matches.
-func roleTargetCollision(targetRole, targetNamespace, existingRole, existingNamespace string) bool {
-	if targetRole != existingRole {
-		return false
-	}
-
-	if targetRole == DefinitionClusterRole {
-		return true
-	}
-
-	return targetNamespace == existingNamespace
-}

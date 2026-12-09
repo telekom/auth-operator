@@ -26,6 +26,7 @@ import (
 
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 	"github.com/telekom/auth-operator/api/authorization/v1alpha1/applyconfiguration/ssa"
+	webhookv1alpha1 "github.com/telekom/auth-operator/internal/webhook/authorization/v1alpha1"
 	"github.com/telekom/auth-operator/pkg/conditions"
 	"github.com/telekom/auth-operator/pkg/metrics"
 	"github.com/telekom/auth-operator/pkg/tracing"
@@ -167,7 +168,7 @@ func (r *WebhookAuthorizerReconciler) Reconcile(ctx context.Context, req ctrl.Re
 
 	// Step 2: Validate the same semantic contract enforced by admission so
 	// legacy or webhook-bypassed objects cannot be reported as configured.
-	if _, err := authorizationv1alpha1.ValidateWebhookAuthorizer(wa); err != nil {
+	if _, err := webhookv1alpha1.ValidateWebhookAuthorizer(wa); err != nil {
 		if ssaErr := r.markStalled(ctx, wa, err); ssaErr != nil {
 			return ctrl.Result{}, fmt.Errorf("mark stalled after spec validation error: %w", ssaErr)
 		}

@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"sort"
 
+	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 	"github.com/telekom/auth-operator/pkg/helpers"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -41,11 +42,11 @@ type RestrictedBindDefinitionValidator struct {
 	AllowedNamespaceAdmissionSelectorLabelGroups []string
 }
 
-var _ admission.Validator[*RestrictedBindDefinition] = &RestrictedBindDefinitionValidator{}
+var _ admission.Validator[*authorizationv1alpha1.RestrictedBindDefinition] = &RestrictedBindDefinitionValidator{}
 
-// SetupWebhookWithManager will setup the manager to manage the webhooks.
-func (r *RestrictedBindDefinition) SetupWebhookWithManager(mgr ctrl.Manager, allowedLabelGroups ...string) error {
-	return ctrl.NewWebhookManagedBy(mgr, r).
+// SetupRestrictedBindDefinitionWebhookWithManager registers the RestrictedBindDefinition validating webhook with the manager.
+func SetupRestrictedBindDefinitionWebhookWithManager(mgr ctrl.Manager, allowedLabelGroups ...string) error {
+	return ctrl.NewWebhookManagedBy(mgr, &authorizationv1alpha1.RestrictedBindDefinition{}).
 		WithValidator(&RestrictedBindDefinitionValidator{
 			Client: mgr.GetClient(),
 			Reader: mgr.GetAPIReader(),
@@ -57,8 +58,8 @@ func (r *RestrictedBindDefinition) SetupWebhookWithManager(mgr ctrl.Manager, all
 // +kubebuilder:webhook:path=/validate-authorization-t-caas-telekom-com-v1alpha1-restrictedbinddefinition,mutating=false,failurePolicy=fail,sideEffects=None,groups=authorization.t-caas.telekom.com,resources=restrictedbinddefinitions,verbs=create;update;delete,versions=v1alpha1,name=restrictedbinddefinition.validating.webhook.auth.t-caas.telekom.de,admissionReviewVersions=v1
 
 // ValidateCreate implements admission.Validator for RestrictedBindDefinition.
-func (v *RestrictedBindDefinitionValidator) ValidateCreate(ctx context.Context, obj *RestrictedBindDefinition) (admission.Warnings, error) {
-	ctx, cancel := context.WithTimeout(ctx, WebhookCacheTimeout)
+func (v *RestrictedBindDefinitionValidator) ValidateCreate(ctx context.Context, obj *authorizationv1alpha1.RestrictedBindDefinition) (admission.Warnings, error) {
+	ctx, cancel := context.WithTimeout(ctx, authorizationv1alpha1.WebhookCacheTimeout)
 	defer cancel()
 
 	logger := log.FromContext(ctx).WithName("restrictedbinddefinition-webhook")
@@ -78,7 +79,7 @@ func (v *RestrictedBindDefinitionValidator) ValidateCreate(ctx context.Context, 
 	if err := validateDefaultPolicyForRequester(
 		ctx,
 		v.defaultPolicyReader(),
-		schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedBindDefinitionKind},
+		schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedBindDefinitionKind},
 		obj.Name,
 		obj.Spec.PolicyRef.Name,
 	); err != nil {
@@ -89,8 +90,8 @@ func (v *RestrictedBindDefinitionValidator) ValidateCreate(ctx context.Context, 
 }
 
 // ValidateUpdate implements admission.Validator for RestrictedBindDefinition.
-func (v *RestrictedBindDefinitionValidator) ValidateUpdate(ctx context.Context, oldObj, newObj *RestrictedBindDefinition) (admission.Warnings, error) {
-	ctx, cancel := context.WithTimeout(ctx, WebhookCacheTimeout)
+func (v *RestrictedBindDefinitionValidator) ValidateUpdate(ctx context.Context, oldObj, newObj *authorizationv1alpha1.RestrictedBindDefinition) (admission.Warnings, error) {
+	ctx, cancel := context.WithTimeout(ctx, authorizationv1alpha1.WebhookCacheTimeout)
 	defer cancel()
 
 	logger := log.FromContext(ctx).WithName("restrictedbinddefinition-webhook")
@@ -100,7 +101,7 @@ func (v *RestrictedBindDefinitionValidator) ValidateUpdate(ctx context.Context, 
 		return nil, validateDefaultPolicyForMetadataUpdate(
 			ctx,
 			v.defaultPolicyReader(),
-			schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedBindDefinitionKind},
+			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedBindDefinitionKind},
 			newObj.Name,
 			newObj.Spec.PolicyRef.Name,
 			oldObj,
@@ -118,7 +119,7 @@ func (v *RestrictedBindDefinitionValidator) ValidateUpdate(ctx context.Context, 
 	}
 	if len(allErrs) > 0 {
 		return nil, apierrors.NewInvalid(
-			schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedBindDefinitionKind},
+			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedBindDefinitionKind},
 			newObj.Name, allErrs)
 	}
 
@@ -126,7 +127,7 @@ func (v *RestrictedBindDefinitionValidator) ValidateUpdate(ctx context.Context, 
 		return nil, validateDefaultPolicyForMetadataUpdate(
 			ctx,
 			v.defaultPolicyReader(),
-			schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedBindDefinitionKind},
+			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedBindDefinitionKind},
 			newObj.Name,
 			newObj.Spec.PolicyRef.Name,
 			oldObj,
@@ -150,7 +151,7 @@ func (v *RestrictedBindDefinitionValidator) ValidateUpdate(ctx context.Context, 
 	if err := validateDefaultPolicyForRequester(
 		ctx,
 		v.defaultPolicyReader(),
-		schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedBindDefinitionKind},
+		schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedBindDefinitionKind},
 		newObj.Name,
 		newObj.Spec.PolicyRef.Name,
 	); err != nil {
@@ -161,8 +162,8 @@ func (v *RestrictedBindDefinitionValidator) ValidateUpdate(ctx context.Context, 
 }
 
 // ValidateDelete implements admission.Validator for RestrictedBindDefinition.
-func (v *RestrictedBindDefinitionValidator) ValidateDelete(ctx context.Context, obj *RestrictedBindDefinition) (admission.Warnings, error) {
-	ctx, cancel := context.WithTimeout(ctx, WebhookCacheTimeout)
+func (v *RestrictedBindDefinitionValidator) ValidateDelete(ctx context.Context, obj *authorizationv1alpha1.RestrictedBindDefinition) (admission.Warnings, error) {
+	ctx, cancel := context.WithTimeout(ctx, authorizationv1alpha1.WebhookCacheTimeout)
 	defer cancel()
 
 	logger := log.FromContext(ctx).WithName("restrictedbinddefinition-webhook")
@@ -182,13 +183,13 @@ func (v *RestrictedBindDefinitionValidator) defaultPolicyReader() client.Reader 
 
 // validateRestrictedBindDefinitionSpec validates the spec for duplicate targetName
 // and valid namespace selectors.
-func (v *RestrictedBindDefinitionValidator) validateRestrictedBindDefinitionSpec(ctx context.Context, obj *RestrictedBindDefinition) error {
+func (v *RestrictedBindDefinitionValidator) validateRestrictedBindDefinitionSpec(ctx context.Context, obj *authorizationv1alpha1.RestrictedBindDefinition) error {
 	logger := log.FromContext(ctx).WithName("restrictedbinddefinition-webhook")
 
 	for i, binding := range obj.Spec.RoleBindings {
 		if binding.AuthorizeBeforeBinding {
 			return apierrors.NewInvalid(
-				schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedBindDefinitionKind},
+				schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedBindDefinitionKind},
 				obj.Name, field.ErrorList{field.Forbidden(
 					field.NewPath("spec", "roleBindings").Index(i).Child("authorizeBeforeBinding"),
 					"authorization bridging is only supported on BindDefinition")})
@@ -211,7 +212,7 @@ func (v *RestrictedBindDefinitionValidator) validateRestrictedBindDefinitionSpec
 		logger.Info("validation failed: duplicate targetName",
 			"name", obj.Name, "targetName", obj.Spec.TargetName, "conflictsWith", existingRBD.Name)
 		return apierrors.NewInvalid(
-			schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedBindDefinitionKind},
+			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedBindDefinitionKind},
 			obj.Name,
 			field.ErrorList{field.Duplicate(field.NewPath("spec", "targetName"),
 				fmt.Sprintf("%s (already used by RestrictedBindDefinition %q)", obj.Spec.TargetName, existingRBD.Name))})
@@ -229,13 +230,13 @@ func (v *RestrictedBindDefinitionValidator) validateRestrictedBindDefinitionSpec
 	}
 	if existingBD != nil {
 		return apierrors.NewInvalid(
-			schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedBindDefinitionKind},
+			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedBindDefinitionKind},
 			obj.Name,
 			field.ErrorList{field.Duplicate(field.NewPath("spec", "targetName"),
 				fmt.Sprintf("%s (already used by BindDefinition %q)", obj.Spec.TargetName, existingBD.Name))})
 	}
 
-	kind := schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedBindDefinitionKind}
+	kind := schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedBindDefinitionKind}
 	if err := validateRestrictedBindDefinitionSubjects(kind, obj.Name, obj.Spec.Subjects); err != nil {
 		return err
 	}
@@ -285,12 +286,12 @@ func validateRestrictedBindDefinitionSubjects(kind schema.GroupKind, name string
 //nolint:nilnil // A nil object with nil error means no conflicting targetName was found.
 func (v *RestrictedBindDefinitionValidator) findRestrictedBindDefinitionTargetNameConflict(
 	ctx context.Context,
-	obj *RestrictedBindDefinition,
-) (*RestrictedBindDefinition, error) {
+	obj *authorizationv1alpha1.RestrictedBindDefinition,
+) (*authorizationv1alpha1.RestrictedBindDefinition, error) {
 	reader := v.defaultPolicyReader()
 	continueToken := ""
 	for {
-		rbdList := &RestrictedBindDefinitionList{}
+		rbdList := &authorizationv1alpha1.RestrictedBindDefinitionList{}
 		nextContinueToken, err := listAdmissionPage(ctx, reader, rbdList, continueToken)
 		if err != nil {
 			return nil, err
@@ -311,12 +312,12 @@ func (v *RestrictedBindDefinitionValidator) findRestrictedBindDefinitionTargetNa
 //nolint:nilnil // A nil object with nil error means no conflicting targetName was found.
 func (v *RestrictedBindDefinitionValidator) findBindDefinitionTargetNameConflict(
 	ctx context.Context,
-	obj *RestrictedBindDefinition,
-) (*BindDefinition, error) {
+	obj *authorizationv1alpha1.RestrictedBindDefinition,
+) (*authorizationv1alpha1.BindDefinition, error) {
 	reader := v.defaultPolicyReader()
 	continueToken := ""
 	for {
-		bdList := &BindDefinitionList{}
+		bdList := &authorizationv1alpha1.BindDefinitionList{}
 		nextContinueToken, err := listAdmissionPage(ctx, reader, bdList, continueToken)
 		if err != nil {
 			return nil, err
@@ -343,7 +344,7 @@ type roleBindingNameClaim struct {
 func (v *RestrictedBindDefinitionValidator) validateRoleBindingNameCollisions(
 	ctx context.Context,
 	kind schema.GroupKind,
-	obj *RestrictedBindDefinition,
+	obj *authorizationv1alpha1.RestrictedBindDefinition,
 ) error {
 	var clusterRoleRefs []string
 	if obj.Spec.ClusterRoleBindings != nil {
@@ -360,14 +361,14 @@ func (v *RestrictedBindDefinitionValidator) validateRoleBindingNameCollisions(
 	)
 }
 
-type roleBindingNamespaceResolver func(context.Context, NamespaceBinding, int, string) ([]string, error)
+type roleBindingNamespaceResolver func(context.Context, authorizationv1alpha1.NamespaceBinding, int, string) ([]string, error)
 
 func validateRoleBindingNameCollisionClaims(
 	ctx context.Context,
 	kind schema.GroupKind,
 	objectName, targetName string,
 	clusterRoleRefs []string,
-	bindings []NamespaceBinding,
+	bindings []authorizationv1alpha1.NamespaceBinding,
 	resolveNamespaces roleBindingNamespaceResolver,
 ) error {
 	claims := make(map[string]roleBindingNameClaim)
@@ -402,7 +403,7 @@ func validateRoleBindingNameCollisionClaims(
 
 func (v *RestrictedBindDefinitionValidator) resolveRoleBindingNamespacesForValidation(
 	ctx context.Context,
-	binding NamespaceBinding,
+	binding authorizationv1alpha1.NamespaceBinding,
 	bindingIndex int,
 	objectName string,
 ) ([]string, error) {
@@ -415,7 +416,7 @@ func (v *RestrictedBindDefinitionValidator) resolveRoleBindingNamespacesForValid
 		selector, err := metav1.LabelSelectorAsSelector(&namespaceSelector)
 		if err != nil {
 			return nil, apierrors.NewInvalid(
-				schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedBindDefinitionKind},
+				schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedBindDefinitionKind},
 				objectName,
 				field.ErrorList{field.Invalid(
 					field.NewPath("spec", "roleBindings").Index(bindingIndex).Child("namespaceSelector").Index(selectorIndex),
@@ -496,14 +497,14 @@ func recordRoleBindingNameClaim(
 // validatePolicyRefExists verifies that the referenced RBACPolicy exists and returns
 // admission warnings for constraints that cannot be evaluated at admission time.
 // Full policy compliance evaluation is performed by the controller during reconciliation.
-func (v *RestrictedBindDefinitionValidator) validatePolicyRefExists(ctx context.Context, obj *RestrictedBindDefinition) (admission.Warnings, error) {
+func (v *RestrictedBindDefinitionValidator) validatePolicyRefExists(ctx context.Context, obj *authorizationv1alpha1.RestrictedBindDefinition) (admission.Warnings, error) {
 	logger := log.FromContext(ctx).WithName("restrictedbinddefinition-webhook")
 
-	rbacPolicy := &RBACPolicy{}
+	rbacPolicy := &authorizationv1alpha1.RBACPolicy{}
 	if err := v.defaultPolicyReader().Get(ctx, client.ObjectKey{Name: obj.Spec.PolicyRef.Name}, rbacPolicy); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil, apierrors.NewInvalid(
-				schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedBindDefinitionKind},
+				schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedBindDefinitionKind},
 				obj.Name,
 				field.ErrorList{field.NotFound(
 					field.NewPath("spec", "policyRef", "name"),
@@ -521,7 +522,7 @@ func (v *RestrictedBindDefinitionValidator) validatePolicyRefExists(ctx context.
 
 	if rbacPolicy.GetDeletionTimestamp() != nil {
 		return nil, invalidDeletingPolicyRef(
-			schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedBindDefinitionKind},
+			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedBindDefinitionKind},
 			obj.Name,
 			obj.Spec.PolicyRef.Name,
 		)

@@ -19,6 +19,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
+	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 )
 
 func TestAddonNamespaceSelectorAdmission(t *testing.T) {
@@ -30,32 +32,32 @@ func TestAddonNamespaceSelectorAdmission(t *testing.T) {
 		selector metav1.LabelSelector
 		allowed  bool
 	}{
-		{"identity label", metav1.LabelSelector{MatchLabels: map[string]string{LabelKeyAddon: "a"}}, true},
-		{"identity In", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{expr(LabelKeyAddon, metav1.LabelSelectorOpIn, "a")}}, true},
-		{"owner and identity", metav1.LabelSelector{MatchLabels: map[string]string{LabelKeyOwner: OwnerAddon, LabelKeyAddon: "a"}}, true},
-		{"consistent label and In", metav1.LabelSelector{MatchLabels: map[string]string{LabelKeyAddon: "a"}, MatchExpressions: []metav1.LabelSelectorRequirement{expr(LabelKeyAddon, metav1.LabelSelectorOpIn, "a")}}, true},
-		{"owner alone", metav1.LabelSelector{MatchLabels: map[string]string{LabelKeyOwner: OwnerAddon}}, false},
-		{"owner In", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{expr(LabelKeyOwner, metav1.LabelSelectorOpIn, OwnerTenant, OwnerAddon)}}, false},
-		{"owner and Exists", metav1.LabelSelector{MatchLabels: map[string]string{LabelKeyOwner: OwnerAddon}, MatchExpressions: []metav1.LabelSelectorRequirement{expr(LabelKeyAddon, metav1.LabelSelectorOpExists)}}, false},
-		{"identity Exists", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{expr(LabelKeyAddon, metav1.LabelSelectorOpExists)}}, false},
-		{"identity NotIn", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{expr(LabelKeyAddon, metav1.LabelSelectorOpNotIn, "b")}}, false},
-		{"multi-value In", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{expr(LabelKeyAddon, metav1.LabelSelectorOpIn, "a", "b")}}, false},
-		{"empty label", metav1.LabelSelector{MatchLabels: map[string]string{LabelKeyAddon: ""}}, false},
-		{"empty In value", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{expr(LabelKeyAddon, metav1.LabelSelectorOpIn, "")}}, false},
-		{"conflicting Exists", metav1.LabelSelector{MatchLabels: map[string]string{LabelKeyAddon: "a"}, MatchExpressions: []metav1.LabelSelectorRequirement{expr(LabelKeyAddon, metav1.LabelSelectorOpExists)}}, false},
-		{"conflicting In", metav1.LabelSelector{MatchLabels: map[string]string{LabelKeyAddon: "a"}, MatchExpressions: []metav1.LabelSelectorRequirement{expr(LabelKeyAddon, metav1.LabelSelectorOpIn, "b")}}, false},
-		{"duplicate In", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{expr(LabelKeyAddon, metav1.LabelSelectorOpIn, "a"), expr(LabelKeyAddon, metav1.LabelSelectorOpIn, "a")}}, false},
-		{"owner Exists", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{expr(LabelKeyOwner, metav1.LabelSelectorOpExists)}}, false},
-		{"owner NotIn", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{expr(LabelKeyOwner, metav1.LabelSelectorOpNotIn, OwnerTenant)}}, false},
-		{"owner explicitly excluded", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{expr(LabelKeyOwner, metav1.LabelSelectorOpNotIn, OwnerAddon)}}, true},
-		{"identity explicitly excluded", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{expr(LabelKeyAddon, metav1.LabelSelectorOpDoesNotExist)}}, true},
-		{"owner Exists excluding identity", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{expr(LabelKeyOwner, metav1.LabelSelectorOpExists), expr(LabelKeyAddon, metav1.LabelSelectorOpDoesNotExist)}}, true},
-		{"tenant owner with Exists", metav1.LabelSelector{MatchLabels: map[string]string{LabelKeyOwner: OwnerTenant}, MatchExpressions: []metav1.LabelSelectorRequirement{expr(LabelKeyOwner, metav1.LabelSelectorOpExists)}}, true},
-		{"contradictory addon owner", metav1.LabelSelector{MatchLabels: map[string]string{LabelKeyOwner: OwnerAddon}, MatchExpressions: []metav1.LabelSelectorRequirement{expr(LabelKeyAddon, metav1.LabelSelectorOpDoesNotExist)}}, false},
-		{"unrelated protection", metav1.LabelSelector{MatchLabels: map[string]string{LabelKeyProtected: "true"}}, true},
+		{"identity label", metav1.LabelSelector{MatchLabels: map[string]string{authorizationv1alpha1.LabelKeyAddon: "a"}}, true},
+		{"identity In", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{expr(authorizationv1alpha1.LabelKeyAddon, metav1.LabelSelectorOpIn, "a")}}, true},
+		{"owner and identity", metav1.LabelSelector{MatchLabels: map[string]string{authorizationv1alpha1.LabelKeyOwner: authorizationv1alpha1.OwnerAddon, authorizationv1alpha1.LabelKeyAddon: "a"}}, true},
+		{"consistent label and In", metav1.LabelSelector{MatchLabels: map[string]string{authorizationv1alpha1.LabelKeyAddon: "a"}, MatchExpressions: []metav1.LabelSelectorRequirement{expr(authorizationv1alpha1.LabelKeyAddon, metav1.LabelSelectorOpIn, "a")}}, true},
+		{"owner alone", metav1.LabelSelector{MatchLabels: map[string]string{authorizationv1alpha1.LabelKeyOwner: authorizationv1alpha1.OwnerAddon}}, false},
+		{"owner In", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{expr(authorizationv1alpha1.LabelKeyOwner, metav1.LabelSelectorOpIn, authorizationv1alpha1.OwnerTenant, authorizationv1alpha1.OwnerAddon)}}, false},
+		{"owner and Exists", metav1.LabelSelector{MatchLabels: map[string]string{authorizationv1alpha1.LabelKeyOwner: authorizationv1alpha1.OwnerAddon}, MatchExpressions: []metav1.LabelSelectorRequirement{expr(authorizationv1alpha1.LabelKeyAddon, metav1.LabelSelectorOpExists)}}, false},
+		{"identity Exists", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{expr(authorizationv1alpha1.LabelKeyAddon, metav1.LabelSelectorOpExists)}}, false},
+		{"identity NotIn", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{expr(authorizationv1alpha1.LabelKeyAddon, metav1.LabelSelectorOpNotIn, "b")}}, false},
+		{"multi-value In", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{expr(authorizationv1alpha1.LabelKeyAddon, metav1.LabelSelectorOpIn, "a", "b")}}, false},
+		{"empty label", metav1.LabelSelector{MatchLabels: map[string]string{authorizationv1alpha1.LabelKeyAddon: ""}}, false},
+		{"empty In value", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{expr(authorizationv1alpha1.LabelKeyAddon, metav1.LabelSelectorOpIn, "")}}, false},
+		{"conflicting Exists", metav1.LabelSelector{MatchLabels: map[string]string{authorizationv1alpha1.LabelKeyAddon: "a"}, MatchExpressions: []metav1.LabelSelectorRequirement{expr(authorizationv1alpha1.LabelKeyAddon, metav1.LabelSelectorOpExists)}}, false},
+		{"conflicting In", metav1.LabelSelector{MatchLabels: map[string]string{authorizationv1alpha1.LabelKeyAddon: "a"}, MatchExpressions: []metav1.LabelSelectorRequirement{expr(authorizationv1alpha1.LabelKeyAddon, metav1.LabelSelectorOpIn, "b")}}, false},
+		{"duplicate In", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{expr(authorizationv1alpha1.LabelKeyAddon, metav1.LabelSelectorOpIn, "a"), expr(authorizationv1alpha1.LabelKeyAddon, metav1.LabelSelectorOpIn, "a")}}, false},
+		{"owner Exists", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{expr(authorizationv1alpha1.LabelKeyOwner, metav1.LabelSelectorOpExists)}}, false},
+		{"owner NotIn", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{expr(authorizationv1alpha1.LabelKeyOwner, metav1.LabelSelectorOpNotIn, authorizationv1alpha1.OwnerTenant)}}, false},
+		{"owner explicitly excluded", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{expr(authorizationv1alpha1.LabelKeyOwner, metav1.LabelSelectorOpNotIn, authorizationv1alpha1.OwnerAddon)}}, true},
+		{"identity explicitly excluded", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{expr(authorizationv1alpha1.LabelKeyAddon, metav1.LabelSelectorOpDoesNotExist)}}, true},
+		{"owner Exists excluding identity", metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{expr(authorizationv1alpha1.LabelKeyOwner, metav1.LabelSelectorOpExists), expr(authorizationv1alpha1.LabelKeyAddon, metav1.LabelSelectorOpDoesNotExist)}}, true},
+		{"tenant owner with Exists", metav1.LabelSelector{MatchLabels: map[string]string{authorizationv1alpha1.LabelKeyOwner: authorizationv1alpha1.OwnerTenant}, MatchExpressions: []metav1.LabelSelectorRequirement{expr(authorizationv1alpha1.LabelKeyOwner, metav1.LabelSelectorOpExists)}}, true},
+		{"contradictory addon owner", metav1.LabelSelector{MatchLabels: map[string]string{authorizationv1alpha1.LabelKeyOwner: authorizationv1alpha1.OwnerAddon}, MatchExpressions: []metav1.LabelSelectorRequirement{expr(authorizationv1alpha1.LabelKeyAddon, metav1.LabelSelectorOpDoesNotExist)}}, false},
+		{"unrelated protection", metav1.LabelSelector{MatchLabels: map[string]string{authorizationv1alpha1.LabelKeyProtected: "true"}}, true},
 	}
 	scheme := runtime.NewScheme()
-	for _, add := range []func(*runtime.Scheme) error{AddToScheme, corev1.AddToScheme, rbacv1.AddToScheme} {
+	for _, add := range []func(*runtime.Scheme) error{authorizationv1alpha1.AddToScheme, corev1.AddToScheme, rbacv1.AddToScheme} {
 		if err := add(scheme); err != nil {
 			t.Fatal(err)
 		}
@@ -64,14 +66,14 @@ func TestAddonNamespaceSelectorAdmission(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := fake.NewClientBuilder().WithScheme(scheme).Build()
 			subjects := []rbacv1.Subject{{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: "addon-controller"}}
-			bindings := []NamespaceBinding{{ClusterRoleRefs: []string{"view"}, NamespaceSelector: []metav1.LabelSelector{tt.selector}}}
-			bd := bindDefinitionForSanitization("addon-test", subjects, func(spec *BindDefinitionSpec) { spec.RoleBindings = bindings })
+			bindings := []authorizationv1alpha1.NamespaceBinding{{ClusterRoleRefs: []string{"view"}, NamespaceSelector: []metav1.LabelSelector{tt.selector}}}
+			bd := bindDefinitionForSanitization("addon-test", subjects, func(spec *authorizationv1alpha1.BindDefinitionSpec) { spec.RoleBindings = bindings })
 			v := &BindDefinitionValidator{Client: c}
 			_, createErr := v.ValidateCreate(context.Background(), bd)
 			old := bd.DeepCopy()
-			old.Spec.RoleBindings[0].NamespaceSelector = []metav1.LabelSelector{{MatchLabels: map[string]string{LabelKeyAddon: "previous"}}}
+			old.Spec.RoleBindings[0].NamespaceSelector = []metav1.LabelSelector{{MatchLabels: map[string]string{authorizationv1alpha1.LabelKeyAddon: "previous"}}}
 			_, updateErr := v.ValidateUpdate(context.Background(), old, bd)
-			rbd := &RestrictedBindDefinition{ObjectMeta: bd.ObjectMeta, Spec: RestrictedBindDefinitionSpec{TargetName: "addon-test", Subjects: subjects, RoleBindings: bindings}}
+			rbd := &authorizationv1alpha1.RestrictedBindDefinition{ObjectMeta: bd.ObjectMeta, Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{TargetName: "addon-test", Subjects: subjects, RoleBindings: bindings}}
 			restrictedErr := (&RestrictedBindDefinitionValidator{Client: c}).validateRestrictedBindDefinitionSpec(context.Background(), rbd)
 			for _, err := range []error{createErr, updateErr, restrictedErr} {
 				if tt.allowed && err != nil {
@@ -87,7 +89,7 @@ func TestAddonNamespaceSelectorAdmission(t *testing.T) {
 
 func TestBindDefinitionValidatorSanitizesInternalErrors(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := AddToScheme(scheme); err != nil {
+	if err := authorizationv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("add authorization scheme: %v", err)
 	}
 	if err := corev1.AddToScheme(scheme); err != nil {
@@ -104,28 +106,28 @@ func TestBindDefinitionValidatorSanitizesInternalErrors(t *testing.T) {
 	}}
 	injectedErr := errors.New("backend leaked detail: token=secret, host=10.0.0.1")
 
-	namespacedRoleBinding := NamespaceBinding{
+	namespacedRoleBinding := authorizationv1alpha1.NamespaceBinding{
 		Namespace: "team-a",
 		RoleRefs:  []string{"reader"},
 	}
-	selectorRoleBinding := NamespaceBinding{
+	selectorRoleBinding := authorizationv1alpha1.NamespaceBinding{
 		NamespaceSelector: []metav1.LabelSelector{{
-			MatchLabels: map[string]string{LabelKeyOwner: "team-a"},
+			MatchLabels: map[string]string{authorizationv1alpha1.LabelKeyOwner: "team-a"},
 		}},
 		RoleRefs: []string{"reader"},
 	}
 
 	testCases := []struct {
 		name    string
-		bd      *BindDefinition
+		bd      *authorizationv1alpha1.BindDefinition
 		objects []client.Object
 		funcs   interceptor.Funcs
 		want    string
 	}{
 		{
 			name: "clusterrole get error",
-			bd: bindDefinitionForSanitization("clusterrole-error", subjects, func(spec *BindDefinitionSpec) {
-				spec.ClusterRoleBindings = ClusterBinding{ClusterRoleRefs: []string{"reader"}}
+			bd: bindDefinitionForSanitization("clusterrole-error", subjects, func(spec *authorizationv1alpha1.BindDefinitionSpec) {
+				spec.ClusterRoleBindings = authorizationv1alpha1.ClusterBinding{ClusterRoleRefs: []string{"reader"}}
 			}),
 			funcs: interceptor.Funcs{
 				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
@@ -139,8 +141,8 @@ func TestBindDefinitionValidatorSanitizesInternalErrors(t *testing.T) {
 		},
 		{
 			name: "namespace selector list error",
-			bd: bindDefinitionForSanitization("namespace-list-error", subjects, func(spec *BindDefinitionSpec) {
-				spec.RoleBindings = []NamespaceBinding{selectorRoleBinding}
+			bd: bindDefinitionForSanitization("namespace-list-error", subjects, func(spec *authorizationv1alpha1.BindDefinitionSpec) {
+				spec.RoleBindings = []authorizationv1alpha1.NamespaceBinding{selectorRoleBinding}
 			}),
 			funcs: interceptor.Funcs{
 				List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
@@ -154,8 +156,8 @@ func TestBindDefinitionValidatorSanitizesInternalErrors(t *testing.T) {
 		},
 		{
 			name: "explicit namespace get error",
-			bd: bindDefinitionForSanitization("namespace-get-error", subjects, func(spec *BindDefinitionSpec) {
-				spec.RoleBindings = []NamespaceBinding{namespacedRoleBinding}
+			bd: bindDefinitionForSanitization("namespace-get-error", subjects, func(spec *authorizationv1alpha1.BindDefinitionSpec) {
+				spec.RoleBindings = []authorizationv1alpha1.NamespaceBinding{namespacedRoleBinding}
 			}),
 			funcs: interceptor.Funcs{
 				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
@@ -169,8 +171,8 @@ func TestBindDefinitionValidatorSanitizesInternalErrors(t *testing.T) {
 		},
 		{
 			name: "role reference get error",
-			bd: bindDefinitionForSanitization("role-get-error", subjects, func(spec *BindDefinitionSpec) {
-				spec.RoleBindings = []NamespaceBinding{namespacedRoleBinding}
+			bd: bindDefinitionForSanitization("role-get-error", subjects, func(spec *authorizationv1alpha1.BindDefinitionSpec) {
+				spec.RoleBindings = []authorizationv1alpha1.NamespaceBinding{namespacedRoleBinding}
 			}),
 			objects: []client.Object{
 				&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team-a"}},
@@ -193,11 +195,11 @@ func TestBindDefinitionValidatorSanitizesInternalErrors(t *testing.T) {
 				Client: fake.NewClientBuilder().
 					WithScheme(scheme).
 					WithObjects(tc.objects...).
-					WithIndex(&BindDefinition{}, TargetNameField, func(obj client.Object) []string {
-						return []string{obj.(*BindDefinition).Spec.TargetName}
+					WithIndex(&authorizationv1alpha1.BindDefinition{}, authorizationv1alpha1.TargetNameField, func(obj client.Object) []string {
+						return []string{obj.(*authorizationv1alpha1.BindDefinition).Spec.TargetName}
 					}).
-					WithIndex(&RestrictedBindDefinition{}, TargetNameField, func(obj client.Object) []string {
-						return []string{obj.(*RestrictedBindDefinition).Spec.TargetName}
+					WithIndex(&authorizationv1alpha1.RestrictedBindDefinition{}, authorizationv1alpha1.TargetNameField, func(obj client.Object) []string {
+						return []string{obj.(*authorizationv1alpha1.RestrictedBindDefinition).Spec.TargetName}
 					}).
 					WithInterceptorFuncs(tc.funcs).
 					Build(),
@@ -224,7 +226,7 @@ func TestBindDefinitionValidatorSanitizesInternalErrors(t *testing.T) {
 
 func TestBindDefinitionValidatorRejectsRequiredAndSubjectShape(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := AddToScheme(scheme); err != nil {
+	if err := authorizationv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("add authorization scheme: %v", err)
 	}
 	if err := rbacv1.AddToScheme(scheme); err != nil {
@@ -234,23 +236,23 @@ func TestBindDefinitionValidatorRejectsRequiredAndSubjectShape(t *testing.T) {
 	validator := &BindDefinitionValidator{
 		Client: fake.NewClientBuilder().
 			WithScheme(scheme).
-			WithIndex(&BindDefinition{}, TargetNameField, func(obj client.Object) []string {
-				return []string{obj.(*BindDefinition).Spec.TargetName}
+			WithIndex(&authorizationv1alpha1.BindDefinition{}, authorizationv1alpha1.TargetNameField, func(obj client.Object) []string {
+				return []string{obj.(*authorizationv1alpha1.BindDefinition).Spec.TargetName}
 			}).
-			WithIndex(&RestrictedBindDefinition{}, TargetNameField, func(obj client.Object) []string {
-				return []string{obj.(*RestrictedBindDefinition).Spec.TargetName}
+			WithIndex(&authorizationv1alpha1.RestrictedBindDefinition{}, authorizationv1alpha1.TargetNameField, func(obj client.Object) []string {
+				return []string{obj.(*authorizationv1alpha1.RestrictedBindDefinition).Spec.TargetName}
 			}).
 			Build(),
 	}
 
 	testCases := []struct {
 		name string
-		bd   *BindDefinition
+		bd   *authorizationv1alpha1.BindDefinition
 		want []string
 	}{
 		{
 			name: "empty spec",
-			bd: &BindDefinition{
+			bd: &authorizationv1alpha1.BindDefinition{
 				ObjectMeta: metav1.ObjectMeta{Name: "empty-spec"},
 			},
 			want: []string{"spec.targetName", "spec.subjects", "spec: Required value", "at least one binding"},
@@ -328,14 +330,14 @@ func TestValidateNamespaceBindingsAllowsWellKnownTCAASLabels(t *testing.T) {
 		{
 			name: "protected match expression",
 			selector: metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{{
-				Key:      LabelKeyProtected,
+				Key:      authorizationv1alpha1.LabelKeyProtected,
 				Operator: metav1.LabelSelectorOpDoesNotExist,
 			}}},
 		},
 		{
 			name: "protected match label",
 			selector: metav1.LabelSelector{MatchLabels: map[string]string{
-				LabelKeyProtected: "true",
+				authorizationv1alpha1.LabelKeyProtected: "true",
 			}},
 		},
 		{
@@ -363,9 +365,9 @@ func TestValidateNamespaceBindingsAllowsWellKnownTCAASLabels(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			err := validateNamespaceBindingsWithLabelGroups(
-				schema.GroupKind{Group: GroupVersion.Group, Kind: BindDefinitionKind},
+				schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.BindDefinitionKind},
 				"test-binddefinition",
-				[]NamespaceBinding{{
+				[]authorizationv1alpha1.NamespaceBinding{{
 					ClusterRoleRefs:   []string{"view"},
 					NamespaceSelector: []metav1.LabelSelector{tc.selector},
 				}},
@@ -384,24 +386,24 @@ func TestValidateNamespaceBindingsAllowsWellKnownTCAASLabels(t *testing.T) {
 // Protected classification remains part of the built-in admission contract even
 // when an installation replaces the default configurable label domains.
 func TestProtectedNamespaceSelectorsWithCustomLabelGroups(t *testing.T) {
-	for _, kind := range []string{BindDefinitionKind, RestrictedBindDefinitionKind} {
+	for _, kind := range []string{authorizationv1alpha1.BindDefinitionKind, authorizationv1alpha1.RestrictedBindDefinitionKind} {
 		for _, selector := range []metav1.LabelSelector{
-			{MatchLabels: map[string]string{LabelKeyProtected: "tenant-a"}},
-			{MatchLabels: map[string]string{LabelKeyAddon: "metrics"}},
+			{MatchLabels: map[string]string{authorizationv1alpha1.LabelKeyProtected: "tenant-a"}},
+			{MatchLabels: map[string]string{authorizationv1alpha1.LabelKeyAddon: "metrics"}},
 			{MatchExpressions: []metav1.LabelSelectorRequirement{{
-				Key: LabelKeyAddon, Operator: metav1.LabelSelectorOpIn, Values: []string{"metrics"},
+				Key: authorizationv1alpha1.LabelKeyAddon, Operator: metav1.LabelSelectorOpIn, Values: []string{"metrics"},
 			}}},
 			{MatchExpressions: []metav1.LabelSelectorRequirement{{
-				Key: LabelKeyProtected, Operator: metav1.LabelSelectorOpIn, Values: []string{"tenant-a"},
+				Key: authorizationv1alpha1.LabelKeyProtected, Operator: metav1.LabelSelectorOpIn, Values: []string{"tenant-a"},
 			}}},
 			{MatchExpressions: []metav1.LabelSelectorRequirement{{
-				Key: LabelKeyProtected, Operator: metav1.LabelSelectorOpDoesNotExist,
+				Key: authorizationv1alpha1.LabelKeyProtected, Operator: metav1.LabelSelectorOpDoesNotExist,
 			}}},
 		} {
 			t.Run(kind+"/"+metav1.FormatLabelSelector(&selector), func(t *testing.T) {
 				err := validateNamespaceBindingsWithLabelGroups(
-					schema.GroupKind{Group: GroupVersion.Group, Kind: kind}, "protected",
-					[]NamespaceBinding{{ClusterRoleRefs: []string{"view"}, NamespaceSelector: []metav1.LabelSelector{selector}}},
+					schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: kind}, "protected",
+					[]authorizationv1alpha1.NamespaceBinding{{ClusterRoleRefs: []string{"view"}, NamespaceSelector: []metav1.LabelSelector{selector}}},
 					[]string{"platform.example.com"},
 				)
 				if err != nil {
@@ -413,9 +415,9 @@ func TestProtectedNamespaceSelectorsWithCustomLabelGroups(t *testing.T) {
 }
 
 func TestValidateNamespaceBindingsUsesConfiguredLabelGroups(t *testing.T) {
-	kind := schema.GroupKind{Group: GroupVersion.Group, Kind: BindDefinitionKind}
-	selector := func(key string) []NamespaceBinding {
-		return []NamespaceBinding{{
+	kind := schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.BindDefinitionKind}
+	selector := func(key string) []authorizationv1alpha1.NamespaceBinding {
+		return []authorizationv1alpha1.NamespaceBinding{{
 			ClusterRoleRefs: []string{"view"},
 			NamespaceSelector: []metav1.LabelSelector{{
 				MatchLabels: map[string]string{key: "true"},
@@ -435,8 +437,8 @@ func TestValidateNamespaceBindingsUsesConfiguredLabelGroups(t *testing.T) {
 }
 
 func TestValidateNamespaceBindingsReportsMatchExpressionIndex(t *testing.T) {
-	kind := schema.GroupKind{Group: GroupVersion.Group, Kind: BindDefinitionKind}
-	err := validateNamespaceBindingsWithLabelGroups(kind, "expression-path", []NamespaceBinding{{
+	kind := schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.BindDefinitionKind}
+	err := validateNamespaceBindingsWithLabelGroups(kind, "expression-path", []authorizationv1alpha1.NamespaceBinding{{
 		ClusterRoleRefs: []string{"view"},
 		NamespaceSelector: []metav1.LabelSelector{{
 			MatchExpressions: []metav1.LabelSelectorRequirement{{
@@ -479,30 +481,30 @@ func TestValidateNamespaceAdmissionSelectorLabelGroups(t *testing.T) {
 	}
 }
 
-func bindDefinitionForSanitization(name string, subjects []rbacv1.Subject, mutate func(*BindDefinitionSpec)) *BindDefinition {
-	spec := BindDefinitionSpec{
+func bindDefinitionForSanitization(name string, subjects []rbacv1.Subject, mutate func(*authorizationv1alpha1.BindDefinitionSpec)) *authorizationv1alpha1.BindDefinition {
+	spec := authorizationv1alpha1.BindDefinitionSpec{
 		TargetName: name,
 		Subjects:   subjects,
 	}
 	mutate(&spec)
-	return &BindDefinition{
+	return &authorizationv1alpha1.BindDefinition{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec:       spec,
 	}
 }
 
-func bindDefinitionForSubjectValidation(name string, subjects []rbacv1.Subject) *BindDefinition {
-	return &BindDefinition{
+func bindDefinitionForSubjectValidation(name string, subjects []rbacv1.Subject) *authorizationv1alpha1.BindDefinition {
+	return &authorizationv1alpha1.BindDefinition{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: name,
 			Annotations: map[string]string{
-				MissingRolePolicyAnnotation: string(MissingRolePolicyIgnore),
+				authorizationv1alpha1.MissingRolePolicyAnnotation: string(authorizationv1alpha1.MissingRolePolicyIgnore),
 			},
 		},
-		Spec: BindDefinitionSpec{
+		Spec: authorizationv1alpha1.BindDefinitionSpec{
 			TargetName: name,
 			Subjects:   subjects,
-			ClusterRoleBindings: ClusterBinding{
+			ClusterRoleBindings: authorizationv1alpha1.ClusterBinding{
 				ClusterRoleRefs: []string{"view"},
 			},
 		},

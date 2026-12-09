@@ -75,7 +75,6 @@ api/authorization/v1alpha1/
   rbacpolicy_types.go                # RBACPolicy CRD schema
   restrictedbinddefinition_types.go  # RestrictedBindDefinition CRD schema
   restrictedroledefinition_types.go  # RestrictedRoleDefinition CRD schema
-  *_webhook.go                       # Validation webhooks
   conditions.go                      # Condition type definitions
   groupversion_info.go               # API group registration
   zz_generated.deepcopy.go           # AUTO-GENERATED (never edit)
@@ -90,6 +89,7 @@ internal/controller/authorization/
   *_helpers.go                       # Controller helpers
 internal/webhook/
   authorization/                     # Webhook handlers
+    v1alpha1/                        # CRD validation webhooks (*_webhook.go)
 pkg/
   conditions/                        # Condition management utilities
   discovery/                         # API resource discovery & tracking

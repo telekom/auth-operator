@@ -15,6 +15,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 )
 
 var _ = Describe("RoleDefinition Webhook", func() {
@@ -22,12 +24,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 	Context("When creating RoleDefinition under Validating Webhook", func() {
 
 		It("Should admit a valid ClusterRole RoleDefinition", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-valid-clusterrole",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-valid-clusterrole",
 					ScopeNamespaced: false,
 				},
@@ -39,12 +41,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should admit metrics access on a ClusterRole RoleDefinition", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-valid-metrics-clusterrole",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:           DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:           authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:           "test-valid-metrics-clusterrole",
 					ScopeNamespaced:      false,
 					MetricsAccessAllowed: true,
@@ -55,12 +57,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should admit a valid namespaced Role RoleDefinition", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-valid-role",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionNamespacedRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
 					TargetName:      "test-valid-role",
 					TargetNamespace: "default",
 					ScopeNamespaced: true,
@@ -73,12 +75,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should deny metrics access on a namespaced Role", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-metrics-role",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:           DefinitionNamespacedRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:           authorizationv1alpha1.DefinitionNamespacedRole,
 					TargetName:           "test-metrics-role",
 					TargetNamespace:      "default",
 					ScopeNamespaced:      true,
@@ -91,12 +93,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should deny when targetRole is Role but targetNamespace is empty", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-role-no-ns",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionNamespacedRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
 					TargetName:      "test-role-no-ns",
 					ScopeNamespaced: true,
 				},
@@ -107,12 +109,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should deny when targetRole is ClusterRole but targetNamespace is set", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-cr-with-ns",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-cr-with-ns",
 					TargetNamespace: "default",
 					ScopeNamespaced: false,
@@ -124,12 +126,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should deny duplicate targetName for the same targetRole", func() {
-			rd1 := &RoleDefinition{
+			rd1 := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-dup-first",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "shared-target-name",
 					ScopeNamespaced: false,
 				},
@@ -138,12 +140,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 
 			// DryRun verifies duplicate admission behavior without leaving behind
 			// the rejected object.
-			rd2 := &RoleDefinition{
+			rd2 := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-dup-second",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "shared-target-name",
 					ScopeNamespaced: false,
 				},
@@ -159,12 +161,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should allow same targetName for different targetRoles", func() {
-			rd1 := &RoleDefinition{
+			rd1 := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-same-name-cr",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "cross-role-target",
 					ScopeNamespaced: false,
 				},
@@ -172,12 +174,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 			Expect(k8sClient.Create(ctx, rd1)).To(Succeed())
 
 			// DryRun verifies cross-role allowance before creating the object.
-			rd2 := &RoleDefinition{
+			rd2 := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-same-name-role",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionNamespacedRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
 					TargetName:      "cross-role-target",
 					TargetNamespace: "default",
 					ScopeNamespaced: true,
@@ -199,12 +201,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should allow same targetName for namespaced Role targets in different namespaces", func() {
-			rd1 := &RoleDefinition{
+			rd1 := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-same-name-role-team-a",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionNamespacedRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
 					TargetName:      "shared-role-name",
 					TargetNamespace: "team-a",
 					ScopeNamespaced: true,
@@ -212,12 +214,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 			}
 			Expect(k8sClient.Create(ctx, rd1)).To(Succeed())
 
-			rd2 := &RoleDefinition{
+			rd2 := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-same-name-role-team-b",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionNamespacedRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
 					TargetName:      "shared-role-name",
 					TargetNamespace: "team-b",
 					ScopeNamespaced: true,
@@ -235,12 +237,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should admit a ClusterRole with aggregationLabels", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-agg-labels",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-agg-labels",
 					ScopeNamespaced: false,
 					AggregationLabels: map[string]string{
@@ -253,12 +255,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should deny aggregationLabels on a namespaced Role", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-agg-labels-role",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionNamespacedRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
 					TargetName:      "test-agg-labels-role",
 					TargetNamespace: "default",
 					ScopeNamespaced: true,
@@ -273,12 +275,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should admit a ClusterRole with aggregateFrom", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-agg-from",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-agg-from",
 					ScopeNamespaced: false,
 					AggregateFrom: &rbacv1.AggregationRule{
@@ -293,12 +295,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should deny aggregateFrom on a namespaced Role", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-agg-from-role",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionNamespacedRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
 					TargetName:      "test-agg-from-role",
 					TargetNamespace: "default",
 					ScopeNamespaced: true,
@@ -315,12 +317,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should deny aggregateFrom with restrictedVerbs", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-agg-restricted",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-agg-restricted",
 					ScopeNamespaced: false,
 					AggregateFrom: &rbacv1.AggregationRule{
@@ -337,12 +339,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should deny aggregateFrom with metrics access", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-agg-metrics-access",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole: DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
 					TargetName: "test-agg-metrics-access",
 					AggregateFrom: &rbacv1.AggregationRule{
 						ClusterRoleSelectors: []metav1.LabelSelector{
@@ -358,12 +360,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should deny aggregateFrom with empty selectors", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-agg-empty-sel",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-agg-empty-sel",
 					ScopeNamespaced: false,
 					AggregateFrom: &rbacv1.AggregationRule{
@@ -377,12 +379,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should deny aggregation labels targeting cluster-admin", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-agg-builtin-cluster-admin",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-agg-builtin-cluster-admin",
 					ScopeNamespaced: false,
 					AggregationLabels: map[string]string{
@@ -398,12 +400,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 
 		It("Should deny Kubernetes RBAC aggregation labels", func() {
 			for _, target := range []string{"cluster-admin", "admin", "edit", "view"} {
-				rd := &RoleDefinition{
+				rd := &authorizationv1alpha1.RoleDefinition{
 					ObjectMeta: metav1.ObjectMeta{
 						Name: "test-agg-denied-" + target,
 					},
-					Spec: RoleDefinitionSpec{
-						TargetRole:      DefinitionClusterRole,
+					Spec: authorizationv1alpha1.RoleDefinitionSpec{
+						TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 						TargetName:      "test-agg-denied-" + target,
 						ScopeNamespaced: false,
 						AggregationLabels: map[string]string{
@@ -419,15 +421,15 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should deny Kubernetes RBAC aggregation labels on metadata", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-agg-metadata-denied",
 					Labels: map[string]string{
 						"rbac.authorization.k8s.io/aggregate-to-view": "true",
 					},
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-agg-metadata-denied",
 					ScopeNamespaced: false,
 				},
@@ -439,15 +441,15 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should deny Kubernetes RBAC aggregation labels on Role metadata", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-role-agg-metadata-denied",
 					Labels: map[string]string{
 						rbacv1.GroupName + "/aggregate-to-view": "true",
 					},
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionNamespacedRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
 					TargetName:      "test-role-agg-metadata-denied",
 					TargetNamespace: "default",
 					ScopeNamespaced: true,
@@ -460,12 +462,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should deny aggregateFrom with empty selector criteria", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-agg-empty-criteria",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-agg-empty-criteria",
 					ScopeNamespaced: false,
 					AggregateFrom: &rbacv1.AggregationRule{
@@ -481,12 +483,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should deny aggregateFrom selectors without rbac fragment marker", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-agg-missing-fragment",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-agg-missing-fragment",
 					ScopeNamespaced: false,
 					AggregateFrom: &rbacv1.AggregationRule{
@@ -505,12 +507,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should deny aggregateFrom selectors with system labels", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-agg-system-selector",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-agg-system-selector",
 					ScopeNamespaced: false,
 					AggregateFrom: &rbacv1.AggregationRule{
@@ -531,12 +533,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should deny aggregateFrom selectors with matchExpressions", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-agg-match-expressions",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-agg-match-expressions",
 					ScopeNamespaced: false,
 					AggregateFrom: &rbacv1.AggregationRule{
@@ -560,15 +562,15 @@ var _ = Describe("RoleDefinition Webhook", func() {
 	Context("RestrictedAPIs version validation", func() {
 
 		It("Should admit a RoleDefinition with valid API version strings", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-valid-versions",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-valid-versions",
 					ScopeNamespaced: false,
-					RestrictedAPIs: []RestrictedAPIGroup{
+					RestrictedAPIs: []authorizationv1alpha1.RestrictedAPIGroup{
 						{
 							Name: "apps",
 							Versions: []metav1.GroupVersionForDiscovery{
@@ -584,15 +586,15 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should deny a version missing the 'v' prefix", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-bad-version-prefix",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-bad-version-prefix",
 					ScopeNamespaced: false,
-					RestrictedAPIs: []RestrictedAPIGroup{
+					RestrictedAPIs: []authorizationv1alpha1.RestrictedAPIGroup{
 						{
 							Name: "apps",
 							Versions: []metav1.GroupVersionForDiscovery{
@@ -608,15 +610,15 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should deny a version exceeding 20 characters", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-version-too-long",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-version-too-long",
 					ScopeNamespaced: false,
-					RestrictedAPIs: []RestrictedAPIGroup{
+					RestrictedAPIs: []authorizationv1alpha1.RestrictedAPIGroup{
 						{
 							Name: "apps",
 							Versions: []metav1.GroupVersionForDiscovery{
@@ -632,15 +634,15 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should admit a version at exactly 20 characters", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-version-boundary",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-version-boundary",
 					ScopeNamespaced: false,
-					RestrictedAPIs: []RestrictedAPIGroup{
+					RestrictedAPIs: []authorizationv1alpha1.RestrictedAPIGroup{
 						{
 							Name: "apps",
 							Versions: []metav1.GroupVersionForDiscovery{
@@ -658,12 +660,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 	Context("Update Immutability", func() {
 		It("should deny update that changes targetRole", func() {
 			// Create a Role-scoped RD (valid initial state with targetNamespace).
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-immut-targetrole",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionNamespacedRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
 					TargetName:      "test-immut-targetrole",
 					TargetNamespace: "default",
 					ScopeNamespaced: true,
@@ -673,7 +675,7 @@ var _ = Describe("RoleDefinition Webhook", func() {
 
 			// Changing targetRole to ClusterRole is a valid new state on its
 			// own, but our immutability check must reject the mutation.
-			rd.Spec.TargetRole = DefinitionClusterRole
+			rd.Spec.TargetRole = authorizationv1alpha1.DefinitionClusterRole
 			rd.Spec.TargetNamespace = ""
 			err := k8sClient.Update(ctx, rd)
 			Expect(err).To(HaveOccurred())
@@ -684,12 +686,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("should deny update that changes targetName", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-immut-targetname",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-immut-targetname",
 					ScopeNamespaced: false,
 				},
@@ -706,12 +708,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("should deny update that changes targetNamespace", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-immut-targetnamespace",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionNamespacedRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
 					TargetName:      "test-immut-targetnamespace",
 					TargetNamespace: "team-a",
 					ScopeNamespaced: true,
@@ -729,12 +731,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("should allow update that does not change targetRole or targetName", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-immut-allowed",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-immut-allowed",
 					ScopeNamespaced: false,
 				},
@@ -758,12 +760,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 			for i := range verbs {
 				verbs[i] = "get"
 			}
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-maxitems-verbs",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-maxitems-verbs",
 					ScopeNamespaced: false,
 					RestrictedVerbs: verbs,
@@ -782,12 +784,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("should reject RestrictedVerbs with empty string item", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-verb-empty",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-verb-empty",
 					ScopeNamespaced: false,
 					RestrictedVerbs: []string{""},
@@ -806,12 +808,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("should reject RestrictedVerbs with invalid pattern", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-verb-pattern",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-verb-pattern",
 					ScopeNamespaced: false,
 					RestrictedVerbs: []string{"GET"},
@@ -830,12 +832,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("should accept valid RestrictedVerbs within limits", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-valid-verbs",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-valid-verbs",
 					ScopeNamespaced: false,
 					RestrictedVerbs: []string{"get", "list", "watch", "*"},
@@ -856,12 +858,12 @@ var _ = Describe("RoleDefinition Webhook", func() {
 					Verbs:        metav1.Verbs{"get", "list"},
 				}
 			}
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-maxitems-resources",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:          DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:          authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:          "test-maxitems-resources",
 					ScopeNamespaced:     false,
 					RestrictedResources: resources,
@@ -883,15 +885,15 @@ var _ = Describe("RoleDefinition Webhook", func() {
 	Context("RestrictedAPIs verb restrictions (Issue #236)", func() {
 
 		It("Should admit a RoleDefinition with per-API-group verb restrictions", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-api-group-verbs",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-api-group-verbs",
 					ScopeNamespaced: false,
-					RestrictedAPIs: []RestrictedAPIGroup{
+					RestrictedAPIs: []authorizationv1alpha1.RestrictedAPIGroup{
 						{
 							Name:  "storage.k8s.io",
 							Verbs: []string{"create", "update", "patch", "delete"},
@@ -907,15 +909,15 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should admit a RoleDefinition with empty Verbs (backward compatible full block)", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-empty-verbs-block",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-empty-verbs-block",
 					ScopeNamespaced: false,
-					RestrictedAPIs: []RestrictedAPIGroup{
+					RestrictedAPIs: []authorizationv1alpha1.RestrictedAPIGroup{
 						{Name: "velero.io"},
 					},
 				},
@@ -925,15 +927,15 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should admit mixed fully blocked and verb-restricted API groups", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-mixed-api-verbs",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-mixed-api-verbs",
 					ScopeNamespaced: false,
-					RestrictedAPIs: []RestrictedAPIGroup{
+					RestrictedAPIs: []authorizationv1alpha1.RestrictedAPIGroup{
 						{Name: "velero.io"}, // fully blocked
 						{
 							Name:  "storage.k8s.io",
@@ -947,19 +949,19 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should still reject aggregateFrom with restrictedApis that have Verbs", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-agg-with-api-verbs",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole: DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
 					TargetName: "test-agg-with-api-verbs",
 					AggregateFrom: &rbacv1.AggregationRule{
 						ClusterRoleSelectors: []metav1.LabelSelector{
 							{MatchLabels: safeAggregateFromSelectorLabels()},
 						},
 					},
-					RestrictedAPIs: []RestrictedAPIGroup{
+					RestrictedAPIs: []authorizationv1alpha1.RestrictedAPIGroup{
 						{
 							Name:  "apps",
 							Verbs: []string{"delete"},
@@ -973,15 +975,15 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should reject duplicate API group names in RestrictedAPIs", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-dup-api-group",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-dup-api-group",
 					ScopeNamespaced: false,
-					RestrictedAPIs: []RestrictedAPIGroup{
+					RestrictedAPIs: []authorizationv1alpha1.RestrictedAPIGroup{
 						{Name: "apps", Verbs: []string{"delete"}},
 						{Name: "apps", Verbs: []string{"create"}},
 					},
@@ -993,15 +995,15 @@ var _ = Describe("RoleDefinition Webhook", func() {
 		})
 
 		It("Should reject RestrictedAPIs verbs with invalid pattern (uppercase)", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-invalid-verb-pattern",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-invalid-verb-pattern",
 					ScopeNamespaced: false,
-					RestrictedAPIs: []RestrictedAPIGroup{
+					RestrictedAPIs: []authorizationv1alpha1.RestrictedAPIGroup{
 						{Name: "apps", Verbs: []string{"GET"}},
 					},
 				},
@@ -1018,15 +1020,15 @@ var _ = Describe("RoleDefinition Webhook", func() {
 			for i := range manyVerbs {
 				manyVerbs[i] = "get"
 			}
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-too-many-verbs",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-too-many-verbs",
 					ScopeNamespaced: false,
-					RestrictedAPIs: []RestrictedAPIGroup{
+					RestrictedAPIs: []authorizationv1alpha1.RestrictedAPIGroup{
 						{Name: "apps", Verbs: manyVerbs},
 					},
 				},

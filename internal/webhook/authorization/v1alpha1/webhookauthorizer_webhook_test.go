@@ -13,6 +13,8 @@ import (
 	. "github.com/onsi/gomega"
 	authzv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 )
 
 func containsAll(s string, parts ...string) bool {
@@ -43,18 +45,18 @@ var _ = Describe("WebhookAuthorizer CEL Validation", func() {
 		{Verbs: []string{"get"}, APIGroups: []string{""}, Resources: []string{"pods"}},
 	}
 
-	validAllowedPrincipals := []Principal{
+	validAllowedPrincipals := []authorizationv1alpha1.Principal{
 		{User: "admin"},
 	}
 
 	Context("When creating WebhookAuthorizer under CEL validation", func() {
 
 		It("Should admit a valid WebhookAuthorizer with resourceRules and allowedPrincipals", func() {
-			wa := &WebhookAuthorizer{
+			wa := &authorizationv1alpha1.WebhookAuthorizer{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-valid-wa",
 				},
-				Spec: WebhookAuthorizerSpec{
+				Spec: authorizationv1alpha1.WebhookAuthorizerSpec{
 					ResourceRules:     validResourceRules,
 					AllowedPrincipals: validAllowedPrincipals,
 				},
@@ -66,11 +68,11 @@ var _ = Describe("WebhookAuthorizer CEL Validation", func() {
 		})
 
 		It("Should deny a WebhookAuthorizer without resourceRules or nonResourceRules", func() {
-			wa := &WebhookAuthorizer{
+			wa := &authorizationv1alpha1.WebhookAuthorizer{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-cel-no-rules",
 				},
-				Spec: WebhookAuthorizerSpec{
+				Spec: authorizationv1alpha1.WebhookAuthorizerSpec{
 					AllowedPrincipals: validAllowedPrincipals,
 				},
 			}
@@ -80,11 +82,11 @@ var _ = Describe("WebhookAuthorizer CEL Validation", func() {
 		})
 
 		It("Should deny a WebhookAuthorizer without allowedPrincipals or deniedPrincipals", func() {
-			wa := &WebhookAuthorizer{
+			wa := &authorizationv1alpha1.WebhookAuthorizer{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-cel-no-principals",
 				},
-				Spec: WebhookAuthorizerSpec{
+				Spec: authorizationv1alpha1.WebhookAuthorizerSpec{
 					ResourceRules: validResourceRules,
 				},
 			}
@@ -94,11 +96,11 @@ var _ = Describe("WebhookAuthorizer CEL Validation", func() {
 		})
 
 		It("Should deny a WebhookAuthorizer with empty resourceRules and nonResourceRules slices", func() {
-			wa := &WebhookAuthorizer{
+			wa := &authorizationv1alpha1.WebhookAuthorizer{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-cel-empty-rules",
 				},
-				Spec: WebhookAuthorizerSpec{
+				Spec: authorizationv1alpha1.WebhookAuthorizerSpec{
 					ResourceRules:     []authzv1.ResourceRule{},
 					NonResourceRules:  []authzv1.NonResourceRule{},
 					AllowedPrincipals: validAllowedPrincipals,
@@ -110,15 +112,15 @@ var _ = Describe("WebhookAuthorizer CEL Validation", func() {
 		})
 
 		It("Should admit a WebhookAuthorizer with only nonResourceRules", func() {
-			wa := &WebhookAuthorizer{
+			wa := &authorizationv1alpha1.WebhookAuthorizer{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-valid-wa-nonresource",
 				},
-				Spec: WebhookAuthorizerSpec{
+				Spec: authorizationv1alpha1.WebhookAuthorizerSpec{
 					NonResourceRules: []authzv1.NonResourceRule{
 						{Verbs: []string{"get"}, NonResourceURLs: []string{"/healthz"}},
 					},
-					DeniedPrincipals: []Principal{
+					DeniedPrincipals: []authorizationv1alpha1.Principal{
 						{User: "bad-actor"},
 					},
 				},
@@ -130,13 +132,13 @@ var _ = Describe("WebhookAuthorizer CEL Validation", func() {
 		})
 
 		It("Should admit a WebhookAuthorizer with only deniedPrincipals", func() {
-			wa := &WebhookAuthorizer{
+			wa := &authorizationv1alpha1.WebhookAuthorizer{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-valid-wa-denied",
 				},
-				Spec: WebhookAuthorizerSpec{
+				Spec: authorizationv1alpha1.WebhookAuthorizerSpec{
 					ResourceRules: validResourceRules,
-					DeniedPrincipals: []Principal{
+					DeniedPrincipals: []authorizationv1alpha1.Principal{
 						{User: "blocked-user"},
 					},
 				},
@@ -148,13 +150,13 @@ var _ = Describe("WebhookAuthorizer CEL Validation", func() {
 		})
 
 		It("Should deny a WebhookAuthorizer with an empty principal item", func() {
-			wa := &WebhookAuthorizer{
+			wa := &authorizationv1alpha1.WebhookAuthorizer{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-cel-empty-principal",
 				},
-				Spec: WebhookAuthorizerSpec{
+				Spec: authorizationv1alpha1.WebhookAuthorizerSpec{
 					ResourceRules: validResourceRules,
-					AllowedPrincipals: []Principal{
+					AllowedPrincipals: []authorizationv1alpha1.Principal{
 						{},
 					},
 				},
@@ -168,14 +170,14 @@ var _ = Describe("WebhookAuthorizer CEL Validation", func() {
 
 // --- WebhookAuthorizer validating webhook unit tests ---
 
-func newTestWebhookAuthorizer(opts ...func(*WebhookAuthorizer)) *WebhookAuthorizer {
-	wa := &WebhookAuthorizer{
+func newTestWebhookAuthorizer(opts ...func(*authorizationv1alpha1.WebhookAuthorizer)) *authorizationv1alpha1.WebhookAuthorizer {
+	wa := &authorizationv1alpha1.WebhookAuthorizer{
 		ObjectMeta: metav1.ObjectMeta{Name: "test-wa"},
-		Spec: WebhookAuthorizerSpec{
+		Spec: authorizationv1alpha1.WebhookAuthorizerSpec{
 			ResourceRules: []authzv1.ResourceRule{
 				{Verbs: []string{"get"}, APIGroups: []string{""}, Resources: []string{"pods"}},
 			},
-			AllowedPrincipals: []Principal{{User: "alice"}},
+			AllowedPrincipals: []authorizationv1alpha1.Principal{{User: "alice"}},
 		},
 	}
 	for _, opt := range opts {
@@ -198,7 +200,7 @@ func TestValidateCreate_ValidMinimal(t *testing.T) {
 
 func TestValidateCreate_InvalidNamespaceSelector(t *testing.T) {
 	v := &WebhookAuthorizerValidator{}
-	wa := newTestWebhookAuthorizer(func(wa *WebhookAuthorizer) {
+	wa := newTestWebhookAuthorizer(func(wa *authorizationv1alpha1.WebhookAuthorizer) {
 		wa.Spec.NamespaceSelector = metav1.LabelSelector{
 			MatchExpressions: []metav1.LabelSelectorRequirement{
 				{Key: "app", Operator: "InvalidOp", Values: []string{"v1"}},
@@ -213,7 +215,7 @@ func TestValidateCreate_InvalidNamespaceSelector(t *testing.T) {
 
 func TestValidateCreate_EmptyRules(t *testing.T) {
 	v := &WebhookAuthorizerValidator{}
-	wa := newTestWebhookAuthorizer(func(wa *WebhookAuthorizer) {
+	wa := newTestWebhookAuthorizer(func(wa *authorizationv1alpha1.WebhookAuthorizer) {
 		wa.Spec.ResourceRules = nil
 		wa.Spec.NonResourceRules = nil
 	})
@@ -225,7 +227,7 @@ func TestValidateCreate_EmptyRules(t *testing.T) {
 
 func TestValidateCreate_ResourceRuleNoVerbs(t *testing.T) {
 	v := &WebhookAuthorizerValidator{}
-	wa := newTestWebhookAuthorizer(func(wa *WebhookAuthorizer) {
+	wa := newTestWebhookAuthorizer(func(wa *authorizationv1alpha1.WebhookAuthorizer) {
 		wa.Spec.ResourceRules = []authzv1.ResourceRule{
 			{Verbs: []string{}, APIGroups: []string{""}, Resources: []string{"pods"}},
 		}
@@ -238,7 +240,7 @@ func TestValidateCreate_ResourceRuleNoVerbs(t *testing.T) {
 
 func TestValidateCreate_NonResourceRuleNoVerbs(t *testing.T) {
 	v := &WebhookAuthorizerValidator{}
-	wa := newTestWebhookAuthorizer(func(wa *WebhookAuthorizer) {
+	wa := newTestWebhookAuthorizer(func(wa *authorizationv1alpha1.WebhookAuthorizer) {
 		wa.Spec.ResourceRules = nil
 		wa.Spec.NonResourceRules = []authzv1.NonResourceRule{
 			{Verbs: []string{}, NonResourceURLs: []string{"/healthz"}},
@@ -252,7 +254,7 @@ func TestValidateCreate_NonResourceRuleNoVerbs(t *testing.T) {
 
 func TestValidateCreate_NonResourceRuleNoPaths(t *testing.T) {
 	v := &WebhookAuthorizerValidator{}
-	wa := newTestWebhookAuthorizer(func(wa *WebhookAuthorizer) {
+	wa := newTestWebhookAuthorizer(func(wa *authorizationv1alpha1.WebhookAuthorizer) {
 		wa.Spec.ResourceRules = nil
 		wa.Spec.NonResourceRules = []authzv1.NonResourceRule{
 			{Verbs: []string{"get"}, NonResourceURLs: []string{}},
@@ -266,7 +268,7 @@ func TestValidateCreate_NonResourceRuleNoPaths(t *testing.T) {
 
 func TestValidateCreate_RejectsNamespaceSelectorWithNonResourceRules(t *testing.T) {
 	v := &WebhookAuthorizerValidator{}
-	wa := newTestWebhookAuthorizer(func(wa *WebhookAuthorizer) {
+	wa := newTestWebhookAuthorizer(func(wa *authorizationv1alpha1.WebhookAuthorizer) {
 		wa.Spec.NonResourceRules = []authzv1.NonResourceRule{
 			{Verbs: []string{"get"}, NonResourceURLs: []string{"/logs"}},
 		}
@@ -285,9 +287,9 @@ func TestValidateCreate_RejectsNamespaceSelectorWithNonResourceRules(t *testing.
 
 func TestValidateCreate_WarnsEmptyAllowedPrincipals(t *testing.T) {
 	v := &WebhookAuthorizerValidator{}
-	wa := newTestWebhookAuthorizer(func(wa *WebhookAuthorizer) {
+	wa := newTestWebhookAuthorizer(func(wa *authorizationv1alpha1.WebhookAuthorizer) {
 		wa.Spec.AllowedPrincipals = nil
-		wa.Spec.DeniedPrincipals = []Principal{{User: "blocked-user"}}
+		wa.Spec.DeniedPrincipals = []authorizationv1alpha1.Principal{{User: "blocked-user"}}
 	})
 	warnings, err := v.ValidateCreate(context.Background(), wa)
 	if err != nil {
@@ -300,7 +302,7 @@ func TestValidateCreate_WarnsEmptyAllowedPrincipals(t *testing.T) {
 
 func TestValidateCreate_RejectsNoPrincipals(t *testing.T) {
 	v := &WebhookAuthorizerValidator{}
-	wa := newTestWebhookAuthorizer(func(wa *WebhookAuthorizer) {
+	wa := newTestWebhookAuthorizer(func(wa *authorizationv1alpha1.WebhookAuthorizer) {
 		wa.Spec.AllowedPrincipals = nil
 		wa.Spec.DeniedPrincipals = nil
 	})
@@ -315,8 +317,8 @@ func TestValidateCreate_RejectsNoPrincipals(t *testing.T) {
 
 func TestValidateCreate_RejectsEmptyAllowedPrincipal(t *testing.T) {
 	v := &WebhookAuthorizerValidator{}
-	wa := newTestWebhookAuthorizer(func(wa *WebhookAuthorizer) {
-		wa.Spec.AllowedPrincipals = []Principal{{}}
+	wa := newTestWebhookAuthorizer(func(wa *authorizationv1alpha1.WebhookAuthorizer) {
+		wa.Spec.AllowedPrincipals = []authorizationv1alpha1.Principal{{}}
 	})
 	_, err := v.ValidateCreate(context.Background(), wa)
 	if err == nil {
@@ -329,9 +331,9 @@ func TestValidateCreate_RejectsEmptyAllowedPrincipal(t *testing.T) {
 
 func TestValidateCreate_RejectsEmptyDeniedPrincipal(t *testing.T) {
 	v := &WebhookAuthorizerValidator{}
-	wa := newTestWebhookAuthorizer(func(wa *WebhookAuthorizer) {
+	wa := newTestWebhookAuthorizer(func(wa *authorizationv1alpha1.WebhookAuthorizer) {
 		wa.Spec.AllowedPrincipals = nil
-		wa.Spec.DeniedPrincipals = []Principal{{}}
+		wa.Spec.DeniedPrincipals = []authorizationv1alpha1.Principal{{}}
 	})
 	_, err := v.ValidateCreate(context.Background(), wa)
 	if err == nil {
@@ -344,9 +346,9 @@ func TestValidateCreate_RejectsEmptyDeniedPrincipal(t *testing.T) {
 
 func TestValidateCreate_WarnsOverlappingPrincipals(t *testing.T) {
 	v := &WebhookAuthorizerValidator{}
-	wa := newTestWebhookAuthorizer(func(wa *WebhookAuthorizer) {
-		wa.Spec.AllowedPrincipals = []Principal{{User: "alice"}}
-		wa.Spec.DeniedPrincipals = []Principal{{User: "alice"}}
+	wa := newTestWebhookAuthorizer(func(wa *authorizationv1alpha1.WebhookAuthorizer) {
+		wa.Spec.AllowedPrincipals = []authorizationv1alpha1.Principal{{User: "alice"}}
+		wa.Spec.DeniedPrincipals = []authorizationv1alpha1.Principal{{User: "alice"}}
 	})
 	warnings, err := v.ValidateCreate(context.Background(), wa)
 	if err != nil {
@@ -359,9 +361,9 @@ func TestValidateCreate_WarnsOverlappingPrincipals(t *testing.T) {
 
 func TestValidateCreate_WarnsOverlappingGroups(t *testing.T) {
 	v := &WebhookAuthorizerValidator{}
-	wa := newTestWebhookAuthorizer(func(wa *WebhookAuthorizer) {
-		wa.Spec.AllowedPrincipals = []Principal{{Groups: []string{"admins"}}}
-		wa.Spec.DeniedPrincipals = []Principal{{Groups: []string{"admins"}}}
+	wa := newTestWebhookAuthorizer(func(wa *authorizationv1alpha1.WebhookAuthorizer) {
+		wa.Spec.AllowedPrincipals = []authorizationv1alpha1.Principal{{Groups: []string{"admins"}}}
+		wa.Spec.DeniedPrincipals = []authorizationv1alpha1.Principal{{Groups: []string{"admins"}}}
 	})
 	warnings, err := v.ValidateCreate(context.Background(), wa)
 	if err != nil {
@@ -374,8 +376,8 @@ func TestValidateCreate_WarnsOverlappingGroups(t *testing.T) {
 
 func TestValidateCreate_AllowsNamespacedServiceAccountPrincipal(t *testing.T) {
 	v := &WebhookAuthorizerValidator{}
-	wa := newTestWebhookAuthorizer(func(wa *WebhookAuthorizer) {
-		wa.Spec.AllowedPrincipals = []Principal{{User: "deployer", Namespace: "team-a"}}
+	wa := newTestWebhookAuthorizer(func(wa *authorizationv1alpha1.WebhookAuthorizer) {
+		wa.Spec.AllowedPrincipals = []authorizationv1alpha1.Principal{{User: "deployer", Namespace: "team-a"}}
 	})
 	warnings, err := v.ValidateCreate(context.Background(), wa)
 	if err != nil {
@@ -388,8 +390,8 @@ func TestValidateCreate_AllowsNamespacedServiceAccountPrincipal(t *testing.T) {
 
 func TestValidateCreate_AllowsQualifiedNamespacedServiceAccountPrincipal(t *testing.T) {
 	v := &WebhookAuthorizerValidator{}
-	wa := newTestWebhookAuthorizer(func(wa *WebhookAuthorizer) {
-		wa.Spec.AllowedPrincipals = []Principal{{
+	wa := newTestWebhookAuthorizer(func(wa *authorizationv1alpha1.WebhookAuthorizer) {
+		wa.Spec.AllowedPrincipals = []authorizationv1alpha1.Principal{{
 			User:      "system:serviceaccount:team-a:deployer",
 			Namespace: "team-a",
 		}}
@@ -405,8 +407,8 @@ func TestValidateCreate_AllowsQualifiedNamespacedServiceAccountPrincipal(t *test
 
 func TestValidateCreate_RejectsQualifiedServiceAccountNamespaceMismatch(t *testing.T) {
 	v := &WebhookAuthorizerValidator{}
-	wa := newTestWebhookAuthorizer(func(wa *WebhookAuthorizer) {
-		wa.Spec.AllowedPrincipals = []Principal{{
+	wa := newTestWebhookAuthorizer(func(wa *authorizationv1alpha1.WebhookAuthorizer) {
+		wa.Spec.AllowedPrincipals = []authorizationv1alpha1.Principal{{
 			User:      "system:serviceaccount:team-b:deployer",
 			Namespace: "team-a",
 		}}
@@ -422,8 +424,8 @@ func TestValidateCreate_RejectsQualifiedServiceAccountNamespaceMismatch(t *testi
 
 func TestValidateCreate_RejectsNamespaceOnlyPrincipal(t *testing.T) {
 	v := &WebhookAuthorizerValidator{}
-	wa := newTestWebhookAuthorizer(func(wa *WebhookAuthorizer) {
-		wa.Spec.AllowedPrincipals = []Principal{{Namespace: "team-a"}}
+	wa := newTestWebhookAuthorizer(func(wa *authorizationv1alpha1.WebhookAuthorizer) {
+		wa.Spec.AllowedPrincipals = []authorizationv1alpha1.Principal{{Namespace: "team-a"}}
 	})
 	_, err := v.ValidateCreate(context.Background(), wa)
 	if err == nil {
@@ -436,8 +438,8 @@ func TestValidateCreate_RejectsNamespaceOnlyPrincipal(t *testing.T) {
 
 func TestValidateCreate_RejectsNamespacedGroupPrincipal(t *testing.T) {
 	v := &WebhookAuthorizerValidator{}
-	wa := newTestWebhookAuthorizer(func(wa *WebhookAuthorizer) {
-		wa.Spec.DeniedPrincipals = []Principal{{Groups: []string{"admins"}, Namespace: "team-a"}}
+	wa := newTestWebhookAuthorizer(func(wa *authorizationv1alpha1.WebhookAuthorizer) {
+		wa.Spec.DeniedPrincipals = []authorizationv1alpha1.Principal{{Groups: []string{"admins"}, Namespace: "team-a"}}
 	})
 	_, err := v.ValidateCreate(context.Background(), wa)
 	if err == nil {
@@ -455,7 +457,7 @@ func TestValidateUpdate_AlwaysValidates(t *testing.T) {
 	v := &WebhookAuthorizerValidator{}
 	oldObj := newTestWebhookAuthorizer()
 	oldObj.Generation = 1
-	newObj := newTestWebhookAuthorizer(func(wa *WebhookAuthorizer) {
+	newObj := newTestWebhookAuthorizer(func(wa *authorizationv1alpha1.WebhookAuthorizer) {
 		wa.Spec.ResourceRules = nil
 		wa.Spec.NonResourceRules = nil
 	})
@@ -469,8 +471,8 @@ func TestValidateUpdate_AlwaysValidates(t *testing.T) {
 func TestValidateUpdate_RejectsEmptyPrincipal(t *testing.T) {
 	v := &WebhookAuthorizerValidator{}
 	oldObj := newTestWebhookAuthorizer()
-	newObj := newTestWebhookAuthorizer(func(wa *WebhookAuthorizer) {
-		wa.Spec.AllowedPrincipals = []Principal{{}}
+	newObj := newTestWebhookAuthorizer(func(wa *authorizationv1alpha1.WebhookAuthorizer) {
+		wa.Spec.AllowedPrincipals = []authorizationv1alpha1.Principal{{}}
 	})
 	_, err := v.ValidateUpdate(context.Background(), oldObj, newObj)
 	if err == nil {
@@ -504,7 +506,7 @@ func TestValidateDelete_AlwaysAllows(t *testing.T) {
 
 func TestValidateCreate_ValidNonResourceRules(t *testing.T) {
 	v := &WebhookAuthorizerValidator{}
-	wa := newTestWebhookAuthorizer(func(wa *WebhookAuthorizer) {
+	wa := newTestWebhookAuthorizer(func(wa *authorizationv1alpha1.WebhookAuthorizer) {
 		wa.Spec.ResourceRules = nil
 		wa.Spec.NonResourceRules = []authzv1.NonResourceRule{
 			{Verbs: []string{"get"}, NonResourceURLs: []string{"/healthz", "/metrics"}},
@@ -521,7 +523,7 @@ func TestValidateCreate_ValidNonResourceRules(t *testing.T) {
 
 func TestValidateCreate_ValidNamespaceSelector(t *testing.T) {
 	v := &WebhookAuthorizerValidator{}
-	wa := newTestWebhookAuthorizer(func(wa *WebhookAuthorizer) {
+	wa := newTestWebhookAuthorizer(func(wa *authorizationv1alpha1.WebhookAuthorizer) {
 		wa.Spec.NamespaceSelector = metav1.LabelSelector{
 			MatchLabels: map[string]string{"env": "prod"},
 		}
@@ -537,8 +539,8 @@ func TestValidateCreate_ValidNamespaceSelector(t *testing.T) {
 
 func TestFindPrincipalOverlaps_NoOverlap(t *testing.T) {
 	result := findPrincipalOverlaps(
-		[]Principal{{User: "alice"}},
-		[]Principal{{User: "bob"}},
+		[]authorizationv1alpha1.Principal{{User: "alice"}},
+		[]authorizationv1alpha1.Principal{{User: "bob"}},
 	)
 	if len(result) != 0 {
 		t.Errorf("expected no overlap, got: %v", result)
@@ -575,7 +577,7 @@ func TestIsLabelSelectorEmpty_NotEmpty(t *testing.T) {
 
 func TestValidateCreate_WildcardVerb(t *testing.T) {
 	v := &WebhookAuthorizerValidator{}
-	wa := newTestWebhookAuthorizer(func(wa *WebhookAuthorizer) {
+	wa := newTestWebhookAuthorizer(func(wa *authorizationv1alpha1.WebhookAuthorizer) {
 		wa.Spec.ResourceRules = []authzv1.ResourceRule{
 			{Verbs: []string{"*"}, APIGroups: []string{""}, Resources: []string{"pods"}},
 		}
@@ -590,7 +592,7 @@ func TestFindNeverMatchingPrincipals(t *testing.T) {
 	tests := []struct {
 		name       string
 		fieldName  string
-		principals []Principal
+		principals []authorizationv1alpha1.Principal
 		wantCount  int
 	}{
 		{
@@ -601,25 +603,25 @@ func TestFindNeverMatchingPrincipals(t *testing.T) {
 		{
 			name:       "user set, no warning",
 			fieldName:  "allowedPrincipals",
-			principals: []Principal{{User: "alice", Namespace: "ns-a"}},
+			principals: []authorizationv1alpha1.Principal{{User: "alice", Namespace: "ns-a"}},
 			wantCount:  0,
 		},
 		{
 			name:       "groups set, no warning",
 			fieldName:  "deniedPrincipals",
-			principals: []Principal{{Groups: []string{"devs"}, Namespace: "ns-a"}},
+			principals: []authorizationv1alpha1.Principal{{Groups: []string{"devs"}, Namespace: "ns-a"}},
 			wantCount:  0,
 		},
 		{
 			name:       "namespace only, warns",
 			fieldName:  "allowedPrincipals",
-			principals: []Principal{{Namespace: "ns-a"}},
+			principals: []authorizationv1alpha1.Principal{{Namespace: "ns-a"}},
 			wantCount:  1,
 		},
 		{
 			name:      "multiple with mixed, warns for namespace-only",
 			fieldName: "deniedPrincipals",
-			principals: []Principal{
+			principals: []authorizationv1alpha1.Principal{
 				{User: "alice", Namespace: "ns-a"},
 				{Namespace: "ns-b"},
 				{Namespace: "ns-c"},
@@ -641,8 +643,8 @@ func TestFindPrincipalOverlaps_CrossNamespace(t *testing.T) {
 	// Namespace-scoped principals represent ServiceAccounts, so the same
 	// ServiceAccount name in different namespaces is not the same identity.
 	overlaps := findPrincipalOverlaps(
-		[]Principal{{User: "alice", Namespace: "ns-a"}},
-		[]Principal{{User: "alice", Namespace: "ns-b"}},
+		[]authorizationv1alpha1.Principal{{User: "alice", Namespace: "ns-a"}},
+		[]authorizationv1alpha1.Principal{{User: "alice", Namespace: "ns-b"}},
 	)
 	if len(overlaps) != 0 {
 		t.Errorf("expected no overlap, got: %v", overlaps)
@@ -651,8 +653,8 @@ func TestFindPrincipalOverlaps_CrossNamespace(t *testing.T) {
 
 func TestFindPrincipalOverlaps_ServiceAccountSameNamespace(t *testing.T) {
 	overlaps := findPrincipalOverlaps(
-		[]Principal{{User: "deployer", Namespace: "team-a"}},
-		[]Principal{{User: "deployer", Namespace: "team-a"}},
+		[]authorizationv1alpha1.Principal{{User: "deployer", Namespace: "team-a"}},
+		[]authorizationv1alpha1.Principal{{User: "deployer", Namespace: "team-a"}},
 	)
 	if len(overlaps) != 1 || overlaps[0] != "serviceaccount:team-a/deployer" {
 		t.Errorf("expected overlap [serviceaccount:team-a/deployer], got: %v", overlaps)
@@ -661,8 +663,8 @@ func TestFindPrincipalOverlaps_ServiceAccountSameNamespace(t *testing.T) {
 
 func TestFindPrincipalOverlaps_ServiceAccountShortAndQualified(t *testing.T) {
 	overlaps := findPrincipalOverlaps(
-		[]Principal{{User: "deployer", Namespace: "team-a"}},
-		[]Principal{{User: "system:serviceaccount:team-a:deployer", Namespace: "team-a"}},
+		[]authorizationv1alpha1.Principal{{User: "deployer", Namespace: "team-a"}},
+		[]authorizationv1alpha1.Principal{{User: "system:serviceaccount:team-a:deployer", Namespace: "team-a"}},
 	)
 	if len(overlaps) != 1 || overlaps[0] != "serviceaccount:team-a/deployer" {
 		t.Errorf("expected overlap [serviceaccount:team-a/deployer], got: %v", overlaps)
@@ -671,7 +673,7 @@ func TestFindPrincipalOverlaps_ServiceAccountShortAndQualified(t *testing.T) {
 
 func TestValidateCreate_ResourceRuleNoAPIGroups(t *testing.T) {
 	v := &WebhookAuthorizerValidator{}
-	wa := newTestWebhookAuthorizer(func(wa *WebhookAuthorizer) {
+	wa := newTestWebhookAuthorizer(func(wa *authorizationv1alpha1.WebhookAuthorizer) {
 		wa.Spec.ResourceRules = []authzv1.ResourceRule{
 			{Verbs: []string{"get"}, APIGroups: []string{}, Resources: []string{"pods"}},
 		}
@@ -684,7 +686,7 @@ func TestValidateCreate_ResourceRuleNoAPIGroups(t *testing.T) {
 
 func TestValidateCreate_ResourceRuleNoResources(t *testing.T) {
 	v := &WebhookAuthorizerValidator{}
-	wa := newTestWebhookAuthorizer(func(wa *WebhookAuthorizer) {
+	wa := newTestWebhookAuthorizer(func(wa *authorizationv1alpha1.WebhookAuthorizer) {
 		wa.Spec.ResourceRules = []authzv1.ResourceRule{
 			{Verbs: []string{"get"}, APIGroups: []string{""}, Resources: []string{}},
 		}
@@ -698,8 +700,8 @@ func TestValidateCreate_ResourceRuleNoResources(t *testing.T) {
 func TestFindPrincipalOverlaps_UserAndGroupDisambiguated(t *testing.T) {
 	// A user "admins" and a group "admins" should produce distinct overlap entries.
 	overlaps := findPrincipalOverlaps(
-		[]Principal{{User: "admins", Groups: []string{"admins"}}},
-		[]Principal{{User: "admins", Groups: []string{"admins"}}},
+		[]authorizationv1alpha1.Principal{{User: "admins", Groups: []string{"admins"}}},
+		[]authorizationv1alpha1.Principal{{User: "admins", Groups: []string{"admins"}}},
 	)
 	if len(overlaps) != 2 {
 		t.Fatalf("expected 2 overlaps (user + group), got %d: %v", len(overlaps), overlaps)

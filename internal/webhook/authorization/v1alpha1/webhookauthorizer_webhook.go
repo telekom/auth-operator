@@ -14,17 +14,19 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
+
+	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 )
 
 // WebhookAuthorizerValidator implements admission.Validator for WebhookAuthorizer.
 // +kubebuilder:object:generate=false
 type WebhookAuthorizerValidator struct{}
 
-var _ admission.Validator[*WebhookAuthorizer] = &WebhookAuthorizerValidator{}
+var _ admission.Validator[*authorizationv1alpha1.WebhookAuthorizer] = &WebhookAuthorizerValidator{}
 
-// SetupWebhookWithManager will setup the manager to manage the webhooks.
-func (wa *WebhookAuthorizer) SetupWebhookWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewWebhookManagedBy(mgr, wa).
+// SetupWebhookAuthorizerWebhookWithManager registers the WebhookAuthorizer validating webhook with the manager.
+func SetupWebhookAuthorizerWebhookWithManager(mgr ctrl.Manager) error {
+	return ctrl.NewWebhookManagedBy(mgr, &authorizationv1alpha1.WebhookAuthorizer{}).
 		WithValidator(&WebhookAuthorizerValidator{}).
 		Complete()
 }
@@ -32,7 +34,7 @@ func (wa *WebhookAuthorizer) SetupWebhookWithManager(mgr ctrl.Manager) error {
 // +kubebuilder:webhook:path=/validate-authorization-t-caas-telekom-com-v1alpha1-webhookauthorizer,mutating=false,failurePolicy=fail,sideEffects=None,groups=authorization.t-caas.telekom.com,resources=webhookauthorizers,verbs=create;update,versions=v1alpha1,name=webhookauthorizer.validating.webhook.auth.t-caas.telekom.de,admissionReviewVersions=v1
 
 // ValidateCreate implements admission.Validator for WebhookAuthorizer.
-func (v *WebhookAuthorizerValidator) ValidateCreate(ctx context.Context, obj *WebhookAuthorizer) (admission.Warnings, error) {
+func (v *WebhookAuthorizerValidator) ValidateCreate(ctx context.Context, obj *authorizationv1alpha1.WebhookAuthorizer) (admission.Warnings, error) {
 	logger := log.FromContext(ctx).WithName("webhookauthorizer-webhook")
 	logger.V(1).Info("validating create", "name", obj.Name)
 	return ValidateWebhookAuthorizer(obj)
@@ -42,21 +44,21 @@ func (v *WebhookAuthorizerValidator) ValidateCreate(ctx context.Context, obj *We
 // NOTE: We always validate on update because Kubernetes increments Generation
 // after admission webhooks run, so old and new generations are always equal
 // during the admission call.
-func (v *WebhookAuthorizerValidator) ValidateUpdate(ctx context.Context, oldObj, newObj *WebhookAuthorizer) (admission.Warnings, error) {
+func (v *WebhookAuthorizerValidator) ValidateUpdate(ctx context.Context, oldObj, newObj *authorizationv1alpha1.WebhookAuthorizer) (admission.Warnings, error) {
 	logger := log.FromContext(ctx).WithName("webhookauthorizer-webhook")
 	logger.V(1).Info("validating update", "name", newObj.Name)
 	return ValidateWebhookAuthorizer(newObj)
 }
 
 // ValidateDelete implements admission.Validator for WebhookAuthorizer.
-func (v *WebhookAuthorizerValidator) ValidateDelete(ctx context.Context, obj *WebhookAuthorizer) (admission.Warnings, error) {
+func (v *WebhookAuthorizerValidator) ValidateDelete(ctx context.Context, obj *authorizationv1alpha1.WebhookAuthorizer) (admission.Warnings, error) {
 	logger := log.FromContext(ctx).WithName("webhookauthorizer-webhook")
 	logger.V(1).Info("validating delete", "name", obj.Name)
 	return nil, nil
 }
 
 // ValidateWebhookAuthorizer performs semantic validation on the spec.
-func ValidateWebhookAuthorizer(wa *WebhookAuthorizer) (admission.Warnings, error) {
+func ValidateWebhookAuthorizer(wa *authorizationv1alpha1.WebhookAuthorizer) (admission.Warnings, error) {
 	// Validate NamespaceSelector is parseable.
 	if !isLabelSelectorEmpty(&wa.Spec.NamespaceSelector) {
 		if _, err := metav1.LabelSelectorAsSelector(&wa.Spec.NamespaceSelector); err != nil {
@@ -71,7 +73,7 @@ func ValidateWebhookAuthorizer(wa *WebhookAuthorizer) (admission.Warnings, error
 	return validateWebhookAuthorizerPrincipals(wa)
 }
 
-func validateWebhookAuthorizerRules(wa *WebhookAuthorizer) error {
+func validateWebhookAuthorizerRules(wa *authorizationv1alpha1.WebhookAuthorizer) error {
 	// At least one of resourceRules or nonResourceRules must be defined.
 	if len(wa.Spec.ResourceRules) == 0 && len(wa.Spec.NonResourceRules) == 0 {
 		return apierrors.NewBadRequest(
@@ -113,7 +115,7 @@ func validateWebhookAuthorizerRules(wa *WebhookAuthorizer) error {
 	return nil
 }
 
-func validateWebhookAuthorizerPrincipals(wa *WebhookAuthorizer) (admission.Warnings, error) {
+func validateWebhookAuthorizerPrincipals(wa *authorizationv1alpha1.WebhookAuthorizer) (admission.Warnings, error) {
 	var warnings admission.Warnings
 
 	if len(wa.Spec.AllowedPrincipals) == 0 && len(wa.Spec.DeniedPrincipals) == 0 {
@@ -156,7 +158,7 @@ func validateWebhookAuthorizerPrincipals(wa *WebhookAuthorizer) (admission.Warni
 	return warnings, nil
 }
 
-func validatePrincipalScopes(fieldName string, principals []Principal) error {
+func validatePrincipalScopes(fieldName string, principals []authorizationv1alpha1.Principal) error {
 	for i, p := range principals {
 		if p.Namespace == "" {
 			// A principal must carry at least one matcher, otherwise it matches every
@@ -193,7 +195,7 @@ func validatePrincipalScopes(fieldName string, principals []Principal) error {
 	return nil
 }
 
-func serviceAccountPrincipalKey(p Principal) (string, bool) {
+func serviceAccountPrincipalKey(p authorizationv1alpha1.Principal) (string, bool) {
 	if p.Namespace == "" || p.User == "" || len(p.Groups) > 0 {
 		return "", false
 	}
@@ -213,7 +215,7 @@ func parseServiceAccountPrincipalUser(user string) (namespace, name string, ok b
 
 // findNeverMatchingPrincipals returns warnings for principals that specify a
 // Namespace but have empty User and Groups — they can never match any request.
-func findNeverMatchingPrincipals(fieldName string, principals []Principal) admission.Warnings {
+func findNeverMatchingPrincipals(fieldName string, principals []authorizationv1alpha1.Principal) admission.Warnings {
 	var warnings admission.Warnings
 	for i, p := range principals {
 		if p.Namespace != "" && p.User == "" && len(p.Groups) == 0 {
@@ -227,7 +229,7 @@ func findNeverMatchingPrincipals(fieldName string, principals []Principal) admis
 // findPrincipalOverlaps returns all overlapping users or groups between
 // allowed and denied principal lists. Namespace-scoped principals are treated
 // as ServiceAccount identities and are separate from plain users and groups.
-func findPrincipalOverlaps(allowed, denied []Principal) []string {
+func findPrincipalOverlaps(allowed, denied []authorizationv1alpha1.Principal) []string {
 	allowedUsers := make(map[string]struct{})
 	allowedGroups := make(map[string]struct{})
 	allowedServiceAccounts := make(map[string]struct{})

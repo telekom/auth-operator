@@ -13,6 +13,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 )
 
 type admissionListPage struct {
@@ -62,7 +64,7 @@ func TestListAdmissionPageUsesLimitAndContinue(t *testing.T) {
 		},
 	}
 
-	list := &RBACPolicyList{}
+	list := &authorizationv1alpha1.RBACPolicyList{}
 	continueToken, err := listAdmissionPage(context.Background(), reader, list, "next")
 	if err != nil {
 		t.Fatalf("list admission page: %v", err)
@@ -87,10 +89,10 @@ func TestPolicyReferenceScansPageAndStopEarly(t *testing.T) {
 			"": {
 				continueToken: "second",
 				items: []client.Object{
-					&RestrictedBindDefinition{
+					&authorizationv1alpha1.RestrictedBindDefinition{
 						ObjectMeta: metav1.ObjectMeta{Name: "unrelated"},
-						Spec: RestrictedBindDefinitionSpec{
-							PolicyRef: RBACPolicyReference{Name: "other-policy"},
+						Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+							PolicyRef: authorizationv1alpha1.RBACPolicyReference{Name: "other-policy"},
 						},
 					},
 				},
@@ -98,10 +100,10 @@ func TestPolicyReferenceScansPageAndStopEarly(t *testing.T) {
 			"second": {
 				continueToken: "should-not-be-read",
 				items: []client.Object{
-					&RestrictedBindDefinition{
+					&authorizationv1alpha1.RestrictedBindDefinition{
 						ObjectMeta: metav1.ObjectMeta{Name: "referencing"},
-						Spec: RestrictedBindDefinitionSpec{
-							PolicyRef: RBACPolicyReference{Name: "target-policy"},
+						Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+							PolicyRef: authorizationv1alpha1.RBACPolicyReference{Name: "target-policy"},
 						},
 					},
 				},
@@ -132,20 +134,20 @@ func TestPolicyReferenceScansAllPagesWhenNoReferenceExists(t *testing.T) {
 			"": {
 				continueToken: "second",
 				items: []client.Object{
-					&RestrictedRoleDefinition{
+					&authorizationv1alpha1.RestrictedRoleDefinition{
 						ObjectMeta: metav1.ObjectMeta{Name: "unrelated-a"},
-						Spec: RestrictedRoleDefinitionSpec{
-							PolicyRef: RBACPolicyReference{Name: "other-policy"},
+						Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+							PolicyRef: authorizationv1alpha1.RBACPolicyReference{Name: "other-policy"},
 						},
 					},
 				},
 			},
 			"second": {
 				items: []client.Object{
-					&RestrictedRoleDefinition{
+					&authorizationv1alpha1.RestrictedRoleDefinition{
 						ObjectMeta: metav1.ObjectMeta{Name: "unrelated-b"},
-						Spec: RestrictedRoleDefinitionSpec{
-							PolicyRef: RBACPolicyReference{Name: "another-policy"},
+						Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+							PolicyRef: authorizationv1alpha1.RBACPolicyReference{Name: "another-policy"},
 						},
 					},
 				},
@@ -166,4 +168,4 @@ func TestPolicyReferenceScansAllPagesWhenNoReferenceExists(t *testing.T) {
 }
 
 var _ client.Reader = (*recordingAdmissionReader)(nil)
-var _ runtime.Object = (*RBACPolicyList)(nil)
+var _ runtime.Object = (*authorizationv1alpha1.RBACPolicyList)(nil)

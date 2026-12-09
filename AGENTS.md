@@ -15,9 +15,10 @@ make helm                # Sync CRDs to Helm chart
 ## Directory Layout
 
 ```
-api/authorization/v1alpha1/    CRD types & webhooks (kubebuilder v4 multi-group)
+api/authorization/v1alpha1/    CRD types (kubebuilder v4 multi-group)
 internal/controller/           Reconcilers (RoleDefinition, BindDefinition, NamespaceStatus)
 internal/webhook/              Admission webhook handlers, cert rotation
+internal/webhook/authorization/v1alpha1/  CRD validation webhooks
 pkg/                           Shared libraries (conditions, SSA, metrics, discovery)
 config/                        Kustomize overlays (CRDs, RBAC, webhook are auto-generated)
 chart/auth-operator/           Helm chart

@@ -13,21 +13,23 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 )
 
 var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 
 	var (
-		policy *RBACPolicy
+		policy *authorizationv1alpha1.RBACPolicy
 	)
 
 	BeforeEach(func() {
-		policy = &RBACPolicy{
+		policy = &authorizationv1alpha1.RBACPolicy{
 			ObjectMeta: metav1.ObjectMeta{
 				Name: "test-rrd-webhook-policy",
 			},
-			Spec: RBACPolicySpec{
-				AppliesTo: PolicyScope{
+			Spec: authorizationv1alpha1.RBACPolicySpec{
+				AppliesTo: authorizationv1alpha1.PolicyScope{
 					Namespaces: []string{"default"},
 				},
 			},
@@ -39,11 +41,11 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 
 		// Wait for the informer cache to sync the RBACPolicy so webhook validators
 		// using mgr.GetClient() can find it. DryRun avoids side effects.
-		probe := &RestrictedRoleDefinition{
+		probe := &authorizationv1alpha1.RestrictedRoleDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "cache-sync-probe-rrd"},
-			Spec: RestrictedRoleDefinitionSpec{
-				PolicyRef:       RBACPolicyReference{Name: policy.Name},
-				TargetRole:      DefinitionClusterRole,
+			Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+				PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
+				TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 				TargetName:      "cache-sync-probe-rrd",
 				ScopeNamespaced: false,
 			},
@@ -56,13 +58,13 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 	Context("When creating RestrictedRoleDefinition under Validating Webhook", func() {
 
 		It("Should admit a valid ClusterRole RestrictedRoleDefinition", func() {
-			rrd := &RestrictedRoleDefinition{
+			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rrd-valid-cr",
 				},
-				Spec: RestrictedRoleDefinitionSpec{
-					PolicyRef:       RBACPolicyReference{Name: policy.Name},
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-rrd-valid-cr",
 					ScopeNamespaced: false,
 				},
@@ -79,13 +81,13 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 				{name: "test-rrd-subdomain-dot", targetName: "team.alpha.reader"},
 				{name: "test-rrd-subdomain-long", targetName: strings.Repeat("a", 63) + "." + strings.Repeat("b", 63)},
 			} {
-				rrd := &RestrictedRoleDefinition{
+				rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
 					ObjectMeta: metav1.ObjectMeta{
 						Name: tt.name,
 					},
-					Spec: RestrictedRoleDefinitionSpec{
-						PolicyRef:       RBACPolicyReference{Name: policy.Name},
-						TargetRole:      DefinitionClusterRole,
+					Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+						PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
+						TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 						TargetName:      tt.targetName,
 						ScopeNamespaced: false,
 					},
@@ -96,13 +98,13 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 		})
 
 		It("Should deny when referenced RBACPolicy does not exist", func() {
-			rrd := &RestrictedRoleDefinition{
+			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rrd-no-policy",
 				},
-				Spec: RestrictedRoleDefinitionSpec{
-					PolicyRef:       RBACPolicyReference{Name: "nonexistent-policy"},
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: "nonexistent-policy"},
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-rrd-no-policy",
 					ScopeNamespaced: false,
 				},
@@ -113,26 +115,26 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 		})
 
 		It("Should deny duplicate targetName for same targetRole", func() {
-			rrd1 := &RestrictedRoleDefinition{
+			rrd1 := &authorizationv1alpha1.RestrictedRoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rrd-dup-first",
 				},
-				Spec: RestrictedRoleDefinitionSpec{
-					PolicyRef:       RBACPolicyReference{Name: policy.Name},
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "shared-rrd-target",
 					ScopeNamespaced: false,
 				},
 			}
 			Expect(k8sClient.Create(ctx, rrd1)).To(Succeed())
 
-			rrd2 := &RestrictedRoleDefinition{
+			rrd2 := &authorizationv1alpha1.RestrictedRoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rrd-dup-second",
 				},
-				Spec: RestrictedRoleDefinitionSpec{
-					PolicyRef:       RBACPolicyReference{Name: policy.Name},
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "shared-rrd-target",
 					ScopeNamespaced: false,
 				},
@@ -148,25 +150,25 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 		})
 
 		It("Should deny targetName collision with RoleDefinition", func() {
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rd-rrd-collision",
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "shared-rd-rrd-target",
 					ScopeNamespaced: false,
 				},
 			}
 			Expect(k8sClient.Create(ctx, rd)).To(Succeed())
 
-			rrd := &RestrictedRoleDefinition{
+			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rrd-rd-collision",
 				},
-				Spec: RestrictedRoleDefinitionSpec{
-					PolicyRef:       RBACPolicyReference{Name: policy.Name},
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "shared-rd-rrd-target",
 					ScopeNamespaced: false,
 				},
@@ -182,26 +184,26 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 		})
 
 		It("Should allow same targetName for different targetRole", func() {
-			rrd1 := &RestrictedRoleDefinition{
+			rrd1 := &authorizationv1alpha1.RestrictedRoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rrd-diff-role1",
 				},
-				Spec: RestrictedRoleDefinitionSpec{
-					PolicyRef:       RBACPolicyReference{Name: policy.Name},
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "same-target-name",
 					ScopeNamespaced: false,
 				},
 			}
 			Expect(k8sClient.Create(ctx, rrd1)).To(Succeed())
 
-			rrd2 := &RestrictedRoleDefinition{
+			rrd2 := &authorizationv1alpha1.RestrictedRoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rrd-diff-role2",
 				},
-				Spec: RestrictedRoleDefinitionSpec{
-					PolicyRef:       RBACPolicyReference{Name: policy.Name},
-					TargetRole:      DefinitionNamespacedRole,
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
+					TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
 					TargetName:      "same-target-name",
 					TargetNamespace: "default",
 					ScopeNamespaced: true,
@@ -216,13 +218,13 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 		})
 
 		It("Should allow same targetName for namespaced Role targets in different namespaces", func() {
-			rrd1 := &RestrictedRoleDefinition{
+			rrd1 := &authorizationv1alpha1.RestrictedRoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rrd-same-role-name-team-a",
 				},
-				Spec: RestrictedRoleDefinitionSpec{
-					PolicyRef:       RBACPolicyReference{Name: policy.Name},
-					TargetRole:      DefinitionNamespacedRole,
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
+					TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
 					TargetName:      "shared-rrd-role-name",
 					TargetNamespace: "team-a",
 					ScopeNamespaced: true,
@@ -230,13 +232,13 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 			}
 			Expect(k8sClient.Create(ctx, rrd1)).To(Succeed())
 
-			rrd2 := &RestrictedRoleDefinition{
+			rrd2 := &authorizationv1alpha1.RestrictedRoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rrd-same-role-name-team-b",
 				},
-				Spec: RestrictedRoleDefinitionSpec{
-					PolicyRef:       RBACPolicyReference{Name: policy.Name},
-					TargetRole:      DefinitionNamespacedRole,
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
+					TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
 					TargetName:      "shared-rrd-role-name",
 					TargetNamespace: "team-b",
 					ScopeNamespaced: true,
@@ -254,16 +256,16 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 		})
 
 		It("Should reject duplicate API group names in RestrictedAPIs", func() {
-			rrd := &RestrictedRoleDefinition{
+			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rrd-dup-api-group",
 				},
-				Spec: RestrictedRoleDefinitionSpec{
-					PolicyRef:       RBACPolicyReference{Name: policy.Name},
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-rrd-dup-api-group",
 					ScopeNamespaced: false,
-					RestrictedAPIs: []RestrictedAPIGroup{
+					RestrictedAPIs: []authorizationv1alpha1.RestrictedAPIGroup{
 						{Name: "apps", Verbs: []string{"delete"}},
 						{Name: "apps", Verbs: []string{"create"}},
 					},
@@ -275,16 +277,16 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 		})
 
 		It("Should reject invalid RestrictedAPIs version strings", func() {
-			rrd := &RestrictedRoleDefinition{
+			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rrd-invalid-api-version",
 				},
-				Spec: RestrictedRoleDefinitionSpec{
-					PolicyRef:       RBACPolicyReference{Name: policy.Name},
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-rrd-invalid-api-version",
 					ScopeNamespaced: false,
-					RestrictedAPIs: []RestrictedAPIGroup{
+					RestrictedAPIs: []authorizationv1alpha1.RestrictedAPIGroup{
 						{
 							Name: "apps",
 							Versions: []metav1.GroupVersionForDiscovery{
@@ -301,16 +303,16 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 		})
 
 		It("Should allow RestrictedAPIs with verb restrictions", func() {
-			rrd := &RestrictedRoleDefinition{
+			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rrd-verb-restriction",
 				},
-				Spec: RestrictedRoleDefinitionSpec{
-					PolicyRef:       RBACPolicyReference{Name: policy.Name},
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-rrd-verb-restriction",
 					ScopeNamespaced: false,
-					RestrictedAPIs: []RestrictedAPIGroup{
+					RestrictedAPIs: []authorizationv1alpha1.RestrictedAPIGroup{
 						{Name: "apps", Verbs: []string{"delete", "create"}},
 						{Name: "batch"},
 					},
@@ -324,13 +326,13 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 	Context("When updating RestrictedRoleDefinition under Validating Webhook", func() {
 
 		It("Should deny changing targetName (immutable)", func() {
-			rrd := &RestrictedRoleDefinition{
+			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rrd-immut-tn",
 				},
-				Spec: RestrictedRoleDefinitionSpec{
-					PolicyRef:       RBACPolicyReference{Name: policy.Name},
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-rrd-immut-tn",
 					ScopeNamespaced: false,
 				},
@@ -338,7 +340,7 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 			Expect(k8sClient.Create(ctx, rrd)).To(Succeed())
 
 			Eventually(func(g Gomega) {
-				latest := &RestrictedRoleDefinition{}
+				latest := &authorizationv1alpha1.RestrictedRoleDefinition{}
 				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rrd), latest)).To(Succeed())
 				latest.Spec.TargetName = "modified-name"
 				err := k8sClient.Update(ctx, latest)
@@ -350,13 +352,13 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 		})
 
 		It("Should deny changing targetRole (immutable)", func() {
-			rrd := &RestrictedRoleDefinition{
+			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rrd-immut-tr",
 				},
-				Spec: RestrictedRoleDefinitionSpec{
-					PolicyRef:       RBACPolicyReference{Name: policy.Name},
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-rrd-immut-tr",
 					ScopeNamespaced: false,
 				},
@@ -364,9 +366,9 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 			Expect(k8sClient.Create(ctx, rrd)).To(Succeed())
 
 			Eventually(func(g Gomega) {
-				latest := &RestrictedRoleDefinition{}
+				latest := &authorizationv1alpha1.RestrictedRoleDefinition{}
 				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rrd), latest)).To(Succeed())
-				latest.Spec.TargetRole = DefinitionNamespacedRole
+				latest.Spec.TargetRole = authorizationv1alpha1.DefinitionNamespacedRole
 				latest.Spec.TargetNamespace = "default"
 				err := k8sClient.Update(ctx, latest)
 				g.Expect(err).To(HaveOccurred())
@@ -377,13 +379,13 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 		})
 
 		It("Should deny changing policyRef (immutable)", func() {
-			rrd := &RestrictedRoleDefinition{
+			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rrd-immut-pr",
 				},
-				Spec: RestrictedRoleDefinitionSpec{
-					PolicyRef:       RBACPolicyReference{Name: policy.Name},
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-rrd-immut-pr",
 					ScopeNamespaced: false,
 				},
@@ -391,7 +393,7 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 			Expect(k8sClient.Create(ctx, rrd)).To(Succeed())
 
 			Eventually(func(g Gomega) {
-				latest := &RestrictedRoleDefinition{}
+				latest := &authorizationv1alpha1.RestrictedRoleDefinition{}
 				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rrd), latest)).To(Succeed())
 				latest.Spec.PolicyRef.Name = "different-policy"
 				err := k8sClient.Update(ctx, latest)
@@ -403,13 +405,13 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 		})
 
 		It("Should deny changing targetNamespace (immutable)", func() {
-			rrd := &RestrictedRoleDefinition{
+			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rrd-immut-tns",
 				},
-				Spec: RestrictedRoleDefinitionSpec{
-					PolicyRef:       RBACPolicyReference{Name: policy.Name},
-					TargetRole:      DefinitionNamespacedRole,
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
+					TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
 					TargetName:      "test-rrd-immut-tns",
 					TargetNamespace: "team-a",
 					ScopeNamespaced: true,
@@ -418,7 +420,7 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 			Expect(k8sClient.Create(ctx, rrd)).To(Succeed())
 
 			Eventually(func(g Gomega) {
-				latest := &RestrictedRoleDefinition{}
+				latest := &authorizationv1alpha1.RestrictedRoleDefinition{}
 				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rrd), latest)).To(Succeed())
 				latest.Spec.TargetNamespace = "team-b"
 				err := k8sClient.Update(ctx, latest)
@@ -431,13 +433,13 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 		})
 
 		It("Should admit valid updates to mutable fields", func() {
-			rrd := &RestrictedRoleDefinition{
+			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rrd-mut-ok",
 				},
-				Spec: RestrictedRoleDefinitionSpec{
-					PolicyRef:       RBACPolicyReference{Name: policy.Name},
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-rrd-mut-ok",
 					ScopeNamespaced: false,
 				},
@@ -446,7 +448,7 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 
 			// Update restrictedVerbs (mutable).
 			Eventually(func(g Gomega) {
-				latest := &RestrictedRoleDefinition{}
+				latest := &authorizationv1alpha1.RestrictedRoleDefinition{}
 				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rrd), latest)).To(Succeed())
 				latest.Spec.RestrictedVerbs = []string{"delete"}
 				g.Expect(k8sClient.Update(ctx, latest)).To(Succeed())
@@ -456,13 +458,13 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 		})
 
 		It("Should deny metadata-only protected label updates", func() {
-			rrd := &RestrictedRoleDefinition{
+			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rrd-metadata-protected-label",
 				},
-				Spec: RestrictedRoleDefinitionSpec{
-					PolicyRef:       RBACPolicyReference{Name: policy.Name},
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-rrd-metadata-protected-label",
 					ScopeNamespaced: false,
 				},
@@ -470,7 +472,7 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 			Expect(k8sClient.Create(ctx, rrd)).To(Succeed())
 
 			Eventually(func(g Gomega) {
-				latest := &RestrictedRoleDefinition{}
+				latest := &authorizationv1alpha1.RestrictedRoleDefinition{}
 				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rrd), latest)).To(Succeed())
 				latest.Labels = map[string]string{
 					"rbac.authorization.k8s.io/aggregate-to-admin": "true",
@@ -488,13 +490,13 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 	Context("When deleting RestrictedRoleDefinition under Validating Webhook", func() {
 
 		It("Should allow delete when the selected policy has no default assignment", func() {
-			rrd := &RestrictedRoleDefinition{
+			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rrd-delete",
 				},
-				Spec: RestrictedRoleDefinitionSpec{
-					PolicyRef:       RBACPolicyReference{Name: policy.Name},
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-rrd-delete",
 					ScopeNamespaced: false,
 				},

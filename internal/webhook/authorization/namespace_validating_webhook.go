@@ -9,6 +9,7 @@ import (
 
 	"github.com/go-logr/logr"
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
+	webhookv1alpha1 "github.com/telekom/auth-operator/internal/webhook/authorization/v1alpha1"
 	"github.com/telekom/auth-operator/pkg/metrics"
 	admissionv1 "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -563,7 +564,7 @@ func namespaceMatchesSelector(ns *corev1.Namespace, selector *metav1.LabelSelect
 }
 
 func addonSelectorAuthorizesNamespace(ns *corev1.Namespace, selector *metav1.LabelSelector) bool {
-	if !authorizationv1alpha1.AddonNamespaceSelectorIsScoped(selector) {
+	if !webhookv1alpha1.AddonNamespaceSelectorIsScoped(selector) {
 		return false
 	}
 	if ns.Labels[authorizationv1alpha1.LabelKeyOwner] == authorizationv1alpha1.OwnerAddon ||
