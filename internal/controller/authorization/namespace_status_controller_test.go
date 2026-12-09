@@ -139,6 +139,18 @@ func TestNamespaceStatusReconcile(t *testing.T) {
 	outdatedBD := nsStatusTestBindDefinition()
 	outdatedBD.Generation = 2
 
+	// kube-controller-manager copies fragment rules into an aggregated ClusterRole asynchronously.
+	aggregationLabels := map[string]string{"example.com/aggregate-to-edit": "true"}
+	aggregatedEdit := nsStatusTestClusterRole()
+	aggregatedEdit.AggregationRule = &rbacv1.AggregationRule{
+		ClusterRoleSelectors: []metav1.LabelSelector{{MatchLabels: aggregationLabels}},
+	}
+	secretRules := []rbacv1.PolicyRule{{APIGroups: []string{""}, Resources: []string{"secrets"}, Verbs: []string{"create"}}}
+	fragment := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "edit-fragment", Labels: aggregationLabels}, Rules: secretRules}
+	emptyFragment := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "edit-fragment", Labels: aggregationLabels}}
+	aggregatedEditFilled := aggregatedEdit.DeepCopy()
+	aggregatedEditFilled.Rules = secretRules
+
 	// Admission normally rejects the malformed selector; the binding controller stalls on the whole entry.
 	mixedSelectorBD := stalledBD.DeepCopy()
 	mixedSelectorBD.Spec.RoleBindings[0].NamespaceSelector = append([]metav1.LabelSelector{{
@@ -290,6 +302,31 @@ func TestNamespaceStatusReconcile(t *testing.T) {
 			objs: []client.Object{
 				nsStatusTestNamespaceObj(true), nsStatusTestBindDefinition(),
 				nsStatusTestRoleBinding(ownedBy), nsStatusTestClusterRole(),
+			},
+			wantStatus: metav1.ConditionTrue,
+			wantReason: authorizationv1alpha1.RoleBindingsReconciledReason,
+		},
+		{
+			name: "aggregated ClusterRole not yet filled from its fragments",
+			objs: []client.Object{
+				nsStatusTestNamespaceObj(true), nsStatusTestBindDefinition(), nsStatusTestRoleBinding(ownedBy), aggregatedEdit, fragment,
+			},
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  authorizationv1alpha1.RoleBindingsPendingReason,
+			wantRequeue: true,
+		},
+		{
+			name: "aggregated ClusterRole filled from its fragments",
+			objs: []client.Object{
+				nsStatusTestNamespaceObj(true), nsStatusTestBindDefinition(), nsStatusTestRoleBinding(ownedBy), aggregatedEditFilled, fragment,
+			},
+			wantStatus: metav1.ConditionTrue,
+			wantReason: authorizationv1alpha1.RoleBindingsReconciledReason,
+		},
+		{
+			name: "aggregated ClusterRole whose fragments grant nothing",
+			objs: []client.Object{
+				nsStatusTestNamespaceObj(true), nsStatusTestBindDefinition(), nsStatusTestRoleBinding(ownedBy), aggregatedEdit, emptyFragment,
 			},
 			wantStatus: metav1.ConditionTrue,
 			wantReason: authorizationv1alpha1.RoleBindingsReconciledReason,
@@ -847,6 +884,29 @@ func TestManagedRoleBindingPredicate(t *testing.T) {
 		"losing the operator owner must re-evaluate the namespace")
 	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: unmanaged, ObjectNew: managed})).To(BeTrue())
 	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: unmanaged, ObjectNew: unmanaged})).To(BeFalse())
+}
+
+func TestClusterRoleReadinessChangedPredicate(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	rules := []rbacv1.PolicyRule{{APIGroups: []string{""}, Resources: []string{"secrets"}, Verbs: []string{"create"}}}
+	aggregated := nsStatusTestClusterRole()
+	aggregated.AggregationRule = &rbacv1.AggregationRule{}
+	aggregatedFilled := aggregated.DeepCopy()
+	aggregatedFilled.Rules = rules
+	plain := nsStatusTestClusterRole()
+	plainWithRules := plain.DeepCopy()
+	plainWithRules.Rules = rules
+
+	pred := clusterRoleReadinessChangedPredicate()
+	g.Expect(pred.Create(event.CreateEvent{Object: plain})).To(BeTrue())
+	g.Expect(pred.Delete(event.DeleteEvent{Object: plain})).To(BeTrue())
+	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: aggregated, ObjectNew: aggregatedFilled})).To(BeTrue())
+	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: aggregatedFilled, ObjectNew: aggregated})).To(BeTrue())
+	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: aggregatedFilled, ObjectNew: aggregatedFilled})).To(BeFalse())
+	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: plain, ObjectNew: plainWithRules})).To(BeFalse())
+	g.Expect(pred.Generic(event.GenericEvent{Object: plain})).To(BeFalse())
 }
 
 func TestRoleExistenceChangedPredicate(t *testing.T) {

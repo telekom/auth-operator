@@ -45,7 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Namespaces labelled `t-caas.telekom.com/owner`. It is `True` once every
   RoleBinding that BindDefinitions and RestrictedBindDefinitions require in the
   namespace exists with the expected owner, roleRef and subjects and the
-  referenced Role/ClusterRole exists (`AuthOperatorRoleBindingsReconciled`), or
+  referenced Role/ClusterRole exists, aggregated ClusterRoles with the rules of
+  their fragments (`AuthOperatorRoleBindingsReconciled`), or
   when no definition selects the namespace
   (`AuthOperatorRoleBindingsNotRequired`). It is `False` with
   `AuthOperatorRoleBindingsPending` while bindings, subjects or roles are still
