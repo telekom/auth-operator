@@ -345,7 +345,7 @@ Runs in: `controller`.
 | V(0) | `all required CRDs are established` | — |
 | V(0) | `controller configuration` | `enableLeaderElection`, `bindDefinitionConcurrency`, `roleDefinitionConcurrency`, `webhookAuthorizerConcurrency`, `rbacPolicyConcurrency`, `restrictedBindDefinitionConcurrency`, `restrictedRoleDefinitionConcurrency`, `namespaceStatusConcurrency`, `cacheSyncTimeout`, `gracefulShutdownTimeout`, `namespace`, `trackerSyncInterval`, `trackerResyncInterval` |
 | V(0) | `creating BindDefinition reconciler` | `concurrency` |
-| V(0) | `creating NamespaceStatus reconciler` | `concurrency` |
+| V(0) | `creating NamespaceStatus reconciler` | `concurrency`, `includeRestricted` |
 | V(0) | `creating RBACPolicy reconciler` | `concurrency` |
 | V(0) | `creating RestrictedBindDefinition reconciler` | `concurrency` |
 | V(0) | `creating RestrictedRoleDefinition reconciler` | `concurrency` |

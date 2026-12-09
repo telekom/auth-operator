@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	clientgodiscovery "k8s.io/client-go/discovery"
 	"k8s.io/client-go/rest"
@@ -292,11 +293,17 @@ and their status is kept up to date.`,
 		}
 
 		if namespaceStatusConcurrency > 0 {
-			setupLog.Info("creating NamespaceStatus reconciler", "concurrency", namespaceStatusConcurrency)
+			// Restricted RoleBindings gate namespaces whenever their CRDs exist, even if their controllers run elsewhere.
+			namespaceStatusIncludeRestricted, err := restrictedBindingAPIsInstalled(mgr.GetRESTMapper())
+			if err != nil {
+				return fmt.Errorf("unable to detect RestrictedBindDefinition APIs: %w", err)
+			}
+			setupLog.Info("creating NamespaceStatus reconciler", "concurrency", namespaceStatusConcurrency,
+				"includeRestricted", namespaceStatusIncludeRestricted)
 			namespaceStatusController := authorizationcontroller.NewNamespaceStatusReconciler(
 				mgr.GetClient(),
 				mgr.GetEventRecorder("NamespaceStatusReconciler"),
-				includeRestricted,
+				namespaceStatusIncludeRestricted,
 				reconcilerOpts...)
 			if err := namespaceStatusController.SetupWithManager(mgr, namespaceStatusConcurrency); err != nil {
 				return fmt.Errorf("unable to setup controller NamespaceStatus with manager: %w", err)
@@ -410,6 +417,20 @@ func waitForRequiredCRDs(ctx context.Context, cfg *rest.Config, timeout time.Dur
 
 	setupLog.Info("all required CRDs are established")
 	return nil
+}
+
+// restrictedBindingAPIsInstalled reports whether the RBACPolicy and RestrictedBindDefinition CRDs are served.
+func restrictedBindingAPIsInstalled(mapper meta.RESTMapper) (bool, error) {
+	for _, kind := range []string{"RBACPolicy", authorizationv1alpha1.RestrictedBindDefinitionKind} {
+		gk := authorizationv1alpha1.GroupVersion.WithKind(kind).GroupKind()
+		if _, err := mapper.RESTMapping(gk, authorizationv1alpha1.GroupVersion.Version); err != nil {
+			if meta.IsNoMatchError(err) {
+				return false, nil
+			}
+			return false, fmt.Errorf("discover %s: %w", kind, err)
+		}
+	}
+	return true, nil
 }
 
 // validateConcurrency checks that all concurrency values are non-negative.
