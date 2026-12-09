@@ -211,6 +211,46 @@ var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"
 			haveReason(corev1.ConditionTrue, authorizationv1alpha1.RoleBindingsNotRequiredReason))
 	})
 
+	It("returns to Pending when a fragment appears for an aggregated ClusterRole created before it", func() {
+		selectorValue := uniqueName("aggregated")
+		aggregateLabels := map[string]string{"namespace-status-envtest/aggregate-to": selectorValue}
+		aggregate := &rbacv1.ClusterRole{
+			ObjectMeta:      metav1.ObjectMeta{Name: uniqueName("namespace-status-aggregate")},
+			AggregationRule: &rbacv1.AggregationRule{ClusterRoleSelectors: []metav1.LabelSelector{{MatchLabels: aggregateLabels}}},
+		}
+		Expect(k8sClient.Create(ctx, aggregate)).To(Succeed())
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(context.Background(), aggregate))).To(Succeed()) })
+		bd := createObservedBindDefinition(selectorValue, aggregate.Name)
+		ns := createNamespace(map[string]string{
+			authorizationv1alpha1.LabelKeyOwner: authorizationv1alpha1.OwnerTenant,
+			selectorKey:                         selectorValue,
+		})
+		createOwnedRoleBinding(bd, ns.Name, aggregate.Name)
+
+		By("reporting Reconciled while no fragment grants anything")
+		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(
+			haveReason(corev1.ConditionTrue, authorizationv1alpha1.RoleBindingsReconciledReason))
+
+		// envtest runs no kube-controller-manager, so the aggregate stays empty until the test fills it.
+		By("reporting Pending once a fragment with rules appears")
+		rules := []rbacv1.PolicyRule{{APIGroups: []string{""}, Resources: []string{"configmaps"}, Verbs: []string{"get"}}}
+		fragment := &rbacv1.ClusterRole{
+			ObjectMeta: metav1.ObjectMeta{Name: uniqueName("namespace-status-fragment"), Labels: aggregateLabels},
+			Rules:      rules,
+		}
+		Expect(k8sClient.Create(ctx, fragment)).To(Succeed())
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(context.Background(), fragment))).To(Succeed()) })
+		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(
+			haveReason(corev1.ConditionFalse, authorizationv1alpha1.RoleBindingsPendingReason))
+
+		By("reporting Reconciled once the rules are aggregated")
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(aggregate), aggregate)).To(Succeed())
+		aggregate.Rules = rules
+		Expect(k8sClient.Update(ctx, aggregate)).To(Succeed())
+		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(
+			haveReason(corev1.ConditionTrue, authorizationv1alpha1.RoleBindingsReconciledReason))
+	})
+
 	It("reports Failed for a RestrictedBindDefinition with policy violations once its policy covers the namespace", func() {
 		ns := createNamespace(map[string]string{authorizationv1alpha1.LabelKeyOwner: authorizationv1alpha1.OwnerTenant})
 		rbacPolicy := &authorizationv1alpha1.RBACPolicy{

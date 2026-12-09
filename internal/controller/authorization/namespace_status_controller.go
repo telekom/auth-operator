@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -193,13 +194,20 @@ func roleExistenceChangedPredicate() predicate.Predicate {
 	}
 }
 
-// clusterRoleReadinessChangedPredicate also passes aggregated ClusterRoles receiving their first rules or losing all of them.
+// clusterRoleReadinessChangedPredicate also passes aggregated ClusterRoles and possible fragments receiving their first
+// rules or losing all of them, and label changes that move a fragment into or out of an aggregation.
 func clusterRoleReadinessChangedPredicate() predicate.Predicate {
 	funcs := roleExistenceChangedPredicate().(predicate.Funcs)
 	funcs.UpdateFunc = func(e event.UpdateEvent) bool {
 		oldRole, okOld := e.ObjectOld.(*rbacv1.ClusterRole)
 		newRole, okNew := e.ObjectNew.(*rbacv1.ClusterRole)
-		return okOld && okNew && newRole.AggregationRule != nil && (len(oldRole.Rules) == 0) != (len(newRole.Rules) == 0)
+		if !okOld || !okNew {
+			return false
+		}
+		if !maps.Equal(oldRole.Labels, newRole.Labels) {
+			return true
+		}
+		return (newRole.AggregationRule != nil || len(newRole.Labels) > 0) && (len(oldRole.Rules) == 0) != (len(newRole.Rules) == 0)
 	}
 	return funcs
 }
@@ -209,12 +217,18 @@ func objectNamespaceToRequest(_ context.Context, obj client.Object) []reconcile.
 	return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: obj.GetNamespace()}}}
 }
 
-// clusterRoleToNamespaces enqueues the opted-in namespaces selected by bindings that reference the ClusterRole.
+// clusterRoleToNamespaces enqueues the opted-in namespaces selected by bindings that reference the ClusterRole or an
+// aggregated ClusterRole it is a fragment of.
 func (r *NamespaceStatusReconciler) clusterRoleToNamespaces(ctx context.Context, obj client.Object) []reconcile.Request {
 	logger := log.FromContext(ctx)
+	names, err := r.clusterRoleAndAggregates(ctx, obj)
+	if err != nil {
+		logger.Error(err, "failed to map ClusterRole to namespaces", "clusterRole", obj.GetName())
+		return nil
+	}
 	referencing := func(bindings []authorizationv1alpha1.NamespaceBinding) []authorizationv1alpha1.NamespaceBinding {
 		return slices.DeleteFunc(slices.Clone(bindings), func(b authorizationv1alpha1.NamespaceBinding) bool {
-			return !slices.Contains(b.ClusterRoleRefs, obj.GetName())
+			return !slices.ContainsFunc(b.ClusterRoleRefs, func(ref string) bool { return slices.Contains(names, ref) })
 		})
 	}
 
@@ -247,6 +261,32 @@ func (r *NamespaceStatusReconciler) clusterRoleToNamespaces(ctx context.Context,
 		return nil
 	}
 	return toReconcileRequests(filterNamespacesByBindings(nsList, bindings))
+}
+
+// clusterRoleAndAggregates returns the ClusterRole's name and the names of aggregated ClusterRoles selecting its labels.
+func (r *NamespaceStatusReconciler) clusterRoleAndAggregates(ctx context.Context, obj client.Object) ([]string, error) {
+	names := []string{obj.GetName()}
+	if len(obj.GetLabels()) == 0 {
+		return names, nil
+	}
+	clusterRoles := &rbacv1.ClusterRoleList{}
+	if err := r.client.List(ctx, clusterRoles, readOnlyList); err != nil {
+		return nil, fmt.Errorf("list ClusterRoles: %w", err)
+	}
+	fragmentLabels := labels.Set(obj.GetLabels())
+	for i := range clusterRoles.Items {
+		aggregate := &clusterRoles.Items[i]
+		if aggregate.AggregationRule == nil || aggregate.Name == obj.GetName() {
+			continue
+		}
+		if slices.ContainsFunc(aggregate.AggregationRule.ClusterRoleSelectors, func(s metav1.LabelSelector) bool {
+			selector, err := metav1.LabelSelectorAsSelector(&s)
+			return err == nil && selector.Matches(fragmentLabels)
+		}) {
+			names = append(names, aggregate.Name)
+		}
+	}
+	return names, nil
 }
 
 // bindDefinitionToNamespaces enqueues the opted-in namespaces a BindDefinition selects.

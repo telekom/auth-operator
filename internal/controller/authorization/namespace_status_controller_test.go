@@ -847,16 +847,22 @@ func TestNamespaceStatusClusterRoleMapper(t *testing.T) {
 			RoleBindings: []authorizationv1alpha1.NamespaceBinding{{ClusterRoleRefs: []string{"view"}, Namespace: "via-rbd"}},
 		},
 	}
+	aggregateLabels := map[string]string{"aggregate-to-edit": "true"}
+	aggregatedEdit := nsStatusTestClusterRole()
+	aggregatedEdit.AggregationRule = &rbacv1.AggregationRule{
+		ClusterRoleSelectors: []metav1.LabelSelector{{MatchLabels: aggregateLabels}},
+	}
 	c := fake.NewClientBuilder().WithScheme(newTestScheme()).
-		WithObjects(selected, notOptedIn, viaRBD, nsStatusTestBindDefinition(), rbd).
+		WithObjects(selected, notOptedIn, viaRBD, nsStatusTestBindDefinition(), rbd, aggregatedEdit).
 		Build()
-	clusterRole := func(name string) *rbacv1.ClusterRole {
-		return &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name}}
+	clusterRole := func(name string, labels map[string]string) *rbacv1.ClusterRole {
+		return &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels}}
 	}
 
 	tests := []struct {
 		name              string
 		clusterRole       string
+		labels            map[string]string
 		includeRestricted bool
 		want              []string
 	}{
@@ -864,6 +870,9 @@ func TestNamespaceStatusClusterRoleMapper(t *testing.T) {
 		{name: "referenced by a RestrictedBindDefinition", clusterRole: "view", includeRestricted: true, want: []string{"via-rbd"}},
 		{name: "RestrictedBindDefinitions disabled", clusterRole: "view"},
 		{name: "not referenced", clusterRole: "admin", includeRestricted: true},
+		{name: "fragment of a referenced aggregated ClusterRole", clusterRole: "edit-fragment", labels: aggregateLabels,
+			want: []string{nsStatusTestNamespace}},
+		{name: "labeled ClusterRole no aggregate selects", clusterRole: "other", labels: map[string]string{"aggregate-to-view": "true"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -872,7 +881,7 @@ func TestNamespaceStatusClusterRoleMapper(t *testing.T) {
 			for _, name := range tt.want {
 				want = append(want, reconcile.Request{NamespacedName: types.NamespacedName{Name: name}})
 			}
-			got := newTestNamespaceStatusReconciler(c, tt.includeRestricted).clusterRoleToNamespaces(ctx, clusterRole(tt.clusterRole))
+			got := newTestNamespaceStatusReconciler(c, tt.includeRestricted).clusterRoleToNamespaces(ctx, clusterRole(tt.clusterRole, tt.labels))
 			if len(want) == 0 {
 				NewWithT(t).Expect(got).To(BeEmpty())
 				return
@@ -1016,6 +1025,13 @@ func TestClusterRoleReadinessChangedPredicate(t *testing.T) {
 	plain := nsStatusTestClusterRole()
 	plainWithRules := plain.DeepCopy()
 	plainWithRules.Rules = rules
+	fragment := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "edit-fragment", Labels: map[string]string{"aggregate-to-edit": "true"}}}
+	fragmentWithRules := fragment.DeepCopy()
+	fragmentWithRules.Rules = rules
+	fragmentRelabeled := fragmentWithRules.DeepCopy()
+	fragmentRelabeled.Labels = map[string]string{"aggregate-to-view": "true"}
+	fragmentMoreRules := fragmentWithRules.DeepCopy()
+	fragmentMoreRules.Rules = append(fragmentMoreRules.Rules, rules...)
 
 	pred := clusterRoleReadinessChangedPredicate()
 	g.Expect(pred.Create(event.CreateEvent{Object: plain})).To(BeTrue())
@@ -1024,6 +1040,9 @@ func TestClusterRoleReadinessChangedPredicate(t *testing.T) {
 	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: aggregatedFilled, ObjectNew: aggregated})).To(BeTrue())
 	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: aggregatedFilled, ObjectNew: aggregatedFilled})).To(BeFalse())
 	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: plain, ObjectNew: plainWithRules})).To(BeFalse())
+	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: fragment, ObjectNew: fragmentWithRules})).To(BeTrue())
+	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: fragmentWithRules, ObjectNew: fragmentRelabeled})).To(BeTrue())
+	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: fragmentWithRules, ObjectNew: fragmentMoreRules})).To(BeFalse())
 	g.Expect(pred.Generic(event.GenericEvent{Object: plain})).To(BeFalse())
 }
 
