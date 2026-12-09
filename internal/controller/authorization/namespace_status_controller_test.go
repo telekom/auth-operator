@@ -205,6 +205,13 @@ func TestNamespaceStatusReconcile(t *testing.T) {
 	missingPolicyRBD := violatingRBD.DeepCopy()
 	missingPolicyRBD.Spec.PolicyRef.Name = "missing-policy"
 
+	// The spec was corrected, but the status still describes the previous generation.
+	fixedStalledBD := stalledBD.DeepCopy()
+	fixedStalledBD.Generation = 2
+	fixedViolatingRBD := violatingRBD.DeepCopy()
+	fixedViolatingRBD.Generation = 2
+	fixedViolatingRBD.Status.ObservedGeneration = 1
+
 	tests := []struct {
 		name              string
 		includeRestricted bool
@@ -327,6 +334,21 @@ func TestNamespaceStatusReconcile(t *testing.T) {
 			objs:              []client.Object{nsStatusTestNamespaceObj(true), violatingRBD, nsStatusTestPolicy()},
 			wantStatus:        metav1.ConditionFalse,
 			wantReason:        authorizationv1alpha1.RoleBindingsFailedReason,
+		},
+		{
+			name:        "stall from a previous generation",
+			objs:        []client.Object{nsStatusTestNamespaceObj(true), fixedStalledBD, nsStatusTestClusterRole()},
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  authorizationv1alpha1.RoleBindingsPendingReason,
+			wantRequeue: true,
+		},
+		{
+			name:              "policy violations from a previous generation",
+			includeRestricted: true,
+			objs:              []client.Object{nsStatusTestNamespaceObj(true), fixedViolatingRBD, nsStatusTestPolicy()},
+			wantStatus:        metav1.ConditionFalse,
+			wantReason:        authorizationv1alpha1.RoleBindingsPendingReason,
+			wantRequeue:       true,
 		},
 		{
 			name:              "RestrictedBindDefinition in scope of a selector-based policy",
