@@ -329,8 +329,12 @@ required RoleBinding is missing, has the wrong roleRef or owner, lacks one of
 the definition's subjects (including ServiceAccounts a RestrictedBindDefinition
 skipped because they do not exist), its owner has not observed its latest
 generation, or the referenced Role/ClusterRole does not exist yet; it resolves
-on its own. Creating or deleting a referenced Role or ClusterRole, and changing
-or deleting an RBACPolicy, re-evaluates the affected namespaces immediately.
+on its own. An aggregated ClusterRole (for example from a RoleDefinition with
+`aggregateFrom`) also counts as missing while it has no rules but its fragments
+do, until Kubernetes has copied them. Creating or deleting a referenced Role or
+ClusterRole, an aggregated ClusterRole receiving or losing its rules, and
+changing or deleting an RBACPolicy re-evaluate the affected namespaces
+immediately.
 Pending namespaces are also rechecked after 10 s, doubling for every minute
 they stay pending, up to 5 minutes.
 Settled namespaces are rechecked every 10 minutes, which also restores a

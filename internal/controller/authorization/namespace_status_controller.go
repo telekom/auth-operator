@@ -105,7 +105,7 @@ func (r *NamespaceStatusReconciler) SetupWithManager(mgr ctrl.Manager, concurren
 			builder.WithPredicates(roleExistenceChangedPredicate())).
 		Watches(&rbacv1.ClusterRole{},
 			handler.EnqueueRequestsFromMapFunc(r.clusterRoleToNamespaces),
-			builder.WithPredicates(roleExistenceChangedPredicate())).
+			builder.WithPredicates(clusterRoleReadinessChangedPredicate())).
 		Watches(&authorizationv1alpha1.BindDefinition{},
 			handler.EnqueueRequestsFromMapFunc(r.bindDefinitionToNamespaces),
 			builder.WithPredicates(definitionChangeAffectsNamespacesPredicate()))
@@ -187,6 +187,17 @@ func roleExistenceChangedPredicate() predicate.Predicate {
 		UpdateFunc:  func(event.UpdateEvent) bool { return false },
 		GenericFunc: func(event.GenericEvent) bool { return false },
 	}
+}
+
+// clusterRoleReadinessChangedPredicate also passes aggregated ClusterRoles receiving their first rules or losing all of them.
+func clusterRoleReadinessChangedPredicate() predicate.Predicate {
+	funcs := roleExistenceChangedPredicate().(predicate.Funcs)
+	funcs.UpdateFunc = func(e event.UpdateEvent) bool {
+		oldRole, okOld := e.ObjectOld.(*rbacv1.ClusterRole)
+		newRole, okNew := e.ObjectNew.(*rbacv1.ClusterRole)
+		return okOld && okNew && newRole.AggregationRule != nil && (len(oldRole.Rules) == 0) != (len(newRole.Rules) == 0)
+	}
+	return funcs
 }
 
 // objectNamespaceToRequest enqueues the namespace of a namespaced object such as a RoleBinding or Role.
@@ -544,12 +555,12 @@ func (r *NamespaceStatusReconciler) unsatisfiedRoleBindings(ctx context.Context,
 			missing = append(missing, name)
 			continue
 		}
-		// A binding to a not-yet-existing role grants nothing, so it is not ready yet.
-		roleExists, err := r.roleExists(ctx, nsName, claims[0].RoleRef)
+		// A binding to a role that does not exist or has no rules yet grants nothing, so it is not ready yet.
+		roleReady, err := r.roleReady(ctx, nsName, claims[0].RoleRef)
 		if err != nil {
 			return nil, err
 		}
-		if !roleExists {
+		if !roleReady {
 			missing = append(missing, name)
 		}
 	}
@@ -557,7 +568,7 @@ func (r *NamespaceStatusReconciler) unsatisfiedRoleBindings(ctx context.Context,
 	return missing, nil
 }
 
-func (r *NamespaceStatusReconciler) roleExists(ctx context.Context, nsName string, roleRef rbacv1.RoleRef) (bool, error) {
+func (r *NamespaceStatusReconciler) roleReady(ctx context.Context, nsName string, roleRef rbacv1.RoleRef) (bool, error) {
 	var (
 		obj client.Object
 		key = types.NamespacedName{Name: roleRef.Name}
@@ -576,6 +587,33 @@ func (r *NamespaceStatusReconciler) roleExists(ctx context.Context, nsName strin
 			return false, nil
 		}
 		return false, fmt.Errorf("get %s %s: %w", roleRef.Kind, key, err)
+	}
+	if clusterRole, ok := obj.(*rbacv1.ClusterRole); ok {
+		return r.aggregationCaughtUp(ctx, clusterRole)
+	}
+	return true, nil
+}
+
+// aggregationCaughtUp reports false while kube-controller-manager has not yet copied fragment rules into an
+// aggregated ClusterRole that still has none, e.g. one a RoleDefinition with aggregateFrom just created.
+func (r *NamespaceStatusReconciler) aggregationCaughtUp(ctx context.Context, clusterRole *rbacv1.ClusterRole) (bool, error) {
+	if clusterRole.AggregationRule == nil || len(clusterRole.Rules) > 0 {
+		return true, nil
+	}
+	for i := range clusterRole.AggregationRule.ClusterRoleSelectors {
+		selector, err := metav1.LabelSelectorAsSelector(&clusterRole.AggregationRule.ClusterRoleSelectors[i])
+		if err != nil {
+			continue
+		}
+		fragments := &rbacv1.ClusterRoleList{}
+		if err := r.client.List(ctx, fragments, client.MatchingLabelsSelector{Selector: selector}); err != nil {
+			return false, fmt.Errorf("list aggregation fragments of ClusterRole %s: %w", clusterRole.Name, err)
+		}
+		if slices.ContainsFunc(fragments.Items, func(f rbacv1.ClusterRole) bool {
+			return f.Name != clusterRole.Name && len(f.Rules) > 0
+		}) {
+			return false, nil
+		}
 	}
 	return true, nil
 }
