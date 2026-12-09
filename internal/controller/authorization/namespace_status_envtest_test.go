@@ -13,6 +13,7 @@ import (
 	libraryssa "github.com/telekom/t-caas-go-library/pkg/ssa"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	corev1ac "k8s.io/client-go/applyconfigurations/core/v1"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -28,6 +29,17 @@ import (
 	pkgssa "github.com/telekom/auth-operator/pkg/ssa"
 )
 
+// specAndStatus returns the parts of a definition the NamespaceStatus controller reads.
+func specAndStatus(obj client.Object) []any {
+	switch def := obj.(type) {
+	case *authorizationv1alpha1.BindDefinition:
+		return []any{def.Spec, def.Status}
+	case *authorizationv1alpha1.RestrictedBindDefinition:
+		return []any{def.Spec, def.Status}
+	}
+	return nil
+}
+
 // These specs run only the NamespaceStatus controller so that the BindDefinition
 // controller cannot reconcile objects created by other specs in the shared envtest.
 var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"), func() {
@@ -35,7 +47,10 @@ var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"
 		eventuallyTimeout = 30 * time.Second
 		selectorKey       = "namespace-status-envtest"
 	)
-	var ctx context.Context
+	var (
+		ctx          context.Context
+		cachedClient client.Client
+	)
 
 	BeforeAll(func() {
 		var cancel context.CancelFunc
@@ -48,6 +63,7 @@ var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"
 			Controller:             config.Controller{SkipNameValidation: ptr.To(true)},
 		})
 		Expect(err).NotTo(HaveOccurred())
+		cachedClient = mgr.GetClient()
 		Expect(NewNamespaceStatusReconciler(mgr.GetClient(), events.NewFakeRecorder(100), true).SetupWithManager(mgr, 1)).To(Succeed())
 
 		done := make(chan error, 1)
@@ -300,6 +316,65 @@ var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"
 		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(BeNil())
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ns), current)).To(Succeed())
 		Expect(namespaceCondition(current, authorizationv1alpha1.NamespaceTerminationBlockedCondition)).NotTo(BeNil())
+	})
+
+	It("leaves the definitions it reads without deep copies unchanged in the informer cache", func() {
+		selectorValue := uniqueName("cache-safety")
+		ns := createNamespace(map[string]string{
+			authorizationv1alpha1.LabelKeyOwner: authorizationv1alpha1.OwnerTenant,
+			selectorKey:                         selectorValue,
+		})
+		bd := createObservedBindDefinition(selectorValue, uniqueName("namespace-status-missing"))
+		rbacPolicy := &authorizationv1alpha1.RBACPolicy{
+			ObjectMeta: metav1.ObjectMeta{Name: uniqueName("namespace-status-policy")},
+			Spec:       authorizationv1alpha1.RBACPolicySpec{AppliesTo: authorizationv1alpha1.PolicyScope{Namespaces: []string{ns.Name}}},
+		}
+		Expect(k8sClient.Create(ctx, rbacPolicy)).To(Succeed())
+		DeferCleanup(func() {
+			Expect(client.IgnoreNotFound(k8sClient.Delete(context.Background(), rbacPolicy))).To(Succeed())
+		})
+		rbd := &authorizationv1alpha1.RestrictedBindDefinition{
+			ObjectMeta: metav1.ObjectMeta{Name: uniqueName("namespace-status")},
+			Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+				PolicyRef:    authorizationv1alpha1.RBACPolicyReference{Name: rbacPolicy.Name},
+				TargetName:   uniqueName("namespace-status"),
+				Subjects:     []rbacv1.Subject{{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: "tenant-user"}},
+				RoleBindings: []authorizationv1alpha1.NamespaceBinding{{ClusterRoleRefs: []string{"edit"}, Namespace: ns.Name}},
+			},
+		}
+		Expect(k8sClient.Create(ctx, rbd)).To(Succeed())
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(context.Background(), rbd))).To(Succeed()) })
+		rbd.Status.ObservedGeneration = rbd.Generation
+		rbd.Status.PolicyViolations = []string{"ClusterRole edit is forbidden"}
+		Expect(k8sClient.Status().Update(ctx, rbd)).To(Succeed())
+		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(
+			haveReason(corev1.ConditionFalse, authorizationv1alpha1.RoleBindingsFailedReason))
+
+		By("triggering more reconciles that list the definitions from the cache")
+		for i := range 3 {
+			current := &corev1.Namespace{}
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ns), current)).To(Succeed())
+			patch := client.MergeFrom(current.DeepCopy())
+			current.Labels["namespace-status-envtest-touch"] = fmt.Sprint(i)
+			Expect(k8sClient.Patch(ctx, current, patch)).To(Succeed())
+		}
+		Consistently(readCondition(ns.Name)).WithTimeout(3 * time.Second).Should(
+			haveReason(corev1.ConditionFalse, authorizationv1alpha1.RoleBindingsFailedReason))
+
+		// A modified cached object would never match the API server again.
+		By("comparing the cached definitions with the API server")
+		for _, obj := range []client.Object{bd, rbd} {
+			fromAPI := obj.DeepCopyObject().(client.Object)
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), fromAPI)).To(Succeed())
+			Eventually(func(g Gomega) {
+				fromCache := obj.DeepCopyObject().(client.Object)
+				g.Expect(cachedClient.Get(ctx, client.ObjectKeyFromObject(obj), fromCache)).To(Succeed())
+				g.Expect(equality.Semantic.DeepEqual(fromCache.(metav1.ObjectMetaAccessor).GetObjectMeta(),
+					fromAPI.(metav1.ObjectMetaAccessor).GetObjectMeta())).To(BeTrue(), "metadata of %T", obj)
+				g.Expect(equality.Semantic.DeepEqual(specAndStatus(fromCache), specAndStatus(fromAPI))).To(BeTrue(),
+					"spec and status of %T", obj)
+			}).WithTimeout(eventuallyTimeout).Should(Succeed())
+		}
 	})
 
 	It("never writes the condition on namespaces without the owner label", func() {
