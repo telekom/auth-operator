@@ -221,6 +221,14 @@ func TestNamespaceStatusReconcile(t *testing.T) {
 	missingPolicyRBD := violatingRBD.DeepCopy()
 	missingPolicyRBD.Spec.PolicyRef.Name = "missing-policy"
 
+	// The policy exists again, but the definition still reports it as missing.
+	stalePolicyRBD := violatingRBD.DeepCopy()
+	stalePolicyRBD.Status.PolicyViolations = []string{`policy "tenant-policy" not found`}
+	stalePolicyRBD.Status.Conditions = []metav1.Condition{{
+		Type: string(authorizationv1alpha1.PolicyCompliantCondition), Status: metav1.ConditionFalse,
+		Reason: string(authorizationv1alpha1.PolicyCompliantReasonPolicyNotFound), LastTransitionTime: metav1.Now(),
+	}}
+
 	// The spec was corrected, but the status still describes the previous generation.
 	fixedStalledBD := stalledBD.DeepCopy()
 	fixedStalledBD.Generation = 2
@@ -368,6 +376,14 @@ func TestNamespaceStatusReconcile(t *testing.T) {
 			name:              "policy violations from a previous generation",
 			includeRestricted: true,
 			objs:              []client.Object{nsStatusTestNamespaceObj(true), fixedViolatingRBD, nsStatusTestPolicy()},
+			wantStatus:        metav1.ConditionFalse,
+			wantReason:        authorizationv1alpha1.RoleBindingsPendingReason,
+			wantRequeue:       true,
+		},
+		{
+			name:              "RestrictedBindDefinition still reports its now-live policy as missing",
+			includeRestricted: true,
+			objs:              []client.Object{nsStatusTestNamespaceObj(true), stalePolicyRBD, nsStatusTestPolicy()},
 			wantStatus:        metav1.ConditionFalse,
 			wantReason:        authorizationv1alpha1.RoleBindingsPendingReason,
 			wantRequeue:       true,
@@ -1182,6 +1198,19 @@ func TestDefinitionChangeAffectsNamespacesPredicate(t *testing.T) {
 			name: "policy violations change text only",
 			old:  rbd("ClusterRole edit is forbidden"),
 			new:  rbd("ClusterRole admin is forbidden"),
+		},
+		{
+			name: "definition stops reporting its policy as missing but keeps other violations",
+			old: func() client.Object {
+				obj := rbd(`policy "p" not found`)
+				obj.Status.Conditions = []metav1.Condition{{
+					Type: string(authorizationv1alpha1.PolicyCompliantCondition), Status: metav1.ConditionFalse,
+					Reason: string(authorizationv1alpha1.PolicyCompliantReasonPolicyNotFound),
+				}}
+				return obj
+			}(),
+			new:  rbd("ClusterRole edit is forbidden"),
+			want: true,
 		},
 	}
 	pred := definitionChangeAffectsNamespacesPredicate()

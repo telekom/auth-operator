@@ -125,6 +125,7 @@ type definitionStatusSummary struct {
 	observedGeneration  int64
 	needsIntervention   bool
 	hasPolicyViolations bool
+	policyUnavailable   bool
 }
 
 func summarizeDefinitionStatus(obj client.Object) definitionStatusSummary {
@@ -139,6 +140,7 @@ func summarizeDefinitionStatus(obj client.Object) definitionStatusSummary {
 			observedGeneration:  def.Status.ObservedGeneration,
 			needsIntervention:   definitionNeedsIntervention(def),
 			hasPolicyViolations: len(def.Status.PolicyViolations) > 0,
+			policyUnavailable:   reportsPolicyUnavailable(def),
 		}
 	}
 	return definitionStatusSummary{}
@@ -451,7 +453,8 @@ func (r *NamespaceStatusReconciler) expectedRoleBindings(ctx context.Context, ns
 			if !governed {
 				continue
 			}
-			upToDate := rbd.Status.ObservedGeneration == rbd.Generation
+			// The policy is live here, so a missing/deleting-policy status is stale until the definition re-evaluates it.
+			upToDate := rbd.Status.ObservedGeneration == rbd.Generation && !reportsPolicyUnavailable(rbd)
 			if expandNamespaceBindings(rbd, rbd.Spec.TargetName, upToDate, rbd.Spec.Subjects, rbd.Spec.RoleBindings, ns, expected) &&
 				upToDate && (len(rbd.Status.PolicyViolations) > 0 || definitionNeedsIntervention(rbd)) {
 				failed = append(failed, definitionRef(rbd))
@@ -484,6 +487,13 @@ func (r *NamespaceStatusReconciler) policyGovernsNamespace(ctx context.Context,
 		return false, fmt.Errorf("evaluate RBACPolicy %s scope: %w", rbacPolicy.Name, err)
 	}
 	return governed, nil
+}
+
+func reportsPolicyUnavailable(rbd *authorizationv1alpha1.RestrictedBindDefinition) bool {
+	compliant := conditions.Get(rbd, authorizationv1alpha1.PolicyCompliantCondition)
+	return compliant != nil && compliant.Status == metav1.ConditionFalse &&
+		(compliant.Reason == string(authorizationv1alpha1.PolicyCompliantReasonPolicyNotFound) ||
+			compliant.Reason == string(authorizationv1alpha1.PolicyCompliantReasonPolicyDeleting))
 }
 
 // conflictingClaimOwners returns the definitions that claim one RoleBinding name with different owners or roles;
