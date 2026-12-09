@@ -10,6 +10,7 @@ package cmd
 import (
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"flag"
 	"os"
 	"path/filepath"
@@ -18,6 +19,10 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
+	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 )
 
 func TestSensitivePattern(t *testing.T) {
@@ -581,5 +586,45 @@ func TestWebhookTLSOpts(t *testing.T) {
 		if !strings.HasPrefix(name, "TLS_ECDHE_") || !aead {
 			t.Errorf("cipher suite %s is not ECDHE with AES-GCM or ChaCha20-Poly1305", name)
 		}
+	}
+}
+
+type failingRESTMapper struct{ meta.RESTMapper }
+
+func (failingRESTMapper) RESTMapping(schema.GroupKind, ...string) (*meta.RESTMapping, error) {
+	return nil, errors.New("discovery unavailable")
+}
+
+func TestRestrictedBindingAPIsInstalled(t *testing.T) {
+	mapperWith := func(kinds ...string) meta.RESTMapper {
+		m := meta.NewDefaultRESTMapper([]schema.GroupVersion{authorizationv1alpha1.GroupVersion})
+		for _, kind := range kinds {
+			m.Add(authorizationv1alpha1.GroupVersion.WithKind(kind), meta.RESTScopeRoot)
+		}
+		return m
+	}
+
+	tests := []struct {
+		name    string
+		mapper  meta.RESTMapper
+		want    bool
+		wantErr bool
+	}{
+		// The restricted controllers may be disabled while the CRDs are installed.
+		{name: "both CRDs installed", mapper: mapperWith("RBACPolicy", authorizationv1alpha1.RestrictedBindDefinitionKind), want: true},
+		{name: "RestrictedBindDefinition CRD missing", mapper: mapperWith("RBACPolicy")},
+		{name: "no restricted CRDs", mapper: mapperWith()},
+		{name: "discovery error", mapper: failingRESTMapper{}, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := restrictedBindingAPIsInstalled(tt.mapper)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Fatalf("installed = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

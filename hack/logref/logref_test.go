@@ -391,7 +391,7 @@ var notPersonalKeys = strings.Fields(`
 	emergencyNamespaceTenant enableHTTP2 enableLeaderElection endpoint evaluatedCount existingOwnerKind
 	existingOwnerUID expectedCount externalCount externalSAs extraKey failedCount fieldManagers generatedCount generatedSACount
 	generatedSAs generation got gracefulShutdownTimeout group groupCount groupVersion gvk gvr
-	health-probe-bind-address index isAggregating isDeleting isServiceAccount itemCount kind label
+	health-probe-bind-address includeRestricted index isAggregating isDeleting isServiceAccount itemCount kind label
 	labelCount latency legacyOwner logFormat matchedField matchedRule matchingNamespaces method
 	metrics-bind-address missingCount missingRoleRefCount missingRoles mode namespaceCount
 	namespaceStatusConcurrency newOwner
