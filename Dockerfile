@@ -15,6 +15,8 @@ WORKDIR /src
 RUN apk add --no-cache ca-certificates
 
 COPY go.mod go.sum ./
+# The root module replaces github.com/telekom/auth-operator/api with ./api.
+COPY api/go.mod api/go.sum api/
 RUN go mod download
 
 COPY . .

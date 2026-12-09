@@ -15,6 +15,7 @@ make helm                # Sync CRDs to Helm chart
 ## Directory Layout
 
 ```
+api/                           Separate Go module github.com/telekom/auth-operator/api
 api/authorization/v1alpha1/    CRD types (kubebuilder v4 multi-group)
 internal/controller/           Reconcilers (RoleDefinition, BindDefinition, NamespaceStatus)
 internal/webhook/              Admission webhook handlers, cert rotation
@@ -49,6 +50,7 @@ test/e2e/                      Ginkgo E2E tests
 14. **SSA no-op regression safety**: When changing binding reconciliation, test both RoleBinding and ClusterRoleBinding against a real API server for unchanged skips, drift correction, foreign field ownership, removed-field pruning, and deterministic order-insensitive subject handling. Assert actual apply requests, not only resource versions (a no-op apply can still invoke admission). Verify that generated ServiceAccounts, Roles, and ClusterRoles keep their existing reconciliation behavior and that intentionally unconditional restricted-resource applies remain unconditional.
 15. **YAGNI and standard tools**: Implement only behavior demonstrated by a regression test; avoid speculative abstractions or broad rewrites. Use Go standard-library helpers and existing Kubernetes/client-go APIs for normalization and managed-field inspection. Run existing `make fmt vet lint`, `make test`, and the relevant isolated kind E2E suite; do not add custom linters or duplicate shared helpers.
 16. **Reuse upstream libraries before writing helpers**: Follow the decision order and candidates below. Custom code is the last resort; repeated cross-repository glue belongs in `telekom/t-caas-go-library`, not duplicated here.
+17. **API module**: `api/` is the separate Go module `github.com/telekom/auth-operator/api`. Never import root-module packages (`pkg/`, `internal/`, `cmd/`, `test/`) from `api/`, tests included; a nested module must not depend on its parent. Run `go -C api mod tidy && go mod tidy` after dependency changes, and keep shared dependency versions identical in both `go.mod` files.
 
 ## Reuse upstream libraries before writing helpers
 

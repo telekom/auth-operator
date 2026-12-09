@@ -32,6 +32,7 @@ A Kubernetes operator for managing dynamic RBAC through Custom Resource Definiti
 - [Quick Start](#quick-start)
 - [Configuration](#configuration)
 - [CRD Reference](#crd-reference)
+  - [Go API module](#go-api-module)
 - [Architecture](#architecture)
 - [Development](#development)
 - [Additional Documentation](#additional-documentation)
@@ -262,6 +263,27 @@ authorizers in its chain.
 - **Status reporting** - Sets `status.authorizerConfigured=true` and `Ready=True` after reconciliation
 
 **Example:** See [config/samples/authorization_v1alpha1_webhookauthorizer.yaml](config/samples/authorization_v1alpha1_webhookauthorizer.yaml)
+
+---
+
+### Go API module
+
+The CRD Go types (`api/authorization/v1alpha1`) and their generated
+ApplyConfigurations are a separate Go module, so consumers don't inherit the
+operator's dependencies:
+
+```sh
+go get github.com/telekom/auth-operator/api@vX.Y.Z
+```
+
+CI mirrors every release tag `vX.Y.Z` to `api/vX.Y.Z`. The module is available
+from the first release after it was split out; until then use
+`github.com/telekom/auth-operator/api@main` (a pseudo-version).
+
+If you switch from importing `github.com/telekom/auth-operator/api/...`
+through the root module, upgrade the root module requirement to a version
+that no longer contains `api/`, or drop it. Otherwise both modules provide the
+same packages and Go reports `ambiguous import`.
 
 ---
 

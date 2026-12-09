@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Publish the CRD Go types as the separate module
+  `github.com/telekom/auth-operator/api`, so consumers of the types no longer
+  inherit the operator's dependencies. CI tags `api/vX.Y.Z` for every release
+  tag `vX.Y.Z`. Consumers that switch to the module must upgrade or drop their
+  requirement on the root module to a version without `api/` to avoid
+  `ambiguous import` errors.
 - Add the webhook flags `--webhook-ca-validity`, `--webhook-cert-validity`,
   `--webhook-cert-renew-before` and `--webhook-cert-check-interval`, and the
   matching Helm values under `webhookServer.certificates`, to set the
