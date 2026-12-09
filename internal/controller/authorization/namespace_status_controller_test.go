@@ -7,6 +7,9 @@ package authorization
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +17,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -99,6 +103,117 @@ func deepCopyObjects(objs []client.Object) []client.Object {
 	return copies
 }
 
+// readOnlyListGuard snapshots every list read with UnsafeDisableDeepCopy. The fake client always returns copies,
+// so comparing them with their snapshots afterwards reveals any modification the informer cache would suffer.
+type readOnlyListGuard struct {
+	mu    sync.Mutex
+	reads []readOnlyListRead
+}
+
+type readOnlyListRead struct {
+	list, snapshot client.ObjectList
+}
+
+func (g *readOnlyListGuard) list(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+	if err := c.List(ctx, list, opts...); err != nil {
+		return err
+	}
+	if slices.ContainsFunc(opts, func(o client.ListOption) bool {
+		skip, ok := o.(client.UnsafeDisableDeepCopyOption)
+		return ok && bool(skip)
+	}) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.reads = append(g.reads, readOnlyListRead{list: list, snapshot: list.DeepCopyObject().(client.ObjectList)})
+	}
+	return nil
+}
+
+// modified returns the types of the lists that changed after they were read without a deep copy.
+func (g *readOnlyListGuard) modified() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var changed []string
+	for _, read := range g.reads {
+		if !equality.Semantic.DeepEqual(read.list, read.snapshot) {
+			changed = append(changed, fmt.Sprintf("%T", read.list))
+		}
+	}
+	return changed
+}
+
+// readTypes returns the types of all lists read without a deep copy.
+func (g *readOnlyListGuard) readTypes() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	listTypes := make([]string, 0, len(g.reads))
+	for _, read := range g.reads {
+		listTypes = append(listTypes, fmt.Sprintf("%T", read.list))
+	}
+	return listTypes
+}
+
+func TestReadOnlyListGuardDetectsModification(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+	ctx := context.Background()
+
+	guard := &readOnlyListGuard{}
+	c := fake.NewClientBuilder().WithScheme(newTestScheme()).
+		WithObjects(nsStatusTestBindDefinition()).
+		WithInterceptorFuncs(interceptor.Funcs{List: guard.list}).
+		Build()
+
+	deepCopied := &authorizationv1alpha1.BindDefinitionList{}
+	g.Expect(c.List(ctx, deepCopied)).To(Succeed())
+	g.Expect(guard.readTypes()).To(BeEmpty(), "deep-copied lists are not guarded")
+
+	shared := &authorizationv1alpha1.BindDefinitionList{}
+	g.Expect(c.List(ctx, shared, readOnlyList)).To(Succeed())
+	g.Expect(guard.modified()).To(BeEmpty())
+	shared.Items[0].Spec.Subjects[0].Name = "mallory"
+	g.Expect(guard.modified()).To(ConsistOf("*v1alpha1.BindDefinitionList"))
+}
+
+func TestNamespaceStatusReadsDefinitionsWithoutModifyingThem(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+	ctx := context.Background()
+
+	stalled := nsStatusTestBindDefinition()
+	stalled.Status.Conditions = []metav1.Condition{{
+		Type: "Stalled", Status: metav1.ConditionTrue, Reason: "Error", LastTransitionTime: metav1.Now(),
+	}}
+	rbd := &authorizationv1alpha1.RestrictedBindDefinition{
+		ObjectMeta: metav1.ObjectMeta{Name: "tenant-rbd", UID: "rbd-uid"},
+		Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+			PolicyRef:    authorizationv1alpha1.RBACPolicyReference{Name: nsStatusTestPolicy().Name},
+			TargetName:   "restricted",
+			Subjects:     []rbacv1.Subject{{Kind: rbacv1.UserKind, Name: "alice"}},
+			RoleBindings: []authorizationv1alpha1.NamespaceBinding{{ClusterRoleRefs: []string{"edit"}, Namespace: nsStatusTestNamespace}},
+		},
+		Status: authorizationv1alpha1.RestrictedBindDefinitionStatus{PolicyViolations: []string{"role edit is forbidden"}},
+	}
+	guard := &readOnlyListGuard{}
+	c := fake.NewClientBuilder().WithScheme(newTestScheme()).
+		WithObjects(nsStatusTestNamespaceObj(true), stalled, rbd, nsStatusTestPolicy(), nsStatusTestClusterRole(),
+			nsStatusTestRoleBinding(testBindDefinitionControllerOwnerRef("tenant-bd", "bd-uid"))).
+		WithStatusSubresource(&corev1.Namespace{}).
+		WithInterceptorFuncs(interceptor.Funcs{List: guard.list}).
+		Build()
+	r := newTestNamespaceStatusReconciler(c, true)
+
+	_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}})
+	g.Expect(err).NotTo(HaveOccurred())
+	r.clusterRoleToNamespaces(ctx, nsStatusTestClusterRole())
+	r.rbacPolicyToNamespaces(ctx, nsStatusTestPolicy())
+
+	g.Expect(guard.readTypes()).To(ContainElements(
+		"*v1alpha1.BindDefinitionList", "*v1alpha1.RestrictedBindDefinitionList"))
+	g.Expect(guard.readTypes()).To(HaveLen(5), "reconcile and both mappers list definitions without deep copies")
+	g.Expect(guard.modified()).To(BeEmpty())
+}
+
 func reconcileNamespaceStatus(t *testing.T, includeRestricted bool, objs ...client.Object) (*corev1.Namespace, reconcile.Result) {
 	t.Helper()
 	g := NewWithT(t)
@@ -111,14 +226,17 @@ func reconcileNamespaceStatus(t *testing.T, includeRestricted bool, objs ...clie
 			statusObjs = append(statusObjs, o)
 		}
 	}
+	guard := &readOnlyListGuard{}
 	c := fake.NewClientBuilder().WithScheme(newTestScheme()).
 		WithObjects(objs...).
 		WithStatusSubresource(statusObjs...).
+		WithInterceptorFuncs(interceptor.Funcs{List: guard.list}).
 		Build()
 	r := newTestNamespaceStatusReconciler(c, includeRestricted)
 
 	result, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}})
 	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(guard.modified()).To(BeEmpty(), "objects read with UnsafeDisableDeepCopy must not be modified")
 
 	ns := &corev1.Namespace{}
 	g.Expect(c.Get(ctx, types.NamespacedName{Name: nsStatusTestNamespace}, ns)).To(Succeed())

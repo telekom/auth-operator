@@ -52,6 +52,10 @@ const (
 // namespaceStatusFieldOwner differs from pkgssa.FieldOwner so SSA does not prune the terminator's condition.
 var namespaceStatusFieldOwner = pkgssa.FieldOwnerFor("namespace-status")
 
+// readOnlyList skips the cache's deep copy of every definition; objects listed with it are shared with the
+// informer cache and must never be modified.
+var readOnlyList = client.UnsafeDisableDeepCopy
+
 // +kubebuilder:rbac:groups=authorization.t-caas.telekom.com,resources=binddefinitions,verbs=get;list;watch
 // +kubebuilder:rbac:groups=authorization.t-caas.telekom.com,resources=restrictedbinddefinitions,verbs=get;list;watch
 // +kubebuilder:rbac:groups=authorization.t-caas.telekom.com,resources=rbacpolicies,verbs=get;list;watch
@@ -216,7 +220,7 @@ func (r *NamespaceStatusReconciler) clusterRoleToNamespaces(ctx context.Context,
 
 	var bindings []authorizationv1alpha1.NamespaceBinding
 	bdList := &authorizationv1alpha1.BindDefinitionList{}
-	if err := r.client.List(ctx, bdList); err != nil {
+	if err := r.client.List(ctx, bdList, readOnlyList); err != nil {
 		logger.Error(err, "failed to map ClusterRole to namespaces", "clusterRole", obj.GetName())
 		return nil
 	}
@@ -225,7 +229,7 @@ func (r *NamespaceStatusReconciler) clusterRoleToNamespaces(ctx context.Context,
 	}
 	if r.includeRestricted {
 		rbdList := &authorizationv1alpha1.RestrictedBindDefinitionList{}
-		if err := r.client.List(ctx, rbdList); err != nil {
+		if err := r.client.List(ctx, rbdList, readOnlyList); err != nil {
 			logger.Error(err, "failed to map ClusterRole to namespaces", "clusterRole", obj.GetName())
 			return nil
 		}
@@ -298,7 +302,7 @@ func policyScopeChangedPredicate() predicate.Predicate {
 func (r *NamespaceStatusReconciler) rbacPolicyToNamespaces(ctx context.Context, obj client.Object) []reconcile.Request {
 	logger := log.FromContext(ctx)
 	rbdList := &authorizationv1alpha1.RestrictedBindDefinitionList{}
-	if err := r.client.List(ctx, rbdList); err != nil {
+	if err := r.client.List(ctx, rbdList, readOnlyList); err != nil {
 		logger.Error(err, "failed to map RBACPolicy to namespaces", "rbacPolicy", obj.GetName())
 		return nil
 	}
@@ -430,7 +434,7 @@ func (r *NamespaceStatusReconciler) expectedRoleBindings(ctx context.Context, ns
 	expected = map[string][]expectedRoleBinding{}
 
 	bdList := &authorizationv1alpha1.BindDefinitionList{}
-	if err := r.client.List(ctx, bdList); err != nil {
+	if err := r.client.List(ctx, bdList, readOnlyList); err != nil {
 		return nil, nil, fmt.Errorf("list BindDefinitions: %w", err)
 	}
 	for i := range bdList.Items {
@@ -448,7 +452,7 @@ func (r *NamespaceStatusReconciler) expectedRoleBindings(ctx context.Context, ns
 
 	if r.includeRestricted {
 		rbdList := &authorizationv1alpha1.RestrictedBindDefinitionList{}
-		if err := r.client.List(ctx, rbdList); err != nil {
+		if err := r.client.List(ctx, rbdList, readOnlyList); err != nil {
 			return nil, nil, fmt.Errorf("list RestrictedBindDefinitions: %w", err)
 		}
 		labelGetter := newLabelGetter(r.client)
