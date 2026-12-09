@@ -90,11 +90,21 @@ func newTestNamespaceStatusReconciler(c client.Client, includeRestricted bool) *
 	return NewNamespaceStatusReconciler(c, events.NewFakeRecorder(100), includeRestricted)
 }
 
+// deepCopyObjects keeps parallel subtests from sharing fixtures; the fake client writes their resourceVersion.
+func deepCopyObjects(objs []client.Object) []client.Object {
+	copies := make([]client.Object, len(objs))
+	for i, o := range objs {
+		copies[i] = o.DeepCopyObject().(client.Object)
+	}
+	return copies
+}
+
 func reconcileNamespaceStatus(t *testing.T, includeRestricted bool, objs ...client.Object) (*corev1.Namespace, reconcile.Result) {
 	t.Helper()
 	g := NewWithT(t)
 	ctx := context.Background()
 
+	objs = deepCopyObjects(objs)
 	var statusObjs []client.Object
 	for _, o := range objs {
 		if _, ok := o.(*corev1.Namespace); ok {
@@ -897,6 +907,7 @@ func TestNamespaceStatusReconcileMissingNamespace(t *testing.T) {
 func countingStatusWriteClient(t *testing.T, writeErr error, objs ...client.Object) (client.Client, *int) {
 	t.Helper()
 	writes := 0
+	objs = deepCopyObjects(objs)
 	var statusObjs []client.Object
 	for _, o := range objs {
 		if _, ok := o.(*corev1.Namespace); ok {
