@@ -98,7 +98,7 @@ func (r *NamespaceStatusReconciler) SetupWithManager(mgr ctrl.Manager, concurren
 		For(&corev1.Namespace{}, builder.WithPredicates(namespaceLabelOrPhaseChangePredicate())).
 		Watches(&rbacv1.RoleBinding{},
 			handler.EnqueueRequestsFromMapFunc(objectNamespaceToRequest),
-			builder.WithPredicates(predicate.NewPredicateFuncs(isControlledByBindDefinitionKind))).
+			builder.WithPredicates(managedRoleBindingPredicate())).
 		Watches(&rbacv1.Role{},
 			handler.EnqueueRequestsFromMapFunc(objectNamespaceToRequest),
 			builder.WithPredicates(roleExistenceChangedPredicate())).
@@ -163,6 +163,16 @@ func isControlledByBindDefinitionKind(obj client.Object) bool {
 	}
 	return owner.Kind == authorizationv1alpha1.BindDefinitionKind ||
 		owner.Kind == authorizationv1alpha1.RestrictedBindDefinitionKind
+}
+
+// managedRoleBindingPredicate also passes updates that remove the operator's controller reference.
+func managedRoleBindingPredicate() predicate.Predicate {
+	funcs := predicate.NewPredicateFuncs(isControlledByBindDefinitionKind)
+	funcs.UpdateFunc = func(e event.UpdateEvent) bool {
+		return (e.ObjectOld != nil && isControlledByBindDefinitionKind(e.ObjectOld)) ||
+			(e.ObjectNew != nil && isControlledByBindDefinitionKind(e.ObjectNew))
+	}
+	return funcs
 }
 
 // roleExistenceChangedPredicate passes role creations and deletions; readiness only depends on a role existing.

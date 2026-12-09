@@ -648,6 +648,25 @@ func TestNamespaceStatusClusterRoleMapper(t *testing.T) {
 	}
 }
 
+func TestManagedRoleBindingPredicate(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	managed := nsStatusTestRoleBinding(testBindDefinitionControllerOwnerRef("tenant-bd", "bd-uid"))
+	unmanaged := managed.DeepCopy()
+	unmanaged.OwnerReferences = nil
+
+	pred := managedRoleBindingPredicate()
+	g.Expect(pred.Create(event.CreateEvent{Object: managed})).To(BeTrue())
+	g.Expect(pred.Create(event.CreateEvent{Object: unmanaged})).To(BeFalse())
+	g.Expect(pred.Delete(event.DeleteEvent{Object: managed})).To(BeTrue())
+	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: managed, ObjectNew: managed})).To(BeTrue())
+	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: managed, ObjectNew: unmanaged})).To(BeTrue(),
+		"losing the operator owner must re-evaluate the namespace")
+	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: unmanaged, ObjectNew: managed})).To(BeTrue())
+	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: unmanaged, ObjectNew: unmanaged})).To(BeFalse())
+}
+
 func TestRoleExistenceChangedPredicate(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
