@@ -276,9 +276,10 @@ operator's dependencies:
 go get github.com/telekom/auth-operator/api@vX.Y.Z
 ```
 
-CI mirrors every release tag `vX.Y.Z` to `api/vX.Y.Z`. The module is available
-from the first release after it was split out; until then use
-`github.com/telekom/auth-operator/api@main` (a pseudo-version).
+The release workflow tags `api/vX.Y.Z` on the commit of every release tag
+`vX.Y.Z`. The module is available from the first release after it was split
+out; until then use `github.com/telekom/auth-operator/api@main` (a
+pseudo-version).
 
 If you switch from importing `github.com/telekom/auth-operator/api/...`
 through the root module, upgrade the root module requirement to a version

@@ -425,6 +425,15 @@ ci-checks: verify helm-lint ## Run all CI checks locally before pushing.
 	@command -v yamllint >/dev/null 2>&1 && yamllint -c .yamllint.yml . || echo "yamllint not installed, skipping"
 	@echo "All CI checks passed!"
 
+.PHONY: verify-api-require
+verify-api-require: ## Fail unless go.mod requires the api module at RELEASE_TAG.
+	@test -n "$(RELEASE_TAG)" || { echo "usage: make verify-api-require RELEASE_TAG=vX.Y.Z" >&2; exit 1; }
+	@if ! grep -qE '^[[:space:]]*(require[[:space:]]+)?github\.com/telekom/auth-operator/api $(subst .,\.,$(RELEASE_TAG))([[:space:]]|$$)' go.mod; then \
+		echo "go.mod must require github.com/telekom/auth-operator/api $(RELEASE_TAG): consumers of the root module resolve the api module from that tag." >&2; \
+		echo "Run: go mod edit -require=github.com/telekom/auth-operator/api@$(RELEASE_TAG)" >&2; \
+		exit 1; \
+	fi
+
 .PHONY: verify-generated
 verify-generated: ## Verify generated manifests, Helm chart, and API docs are up to date.
 	@echo "Checking generated manifests, code, Helm chart, and docs are up to date..."
