@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `api/vX.Y.Z` for every release tag `vX.Y.Z`. Consumers that switch to the
   module must upgrade or drop their requirement on the root module to a
   version without `api/` to avoid `ambiguous import` errors. The root module
-  itself is only consumable at release tags.
+  is not meant to be imported by other modules; releases need only the tag.
 - Add the webhook flags `--webhook-ca-validity`, `--webhook-cert-validity`,
   `--webhook-cert-renew-before` and `--webhook-cert-check-interval`, and the
   matching Helm values under `webhookServer.certificates`, to set the

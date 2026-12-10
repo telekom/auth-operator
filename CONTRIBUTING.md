@@ -100,19 +100,15 @@ blocking; a successful scanner job alone does not mean a clean scan.
 
 ### Releases
 
-The root module requires the api module at the version being released; the
-`replace github.com/telekom/auth-operator/api => ./api` directive keeps local
-and CI builds on the checked-out `api/`. Before tagging `vX.Y.Z`, merge a
-change that pins it:
+Pushing a SemVer tag `vX.Y.Z` on a commit in `main` is the whole release. The
+release workflow validates the tag, creates `api/vX.Y.Z` on the same commit
+(the version Go resolves for the api module) and publishes; the GitHub release
+waits for the api tag. Nothing has to be committed before tagging.
 
-```bash
-go mod edit -require=github.com/telekom/auth-operator/api@vX.Y.Z
-```
-
-After validating the tag, and before publishing anything, the release workflow
-runs `make verify-api-require RELEASE_TAG=vX.Y.Z` and fails when the pin is
-missing. It then creates `api/vX.Y.Z` on the same commit, so Go can resolve the
-api module version; the GitHub release waits for that tag.
+The root `go.mod` keeps `require github.com/telekom/auth-operator/api v0.0.0`
+with `replace github.com/telekom/auth-operator/api => ./api`, so builds always
+use the checked-out `api/`. The root module is therefore not meant to be
+imported by other modules; external consumers use the api module.
 
 ### 1. Find or Create an Issue
 

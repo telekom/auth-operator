@@ -286,12 +286,10 @@ through the root module, upgrade the root module requirement to a version
 that no longer contains `api/`, or drop it. Otherwise both modules provide the
 same packages and Go reports `ambiguous import`.
 
-The root module `github.com/telekom/auth-operator` is only consumable at
-release tags. Between releases its `go.mod` requires the api module at the
-last released version (or `v0.0.0` before the first one) and builds against
-`./api` through a `replace`, which Go ignores in dependencies, so
-`go get github.com/telekom/auth-operator@main` fails or compiles against an
-older api module.
+The root module `github.com/telekom/auth-operator` is not meant to be
+imported by other modules: its `go.mod` requires the api module as `v0.0.0`
+and builds against `./api` through a `replace`, which Go ignores in
+dependencies. Import the api module instead.
 
 ---
 

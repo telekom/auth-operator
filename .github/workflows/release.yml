@@ -62,14 +62,6 @@ jobs:
             exit 1
           fi
 
-      # Consumers of the root module resolve the api module from go.mod's
-      # require line (the replace only applies in this repository), so a
-      # release must pin it to the tag being released. Runs after the tag
-      # provenance guard so only a validated SemVer tag reaches make.
-      - name: Verify api module requirement
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-        run: make verify-api-require RELEASE_TAG="${GITHUB_REF_NAME}"
-
       - name: Determine version
         id: version
         run: |
