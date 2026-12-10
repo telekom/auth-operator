@@ -46,6 +46,8 @@ const (
 	namespaceStatusPendingRequeueBase = 10 * time.Second
 	// namespaceStatusPendingRequeueMax caps the backoff for namespaces that stay pending.
 	namespaceStatusPendingRequeueMax = 5 * time.Minute
+	// namespaceStatusStaleCacheRecheck rechecks a namespace whose condition was just written but is not cached yet.
+	namespaceStatusStaleCacheRecheck = 5 * time.Second
 	// namespaceStatusResyncInterval rechecks settled namespaces; the namespace predicate drops cache resyncs, so this corrects edited conditions.
 	namespaceStatusResyncInterval = 10 * time.Minute
 	// maxNamesInNamespaceStatusLog bounds the names logged for namespaces with many bindings.
@@ -417,7 +419,7 @@ func (r *NamespaceStatusReconciler) Reconcile(ctx context.Context, req reconcile
 	}
 	if _, ok := ns.Labels[authorizationv1alpha1.LabelKeyOwner]; !ok {
 		outcome = metrics.ResultSkipped
-		return reconcile.Result{}, r.removeCondition(ctx, ns)
+		return r.removeCondition(ctx, ns)
 	}
 	if conditions.IsNamespaceTerminating(ns) {
 		outcome = metrics.ResultSkipped
@@ -713,6 +715,14 @@ func (r *NamespaceStatusReconciler) applyConditionIfChanged(ctx context.Context,
 		return false, nil
 	}
 	conditions.Set(nsSetter, cond)
+	if wrote && last.(writtenCondition).status != desired.status {
+		// Set kept the transition time of the stale cached condition, but the status changes now.
+		for i := range ns.Status.Conditions {
+			if string(ns.Status.Conditions[i].Type) == cond.Type {
+				ns.Status.Conditions[i].LastTransitionTime = metav1.NewTime(time.Now().UTC().Truncate(time.Second))
+			}
+		}
+	}
 
 	condAC := extractNamespaceCondition(ns, authorizationv1alpha1.RoleBindingsReadyCondition)
 	if condAC == nil {
@@ -727,28 +737,32 @@ func (r *NamespaceStatusReconciler) applyConditionIfChanged(ctx context.Context,
 }
 
 // removeCondition deletes the condition with a JSON patch; an empty SSA apply would keep it while another manager co-owns it.
-func (r *NamespaceStatusReconciler) removeCondition(ctx context.Context, ns *corev1.Namespace) error {
-	r.written.Delete(ns.Name)
+func (r *NamespaceStatusReconciler) removeCondition(ctx context.Context, ns *corev1.Namespace) (reconcile.Result, error) {
+	_, wrote := r.written.LoadAndDelete(ns.Name)
 	conditionType := string(authorizationv1alpha1.RoleBindingsReadyCondition)
 	idx := slices.IndexFunc(ns.Status.Conditions, func(c corev1.NamespaceCondition) bool { return string(c.Type) == conditionType })
 	if idx < 0 {
-		return nil
+		if wrote {
+			// The cache may not show the condition written moments ago yet, and that write triggers no further event.
+			return reconcile.Result{RequeueAfter: namespaceStatusStaleCacheRecheck}, nil
+		}
+		return reconcile.Result{}, nil
 	}
 	patch, err := json.Marshal([]map[string]any{
 		{"op": "test", "path": fmt.Sprintf("/status/conditions/%d/type", idx), "value": conditionType},
 		{"op": "remove", "path": fmt.Sprintf("/status/conditions/%d", idx)},
 	})
 	if err != nil {
-		return fmt.Errorf("build condition removal patch for Namespace %s: %w", ns.Name, err)
+		return reconcile.Result{}, fmt.Errorf("build condition removal patch for Namespace %s: %w", ns.Name, err)
 	}
 	if err := r.client.Status().Patch(ctx, ns, client.RawPatch(types.JSONPatchType, patch)); err != nil {
 		if apierrors.IsNotFound(err) {
-			return nil
+			return reconcile.Result{}, nil
 		}
-		return fmt.Errorf("remove condition from Namespace %s: %w", ns.Name, err)
+		return reconcile.Result{}, fmt.Errorf("remove condition from Namespace %s: %w", ns.Name, err)
 	}
 	log.FromContext(ctx).Info("namespace RoleBindings condition removed", "namespace", ns.Name)
-	return nil
+	return reconcile.Result{}, nil
 }
 
 // buildRoleBindingsReadyCondition evaluates Failed, Pending, NotRequired and Reconciled in that order.

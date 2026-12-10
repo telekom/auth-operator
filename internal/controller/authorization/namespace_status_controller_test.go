@@ -1121,13 +1121,64 @@ func TestNamespaceStatusReconcileWritesOverStaleCachedCondition(t *testing.T) {
 	r.written.Store(nsStatusTestNamespace, writtenCondition{
 		status: metav1.ConditionFalse, reason: string(authorizationv1alpha1.RoleBindingsPendingReason), message: "pending",
 	})
+	stale := &corev1.Namespace{}
+	g.Expect(c.Get(ctx, req.NamespacedName, stale)).To(Succeed())
+	staleSince := metav1.NewTime(time.Now().Add(-time.Hour).UTC().Truncate(time.Second))
+	stale.Status.Conditions[0].LastTransitionTime = staleSince
+	g.Expect(c.Status().Update(ctx, stale)).To(Succeed())
 	_, err = r.Reconcile(ctx, req)
 	g.Expect(err).NotTo(HaveOccurred())
 	g.Expect(*writes).To(Equal(2), "Reconciled must be written again over the stale cached condition")
+	ns := &corev1.Namespace{}
+	g.Expect(c.Get(ctx, req.NamespacedName, ns)).To(Succeed())
+	g.Expect(namespaceCondition(ns, authorizationv1alpha1.RoleBindingsReadyCondition).LastTransitionTime.After(staleSince.Time)).
+		To(BeTrue(), "the transition from the written Pending happens now, not at the stale cached time")
 
 	_, err = r.Reconcile(ctx, req)
 	g.Expect(err).NotTo(HaveOccurred())
 	g.Expect(*writes).To(Equal(2), "once cache and last write agree, nothing is written")
+}
+
+func TestNamespaceStatusForgetsWrittenConditions(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+	ctx := context.Background()
+	pending := writtenCondition{status: metav1.ConditionFalse, reason: string(authorizationv1alpha1.RoleBindingsPendingReason)}
+
+	c, _ := countingStatusWriteClient(t, nil, nsStatusTestNamespaceObj(false))
+	r := newTestNamespaceStatusReconciler(c, false)
+
+	// A namespace that lost its owner label while its just written condition is not cached yet is rechecked once.
+	r.written.Store(nsStatusTestNamespace, pending)
+	req := reconcile.Request{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}}
+	result, err := r.Reconcile(ctx, req)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(result.RequeueAfter).To(Equal(namespaceStatusStaleCacheRecheck))
+	_, found := r.written.Load(nsStatusTestNamespace)
+	g.Expect(found).To(BeFalse())
+	result, err = r.Reconcile(ctx, req)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(result.RequeueAfter).To(BeZero(), "the recheck happens once")
+
+	// Deleted namespaces are forgotten.
+	r.written.Store("deleted", pending)
+	_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Name: "deleted"}})
+	g.Expect(err).NotTo(HaveOccurred())
+	_, found = r.written.Load("deleted")
+	g.Expect(found).To(BeFalse())
+}
+
+func TestNamespaceStatusClusterRoleMapperEmptySelector(t *testing.T) {
+	t.Parallel()
+	// An aggregation rule with an empty selector also aggregates unlabelled ClusterRoles.
+	aggregatedEdit := nsStatusTestClusterRole()
+	aggregatedEdit.AggregationRule = &rbacv1.AggregationRule{ClusterRoleSelectors: []metav1.LabelSelector{{}}}
+	c := fake.NewClientBuilder().WithScheme(newTestScheme()).
+		WithObjects(nsStatusTestNamespaceObj(true), nsStatusTestBindDefinition(), aggregatedEdit).
+		Build()
+	got := newTestNamespaceStatusReconciler(c, false).
+		clusterRoleToNamespaces(context.Background(), &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "unlabelled"}})
+	NewWithT(t).Expect(got).To(Equal([]reconcile.Request{{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}}}))
 }
 
 func TestNamespaceStatusReconcileNamespacedRoleRef(t *testing.T) {

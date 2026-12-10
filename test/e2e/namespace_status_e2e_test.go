@@ -445,17 +445,10 @@ spec:
 		create(bindDefinition(aggBD, aggTenant, []string{aggRole}, userSubject(aggBD+"-user")))
 		Eventually(reasonOf(aggNS), reconcileTimeout, pollingInterval).Should(Equal(pending))
 
-		By("creating the aggregated ClusterRole and its fragment together, as a RoleDefinition with aggregateFrom does")
+		// The fragment comes first, so the empty aggregate never looks complete; a RoleDefinition with aggregateFrom
+		// also creates its aggregate after the fragments exist.
+		By("creating a fragment and then the empty aggregated ClusterRole that selects it")
 		apply(fmt.Sprintf(`apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: %[1]s
-aggregationRule:
-  clusterRoleSelectors:
-    - matchLabels: {%[3]s: "true"}
-rules: []
----
-apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: %[2]s
@@ -464,6 +457,15 @@ rules:
   - apiGroups: [""]
     resources: [configmaps]
     verbs: [create, get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: %[1]s
+aggregationRule:
+  clusterRoleSelectors:
+    - matchLabels: {%[3]s: "true"}
+rules: []
 `, aggRole, fragment, aggLabel))
 		Eventually(reasonOf(aggNS), reconcileTimeout, pollingInterval).Should(Equal(reconciled))
 		// No retry: Reconciled must not be reported before kube-controller-manager copied the fragment rules.
