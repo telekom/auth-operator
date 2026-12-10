@@ -27,6 +27,7 @@ import (
 
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 	"github.com/telekom/auth-operator/api/authorization/v1alpha1/applyconfiguration/ssa"
+	webhookv1alpha1 "github.com/telekom/auth-operator/internal/webhook/authorization/v1alpha1"
 	conditions "github.com/telekom/auth-operator/pkg/conditions"
 	"github.com/telekom/auth-operator/pkg/discovery"
 	"github.com/telekom/auth-operator/pkg/metrics"
@@ -306,7 +307,7 @@ func (r *RoleDefinitionReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		authorizationv1alpha1.FinalizerReason, authorizationv1alpha1.FinalizerMessage)
 
 	if roleDefinition.Spec.AggregateFrom != nil {
-		if err := authorizationv1alpha1.ValidateRoleDefinitionAggregateFrom(roleDefinition); err != nil {
+		if err := webhookv1alpha1.ValidateRoleDefinitionAggregateFrom(roleDefinition); err != nil {
 			logger.Error(err, "invalid stored aggregateFrom selector", "roleDefinitionName", roleDefinition.Name)
 			if cleanupErr := r.cleanupInvalidAggregateFromTarget(ctx, roleDefinition); cleanupErr != nil {
 				logger.Error(cleanupErr, "failed to clean up invalid aggregateFrom target", "roleDefinitionName", roleDefinition.Name)

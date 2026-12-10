@@ -20,6 +20,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
+
+	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 )
 
 // BindDefinitionValidator implements admission.Validator for BindDefinition.
@@ -38,7 +40,7 @@ type BindDefinitionValidator struct {
 // supportedSubjectKinds lists the RBAC-supported subject types for BindDefinition subjects.
 var supportedSubjectKinds = []string{rbacv1.UserKind, rbacv1.GroupKind, rbacv1.ServiceAccountKind}
 
-var _ admission.Validator[*BindDefinition] = &BindDefinitionValidator{}
+var _ admission.Validator[*authorizationv1alpha1.BindDefinition] = &BindDefinitionValidator{}
 
 func (v *BindDefinitionValidator) reader() client.Reader {
 	if v.Reader != nil {
@@ -53,7 +55,7 @@ func (v *BindDefinitionValidator) reader() client.Reader {
 func (v *BindDefinitionValidator) checkRoleExists(
 	ctx context.Context,
 	namespace, roleRef, bdName string,
-	policy MissingRolePolicy,
+	policy authorizationv1alpha1.MissingRolePolicy,
 	roleCache map[string]bool,
 	missingRoles *[]string,
 ) error {
@@ -88,9 +90,9 @@ func (v *BindDefinitionValidator) checkRoleExists(
 	return nil
 }
 
-// SetupWebhookWithManager will setup the manager to manage the webhooks.
-func (r *BindDefinition) SetupWebhookWithManager(mgr ctrl.Manager, allowedLabelGroups ...string) error {
-	return ctrl.NewWebhookManagedBy(mgr, r).
+// SetupBindDefinitionWebhookWithManager registers the BindDefinition validating webhook with the manager.
+func SetupBindDefinitionWebhookWithManager(mgr ctrl.Manager, allowedLabelGroups ...string) error {
+	return ctrl.NewWebhookManagedBy(mgr, &authorizationv1alpha1.BindDefinition{}).
 		WithValidator(&BindDefinitionValidator{
 			Client: mgr.GetClient(),
 			Reader: mgr.GetAPIReader(),
@@ -106,14 +108,14 @@ func (r *BindDefinition) SetupWebhookWithManager(mgr ctrl.Manager, allowedLabelG
 // warnings. With the "error" policy, missing roles cause admission rejection. With
 // "ignore", role checks are skipped entirely. The controller will also handle missing
 // roles during reconciliation and set appropriate conditions.
-func (v *BindDefinitionValidator) validateBindDefinitionSpec(ctx context.Context, r *BindDefinition) (admission.Warnings, error) {
-	ctx, cancel := context.WithTimeout(ctx, WebhookCacheTimeout)
+func (v *BindDefinitionValidator) validateBindDefinitionSpec(ctx context.Context, r *authorizationv1alpha1.BindDefinition) (admission.Warnings, error) {
+	ctx, cancel := context.WithTimeout(ctx, authorizationv1alpha1.WebhookCacheTimeout)
 	defer cancel()
 
 	logger := log.FromContext(ctx).WithName("binddefinition-webhook")
 	var warnings admission.Warnings
 
-	kind := schema.GroupKind{Group: GroupVersion.Group, Kind: BindDefinitionKind}
+	kind := schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.BindDefinitionKind}
 	if err := validateBindDefinitionRequiredFields(kind, r); err != nil {
 		return warnings, err
 	}
@@ -157,10 +159,10 @@ func (v *BindDefinitionValidator) validateBindDefinitionSpec(ctx context.Context
 		return warnings, err
 	}
 
-	if policy == MissingRolePolicyIgnore {
+	if policy == authorizationv1alpha1.MissingRolePolicyIgnore {
 		return warnings, nil
 	}
-	blockOnMissing := policy == MissingRolePolicyError
+	blockOnMissing := policy == authorizationv1alpha1.MissingRolePolicyError
 	var missingRoles []string
 
 	// Cache existence results to avoid redundant informer-cache lookups
@@ -333,14 +335,14 @@ func (v *BindDefinitionValidator) validateBindDefinitionSpec(ctx context.Context
 func (v *BindDefinitionValidator) validateRoleBindingNameCollisions(
 	ctx context.Context,
 	kind schema.GroupKind,
-	obj *BindDefinition,
+	obj *authorizationv1alpha1.BindDefinition,
 ) error {
 	return validateRoleBindingNameCollisionClaims(ctx, kind, obj.Name, obj.Spec.TargetName, nil, obj.Spec.RoleBindings, v.resolveRoleBindingNamespacesForValidation)
 }
 
 func (v *BindDefinitionValidator) resolveRoleBindingNamespacesForValidation(
 	ctx context.Context,
-	binding NamespaceBinding,
+	binding authorizationv1alpha1.NamespaceBinding,
 	bindingIndex int,
 	objectName string,
 ) ([]string, error) {
@@ -353,7 +355,7 @@ func (v *BindDefinitionValidator) resolveRoleBindingNamespacesForValidation(
 		selector, err := metav1.LabelSelectorAsSelector(&namespaceSelector)
 		if err != nil {
 			return nil, apierrors.NewInvalid(
-				schema.GroupKind{Group: GroupVersion.Group, Kind: BindDefinitionKind},
+				schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.BindDefinitionKind},
 				objectName,
 				field.ErrorList{field.Invalid(
 					field.NewPath("spec", "roleBindings").Index(bindingIndex).Child("namespaceSelector").Index(selectorIndex),
@@ -399,12 +401,12 @@ func (v *BindDefinitionValidator) resolveRoleBindingNamespacesForValidation(
 //nolint:nilnil // A nil object with nil error means no conflicting targetName was found.
 func (v *BindDefinitionValidator) findBindDefinitionTargetNameConflict(
 	ctx context.Context,
-	obj *BindDefinition,
-) (*BindDefinition, error) {
+	obj *authorizationv1alpha1.BindDefinition,
+) (*authorizationv1alpha1.BindDefinition, error) {
 	reader := v.reader()
 	continueToken := ""
 	for {
-		bdList := &BindDefinitionList{}
+		bdList := &authorizationv1alpha1.BindDefinitionList{}
 		nextContinueToken, err := listAdmissionPage(ctx, reader, bdList, continueToken)
 		if err != nil {
 			return nil, err
@@ -425,12 +427,12 @@ func (v *BindDefinitionValidator) findBindDefinitionTargetNameConflict(
 //nolint:nilnil // A nil object with nil error means no conflicting targetName was found.
 func (v *BindDefinitionValidator) findRestrictedBindDefinitionTargetNameConflict(
 	ctx context.Context,
-	obj *BindDefinition,
-) (*RestrictedBindDefinition, error) {
+	obj *authorizationv1alpha1.BindDefinition,
+) (*authorizationv1alpha1.RestrictedBindDefinition, error) {
 	reader := v.reader()
 	continueToken := ""
 	for {
-		rbdList := &RestrictedBindDefinitionList{}
+		rbdList := &authorizationv1alpha1.RestrictedBindDefinitionList{}
 		nextContinueToken, err := listAdmissionPage(ctx, reader, rbdList, continueToken)
 		if err != nil {
 			return nil, err
@@ -449,14 +451,14 @@ func (v *BindDefinitionValidator) findRestrictedBindDefinitionTargetNameConflict
 }
 
 // ValidateCreate implements admission.Validator for BindDefinition.
-func (v *BindDefinitionValidator) ValidateCreate(ctx context.Context, obj *BindDefinition) (admission.Warnings, error) {
+func (v *BindDefinitionValidator) ValidateCreate(ctx context.Context, obj *authorizationv1alpha1.BindDefinition) (admission.Warnings, error) {
 	logger := log.FromContext(ctx).WithName("binddefinition-webhook")
 	logger.V(1).Info("validating create", "name", obj.Name)
 	return v.validateBindDefinitionSpec(ctx, obj)
 }
 
 // ValidateUpdate implements admission.Validator for BindDefinition.
-func (v *BindDefinitionValidator) ValidateUpdate(ctx context.Context, oldObj, newObj *BindDefinition) (admission.Warnings, error) {
+func (v *BindDefinitionValidator) ValidateUpdate(ctx context.Context, oldObj, newObj *authorizationv1alpha1.BindDefinition) (admission.Warnings, error) {
 	logger := log.FromContext(ctx).WithName("binddefinition-webhook")
 	logger.V(1).Info("validating update", "name", newObj.Name)
 
@@ -467,7 +469,7 @@ func (v *BindDefinitionValidator) ValidateUpdate(ctx context.Context, oldObj, ne
 			field.Forbidden(field.NewPath("spec", "targetName"), "field is immutable after creation"),
 		}
 		return nil, apierrors.NewInvalid(
-			schema.GroupKind{Group: GroupVersion.Group, Kind: "BindDefinition"},
+			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: "BindDefinition"},
 			newObj.Name, allErrs)
 	}
 
@@ -482,7 +484,7 @@ func (v *BindDefinitionValidator) ValidateUpdate(ctx context.Context, oldObj, ne
 }
 
 // ValidateDelete implements admission.Validator for BindDefinition.
-func (v *BindDefinitionValidator) ValidateDelete(ctx context.Context, obj *BindDefinition) (admission.Warnings, error) {
+func (v *BindDefinitionValidator) ValidateDelete(ctx context.Context, obj *authorizationv1alpha1.BindDefinition) (admission.Warnings, error) {
 	logger := log.FromContext(ctx).WithName("binddefinition-webhook")
 	logger.V(1).Info("validating delete", "name", obj.Name)
 	return nil, nil
@@ -495,7 +497,7 @@ func isLabelSelectorEmpty(selector *metav1.LabelSelector) bool {
 }
 
 func isAllowedNamespaceAdmissionSelectorKey(key string, allowedLabelGroups []string) bool {
-	if key == LabelKeyOwner || key == LabelKeyTenant || key == LabelKeyThirdParty || key == LabelKeyAddon || key == LabelKeyProtected || key == corev1.LabelMetadataName {
+	if key == authorizationv1alpha1.LabelKeyOwner || key == authorizationv1alpha1.LabelKeyTenant || key == authorizationv1alpha1.LabelKeyThirdParty || key == authorizationv1alpha1.LabelKeyAddon || key == authorizationv1alpha1.LabelKeyProtected || key == corev1.LabelMetadataName {
 		return true
 	}
 	for _, group := range namespaceAdmissionSelectorLabelGroupsOrDefault(allowedLabelGroups) {
@@ -506,7 +508,7 @@ func isAllowedNamespaceAdmissionSelectorKey(key string, allowedLabelGroups []str
 	return false
 }
 
-func validateNamespaceBindingsWithLabelGroups(kind schema.GroupKind, name string, bindings []NamespaceBinding, allowedLabelGroups []string) error {
+func validateNamespaceBindingsWithLabelGroups(kind schema.GroupKind, name string, bindings []authorizationv1alpha1.NamespaceBinding, allowedLabelGroups []string) error {
 	allowedLabelGroups = namespaceAdmissionSelectorLabelGroupsOrDefault(allowedLabelGroups)
 	for i, binding := range bindings {
 		if binding.AuthorizeBeforeBinding && (binding.Namespace != "" || len(binding.NamespaceSelector) == 0 ||
@@ -542,7 +544,7 @@ func validateNamespaceBindingsWithLabelGroups(kind schema.GroupKind, name string
 			if !AddonNamespaceSelectorIsScoped(&selector) {
 				return apierrors.NewInvalid(kind, name, field.ErrorList{field.Invalid(
 					field.NewPath("spec", "roleBindings").Index(i).Child("namespaceSelector").Index(j),
-					selector, "selectors targeting add-on namespaces must pin "+LabelKeyAddon+" to one non-empty matchLabels value or single-value In expression, without conflicting add-on expressions")})
+					selector, "selectors targeting add-on namespaces must pin "+authorizationv1alpha1.LabelKeyAddon+" to one non-empty matchLabels value or single-value In expression, without conflicting add-on expressions")})
 			}
 			if _, err := metav1.LabelSelectorAsSelector(&selector); err != nil {
 				return apierrors.NewInvalid(
@@ -561,7 +563,7 @@ func validateNamespaceBindingsWithLabelGroups(kind schema.GroupKind, name string
 						field.ErrorList{field.Invalid(
 							field.NewPath("spec", "roleBindings").Index(i).Child("namespaceSelector").Index(j).Child("matchLabels").Key(key),
 							key,
-							"namespace admission selectors may only use built-in ownership and protection labels ("+LabelKeyOwner+", "+LabelKeyTenant+", "+LabelKeyThirdParty+", "+LabelKeyAddon+", "+LabelKeyProtected+"), "+corev1.LabelMetadataName+", or configured label groups matching "+formatNamespaceAdmissionSelectorLabelGroups(allowedLabelGroups))})
+							"namespace admission selectors may only use built-in ownership and protection labels ("+authorizationv1alpha1.LabelKeyOwner+", "+authorizationv1alpha1.LabelKeyTenant+", "+authorizationv1alpha1.LabelKeyThirdParty+", "+authorizationv1alpha1.LabelKeyAddon+", "+authorizationv1alpha1.LabelKeyProtected+"), "+corev1.LabelMetadataName+", or configured label groups matching "+formatNamespaceAdmissionSelectorLabelGroups(allowedLabelGroups))})
 				}
 			}
 			for exprIndex, expr := range selector.MatchExpressions {
@@ -572,7 +574,7 @@ func validateNamespaceBindingsWithLabelGroups(kind schema.GroupKind, name string
 						field.ErrorList{field.Invalid(
 							field.NewPath("spec", "roleBindings").Index(i).Child("namespaceSelector").Index(j).Child("matchExpressions").Index(exprIndex).Child("key"),
 							expr.Key,
-							"namespace admission selectors may only use built-in ownership and protection labels ("+LabelKeyOwner+", "+LabelKeyTenant+", "+LabelKeyThirdParty+", "+LabelKeyAddon+", "+LabelKeyProtected+"), "+corev1.LabelMetadataName+", or configured label groups matching "+formatNamespaceAdmissionSelectorLabelGroups(allowedLabelGroups))})
+							"namespace admission selectors may only use built-in ownership and protection labels ("+authorizationv1alpha1.LabelKeyOwner+", "+authorizationv1alpha1.LabelKeyTenant+", "+authorizationv1alpha1.LabelKeyThirdParty+", "+authorizationv1alpha1.LabelKeyAddon+", "+authorizationv1alpha1.LabelKeyProtected+"), "+corev1.LabelMetadataName+", or configured label groups matching "+formatNamespaceAdmissionSelectorLabelGroups(allowedLabelGroups))})
 				}
 			}
 		}
@@ -584,29 +586,29 @@ func validateNamespaceBindingsWithLabelGroups(kind schema.GroupKind, name string
 // single identity. Owner Exists/NotIn also require pinning unless add-ons are
 // explicitly excluded. Selectors unrelated to ownership remain compatible.
 func AddonNamespaceSelectorIsScoped(selector *metav1.LabelSelector) bool {
-	targetsAddon := selector.MatchLabels[LabelKeyOwner] == OwnerAddon
+	targetsAddon := selector.MatchLabels[authorizationv1alpha1.LabelKeyOwner] == authorizationv1alpha1.OwnerAddon
 	explicitAddon := targetsAddon
 	excludesAddon := false
 	addonAbsent := false
-	if owner, ok := selector.MatchLabels[LabelKeyOwner]; ok && owner != OwnerAddon {
+	if owner, ok := selector.MatchLabels[authorizationv1alpha1.LabelKeyOwner]; ok && owner != authorizationv1alpha1.OwnerAddon {
 		excludesAddon = true
 	}
-	pin, hasPin := selector.MatchLabels[LabelKeyAddon]
+	pin, hasPin := selector.MatchLabels[authorizationv1alpha1.LabelKeyAddon]
 	addonExpressions := 0
 	validPin := !hasPin || pin != ""
 	for _, expr := range selector.MatchExpressions {
 		switch expr.Key {
-		case LabelKeyOwner:
+		case authorizationv1alpha1.LabelKeyOwner:
 			switch expr.Operator {
 			case metav1.LabelSelectorOpIn:
-				if slices.Contains(expr.Values, OwnerAddon) {
+				if slices.Contains(expr.Values, authorizationv1alpha1.OwnerAddon) {
 					targetsAddon = true
 					explicitAddon = true
 				} else {
 					excludesAddon = true
 				}
 			case metav1.LabelSelectorOpNotIn:
-				if slices.Contains(expr.Values, OwnerAddon) {
+				if slices.Contains(expr.Values, authorizationv1alpha1.OwnerAddon) {
 					excludesAddon = true
 				} else {
 					targetsAddon = true
@@ -616,7 +618,7 @@ func AddonNamespaceSelectorIsScoped(selector *metav1.LabelSelector) bool {
 			case metav1.LabelSelectorOpDoesNotExist:
 				excludesAddon = true
 			}
-		case LabelKeyAddon:
+		case authorizationv1alpha1.LabelKeyAddon:
 			if expr.Operator == metav1.LabelSelectorOpDoesNotExist {
 				excludesAddon = true
 				addonAbsent = true
@@ -644,7 +646,7 @@ func AddonNamespaceSelectorIsScoped(selector *metav1.LabelSelector) bool {
 
 func namespaceAdmissionSelectorLabelGroupsOrDefault(groups []string) []string {
 	if len(groups) == 0 {
-		return []string{DefaultNamespaceAdmissionSelectorLabelGroup}
+		return []string{authorizationv1alpha1.DefaultNamespaceAdmissionSelectorLabelGroup}
 	}
 	return groups
 }
@@ -669,7 +671,7 @@ func ValidateNamespaceAdmissionSelectorLabelGroups(groups []string) error {
 	return nil
 }
 
-func validateBindDefinitionRequiredFields(kind schema.GroupKind, obj *BindDefinition) error {
+func validateBindDefinitionRequiredFields(kind schema.GroupKind, obj *authorizationv1alpha1.BindDefinition) error {
 	var allErrs field.ErrorList
 	if obj.Spec.TargetName == "" {
 		allErrs = append(allErrs, field.Required(field.NewPath("spec", "targetName"), "targetName is required"))
@@ -734,7 +736,7 @@ func validateBindDefinitionSubjects(kind schema.GroupKind, name string, subjects
 // The webhook deliberately validates only the BindDefinition declaration; it
 // does not require the referenced ServiceAccounts to exist because another
 // controller is expected to provision them.
-func validateExternalServiceAccountRefs(kind schema.GroupKind, name string, spec BindDefinitionSpec) error {
+func validateExternalServiceAccountRefs(kind schema.GroupKind, name string, spec authorizationv1alpha1.BindDefinitionSpec) error {
 	if len(spec.ExternalServiceAccountRefs) == 0 {
 		return nil
 	}

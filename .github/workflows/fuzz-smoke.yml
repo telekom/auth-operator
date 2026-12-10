@@ -39,13 +39,15 @@ jobs:
         run: |
           set -euo pipefail
 
-          targets=$(go test ./api/authorization/v1alpha1 -run=^$ -list '^Fuzz' | awk '/^Fuzz/ { print $1 }')
-          if [ -z "${targets}" ]; then
-            echo "No fuzz targets found"
-            exit 1
-          fi
+          for pkg in ./api/authorization/v1alpha1 ./internal/webhook/authorization/v1alpha1; do
+            targets=$(go test "${pkg}" -run=^$ -list '^Fuzz' | awk '/^Fuzz/ { print $1 }')
+            if [ -z "${targets}" ]; then
+              echo "No fuzz targets found in ${pkg}"
+              exit 1
+            fi
 
-          for target in ${targets}; do
-            echo "Running ${target}"
-            go test ./api/authorization/v1alpha1 -run=^$ -fuzz="^${target}$" -fuzztime=10s -timeout=2m -parallel=2
+            for target in ${targets}; do
+              echo "Running ${pkg} ${target}"
+              go test "${pkg}" -run=^$ -fuzz="^${target}$" -fuzztime=10s -timeout=2m -parallel=2
+            done
           done

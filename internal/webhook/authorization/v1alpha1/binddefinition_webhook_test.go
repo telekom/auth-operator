@@ -12,6 +12,8 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 )
 
 var _ = Describe("BindDefinition Webhook", func() {
@@ -38,14 +40,14 @@ var _ = Describe("BindDefinition Webhook", func() {
 			}
 			Expect(k8sClient.Create(ctx, cr)).To(Succeed())
 
-			bd := &BindDefinition{
+			bd := &authorizationv1alpha1.BindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-valid-bd",
 				},
-				Spec: BindDefinitionSpec{
+				Spec: authorizationv1alpha1.BindDefinitionSpec{
 					TargetName: "test-valid-bd",
 					Subjects:   validSubjects,
-					ClusterRoleBindings: ClusterBinding{
+					ClusterRoleBindings: authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{"test-bd-admit-role"},
 					},
 				},
@@ -58,14 +60,14 @@ var _ = Describe("BindDefinition Webhook", func() {
 		})
 
 		It("Should deny duplicate targetName", func() {
-			bd1 := &BindDefinition{
+			bd1 := &authorizationv1alpha1.BindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-dup-bd-first",
 				},
-				Spec: BindDefinitionSpec{
+				Spec: authorizationv1alpha1.BindDefinitionSpec{
 					TargetName: "shared-bd-target",
 					Subjects:   validSubjects,
-					ClusterRoleBindings: ClusterBinding{
+					ClusterRoleBindings: authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{"some-clusterrole"},
 					},
 				},
@@ -74,14 +76,14 @@ var _ = Describe("BindDefinition Webhook", func() {
 
 			// DryRun verifies duplicate admission behavior without leaving behind
 			// the rejected object.
-			bd2 := &BindDefinition{
+			bd2 := &authorizationv1alpha1.BindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-dup-bd-second",
 				},
-				Spec: BindDefinitionSpec{
+				Spec: authorizationv1alpha1.BindDefinitionSpec{
 					TargetName: "shared-bd-target",
 					Subjects:   validSubjects,
-					ClusterRoleBindings: ClusterBinding{
+					ClusterRoleBindings: authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{"some-clusterrole"},
 					},
 				},
@@ -97,14 +99,14 @@ var _ = Describe("BindDefinition Webhook", func() {
 		})
 
 		It("should admit even if referenced ClusterRole does not exist", func() {
-			bd := &BindDefinition{
+			bd := &authorizationv1alpha1.BindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-bd-missing-role",
 				},
-				Spec: BindDefinitionSpec{
+				Spec: authorizationv1alpha1.BindDefinitionSpec{
 					TargetName: "test-bd-missing-role",
 					Subjects:   validSubjects,
-					ClusterRoleBindings: ClusterBinding{
+					ClusterRoleBindings: authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{"nonexistent-clusterrole"},
 					},
 				},
@@ -118,17 +120,17 @@ var _ = Describe("BindDefinition Webhook", func() {
 		})
 
 		It("should reject when missing-role-policy is error and role does not exist", func() {
-			bd := &BindDefinition{
+			bd := &authorizationv1alpha1.BindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-bd-error-policy",
 					Annotations: map[string]string{
-						MissingRolePolicyAnnotation: string(MissingRolePolicyError),
+						authorizationv1alpha1.MissingRolePolicyAnnotation: string(authorizationv1alpha1.MissingRolePolicyError),
 					},
 				},
-				Spec: BindDefinitionSpec{
+				Spec: authorizationv1alpha1.BindDefinitionSpec{
 					TargetName: "test-bd-error-policy",
 					Subjects:   validSubjects,
-					ClusterRoleBindings: ClusterBinding{
+					ClusterRoleBindings: authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{"nonexistent-role-error"},
 					},
 				},
@@ -139,17 +141,17 @@ var _ = Describe("BindDefinition Webhook", func() {
 		})
 
 		It("should admit when missing-role-policy is ignore and role does not exist", func() {
-			bd := &BindDefinition{
+			bd := &authorizationv1alpha1.BindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-bd-ignore-policy",
 					Annotations: map[string]string{
-						MissingRolePolicyAnnotation: string(MissingRolePolicyIgnore),
+						authorizationv1alpha1.MissingRolePolicyAnnotation: string(authorizationv1alpha1.MissingRolePolicyIgnore),
 					},
 				},
-				Spec: BindDefinitionSpec{
+				Spec: authorizationv1alpha1.BindDefinitionSpec{
 					TargetName: "test-bd-ignore-policy",
 					Subjects:   validSubjects,
-					ClusterRoleBindings: ClusterBinding{
+					ClusterRoleBindings: authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{"nonexistent-role-ignore"},
 					},
 				},
@@ -171,17 +173,17 @@ var _ = Describe("BindDefinition Webhook", func() {
 			}
 			Expect(k8sClient.Create(ctx, cr)).To(Succeed())
 
-			bd := &BindDefinition{
+			bd := &authorizationv1alpha1.BindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-bd-error-existing",
 					Annotations: map[string]string{
-						MissingRolePolicyAnnotation: string(MissingRolePolicyError),
+						authorizationv1alpha1.MissingRolePolicyAnnotation: string(authorizationv1alpha1.MissingRolePolicyError),
 					},
 				},
-				Spec: BindDefinitionSpec{
+				Spec: authorizationv1alpha1.BindDefinitionSpec{
 					TargetName: "test-bd-error-existing",
 					Subjects:   validSubjects,
-					ClusterRoleBindings: ClusterBinding{
+					ClusterRoleBindings: authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{"test-bd-error-existing-role"},
 					},
 				},
@@ -201,11 +203,11 @@ var _ = Describe("BindDefinition Webhook", func() {
 	Context("When CEL validation rejects invalid BindDefinitions", func() {
 
 		It("should deny a BindDefinition without clusterRoleBindings or roleBindings", func() {
-			bd := &BindDefinition{
+			bd := &authorizationv1alpha1.BindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-cel-no-bindings",
 				},
-				Spec: BindDefinitionSpec{
+				Spec: authorizationv1alpha1.BindDefinitionSpec{
 					TargetName: "test-cel-no-bindings",
 					Subjects:   validSubjects,
 				},
@@ -216,14 +218,14 @@ var _ = Describe("BindDefinition Webhook", func() {
 		})
 
 		It("should deny a BindDefinition with empty subjects", func() {
-			bd := &BindDefinition{
+			bd := &authorizationv1alpha1.BindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-cel-no-subjects",
 				},
-				Spec: BindDefinitionSpec{
+				Spec: authorizationv1alpha1.BindDefinitionSpec{
 					TargetName: "test-cel-no-subjects",
 					Subjects:   []rbacv1.Subject{},
-					ClusterRoleBindings: ClusterBinding{
+					ClusterRoleBindings: authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{"view"},
 					},
 				},
@@ -234,14 +236,14 @@ var _ = Describe("BindDefinition Webhook", func() {
 		})
 
 		It("should deny a BindDefinition with an empty ClusterRole ref name", func() {
-			bd := &BindDefinition{
+			bd := &authorizationv1alpha1.BindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-cel-empty-cr",
 				},
-				Spec: BindDefinitionSpec{
+				Spec: authorizationv1alpha1.BindDefinitionSpec{
 					TargetName: "test-cel-empty-cr",
 					Subjects:   validSubjects,
-					ClusterRoleBindings: ClusterBinding{
+					ClusterRoleBindings: authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{""},
 					},
 				},
@@ -252,14 +254,14 @@ var _ = Describe("BindDefinition Webhook", func() {
 		})
 
 		It("should deny a BindDefinition with an empty Role ref name", func() {
-			bd := &BindDefinition{
+			bd := &authorizationv1alpha1.BindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-cel-empty-role",
 				},
-				Spec: BindDefinitionSpec{
+				Spec: authorizationv1alpha1.BindDefinitionSpec{
 					TargetName: "test-cel-empty-role",
 					Subjects:   validSubjects,
-					RoleBindings: []NamespaceBinding{
+					RoleBindings: []authorizationv1alpha1.NamespaceBinding{
 						{
 							Namespace: "default",
 							RoleRefs:  []string{""},
@@ -273,16 +275,16 @@ var _ = Describe("BindDefinition Webhook", func() {
 		})
 
 		It("should deny a BindDefinition with ServiceAccount subject missing namespace", func() {
-			bd := &BindDefinition{
+			bd := &authorizationv1alpha1.BindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-cel-sa-no-ns",
 				},
-				Spec: BindDefinitionSpec{
+				Spec: authorizationv1alpha1.BindDefinitionSpec{
 					TargetName: "test-cel-sa-no-ns",
 					Subjects: []rbacv1.Subject{
 						{Kind: rbacv1.ServiceAccountKind, Name: "my-sa"},
 					},
-					ClusterRoleBindings: ClusterBinding{
+					ClusterRoleBindings: authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{"view"},
 					},
 				},
@@ -293,14 +295,14 @@ var _ = Describe("BindDefinition Webhook", func() {
 		})
 
 		It("should deny a BindDefinition roleBinding with refs but no namespace target", func() {
-			bd := &BindDefinition{
+			bd := &authorizationv1alpha1.BindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-cel-rb-no-target",
 				},
-				Spec: BindDefinitionSpec{
+				Spec: authorizationv1alpha1.BindDefinitionSpec{
 					TargetName: "test-cel-rb-no-target",
 					Subjects:   validSubjects,
-					RoleBindings: []NamespaceBinding{
+					RoleBindings: []authorizationv1alpha1.NamespaceBinding{
 						{RoleRefs: []string{"reader"}},
 					},
 				},
@@ -312,14 +314,14 @@ var _ = Describe("BindDefinition Webhook", func() {
 		})
 
 		It("should deny a BindDefinition roleBinding that references the same Role and ClusterRole name", func() {
-			bd := &BindDefinition{
+			bd := &authorizationv1alpha1.BindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-cel-rb-name-collision",
 				},
-				Spec: BindDefinitionSpec{
+				Spec: authorizationv1alpha1.BindDefinitionSpec{
 					TargetName: "test-cel-rb-name-collision",
 					Subjects:   validSubjects,
-					RoleBindings: []NamespaceBinding{
+					RoleBindings: []authorizationv1alpha1.NamespaceBinding{
 						{
 							Namespace:       "default",
 							ClusterRoleRefs: []string{"reader"},
@@ -335,14 +337,14 @@ var _ = Describe("BindDefinition Webhook", func() {
 		})
 
 		It("should deny RoleBinding name collisions across separate roleBinding entries", func() {
-			bd := &BindDefinition{
+			bd := &authorizationv1alpha1.BindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-bd-cross-entry-rb-name-collision",
 				},
-				Spec: BindDefinitionSpec{
+				Spec: authorizationv1alpha1.BindDefinitionSpec{
 					TargetName: "test-bd-cross-entry-rb-name-collision",
 					Subjects:   validSubjects,
-					RoleBindings: []NamespaceBinding{
+					RoleBindings: []authorizationv1alpha1.NamespaceBinding{
 						{
 							Namespace:       "default",
 							ClusterRoleRefs: []string{"reader"},
@@ -363,16 +365,16 @@ var _ = Describe("BindDefinition Webhook", func() {
 
 	Context("Subject Kind Validation", func() {
 		It("should reject a BindDefinition with unsupported subject Kind", func() {
-			bd := &BindDefinition{
+			bd := &authorizationv1alpha1.BindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-bad-subject-kind",
 				},
-				Spec: BindDefinitionSpec{
+				Spec: authorizationv1alpha1.BindDefinitionSpec{
 					TargetName: "test-bad-subject-kind",
 					Subjects: []rbacv1.Subject{
 						{Kind: "Pod", Name: "test-pod"},
 					},
-					ClusterRoleBindings: ClusterBinding{
+					ClusterRoleBindings: authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{"view"},
 					},
 				},
@@ -386,14 +388,14 @@ var _ = Describe("BindDefinition Webhook", func() {
 	Context("Update Immutability", func() {
 		It("should deny update that changes targetName", func() {
 			// Create a valid BindDefinition first
-			bd := &BindDefinition{
+			bd := &authorizationv1alpha1.BindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-immut-bd-target",
 				},
-				Spec: BindDefinitionSpec{
+				Spec: authorizationv1alpha1.BindDefinitionSpec{
 					TargetName: "test-immut-bd-target",
 					Subjects:   validSubjects,
-					ClusterRoleBindings: ClusterBinding{
+					ClusterRoleBindings: authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{"test-bd-admit-role"},
 					},
 				},
@@ -402,7 +404,7 @@ var _ = Describe("BindDefinition Webhook", func() {
 
 			// Attempt to change targetName — should be rejected
 			Eventually(func(g Gomega) {
-				fresh := &BindDefinition{}
+				fresh := &authorizationv1alpha1.BindDefinition{}
 				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(bd), fresh)).To(Succeed())
 				fresh.Spec.TargetName = "changed-target-name"
 				err := k8sClient.Update(ctx, fresh)
@@ -415,14 +417,14 @@ var _ = Describe("BindDefinition Webhook", func() {
 		})
 
 		It("should allow update that does not change targetName", func() {
-			bd := &BindDefinition{
+			bd := &authorizationv1alpha1.BindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-immut-bd-allowed",
 				},
-				Spec: BindDefinitionSpec{
+				Spec: authorizationv1alpha1.BindDefinitionSpec{
 					TargetName: "test-immut-bd-allowed",
 					Subjects:   validSubjects,
-					ClusterRoleBindings: ClusterBinding{
+					ClusterRoleBindings: authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{"test-bd-admit-role"},
 					},
 				},
@@ -431,7 +433,7 @@ var _ = Describe("BindDefinition Webhook", func() {
 
 			// Change subjects (allowed)
 			Eventually(func(g Gomega) {
-				fresh := &BindDefinition{}
+				fresh := &authorizationv1alpha1.BindDefinition{}
 				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(bd), fresh)).To(Succeed())
 				fresh.Spec.Subjects = []rbacv1.Subject{
 					{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: "new-user"},

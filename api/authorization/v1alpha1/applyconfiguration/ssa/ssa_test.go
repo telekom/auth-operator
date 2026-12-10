@@ -18,9 +18,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	libraryssa "github.com/telekom/t-caas-go-library/pkg/ssa"
+
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 	"github.com/telekom/auth-operator/api/authorization/v1alpha1/applyconfiguration/ssa"
-	pkgssa "github.com/telekom/auth-operator/pkg/ssa"
 )
 
 func TestSSA(t *testing.T) {
@@ -415,7 +416,7 @@ var _ = Describe("SSA Status Apply Functions", func() {
 			// Apply the same status — should be skipped.
 			result, err := ssa.PatchApplyRoleDefinitionStatus(context.Background(), c, rd)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(result).To(Equal(pkgssa.PatchApplyResultSkipped))
+			Expect(result).To(Equal(libraryssa.PatchApplyResultSkipped))
 		})
 
 		It("should apply when status has changed", func() {
@@ -448,7 +449,7 @@ var _ = Describe("SSA Status Apply Functions", func() {
 			rd.Status.RoleReconciled = true
 			result, err := ssa.PatchApplyRoleDefinitionStatus(context.Background(), c, rd)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(result).To(Equal(pkgssa.PatchApplyResultPatched))
+			Expect(result).To(Equal(libraryssa.PatchApplyResultPatched))
 		})
 	})
 
@@ -494,7 +495,7 @@ var _ = Describe("SSA Status Apply Functions", func() {
 
 			result, err := ssa.PatchApplyBindDefinitionStatus(context.Background(), c, bd)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(result).To(Equal(pkgssa.PatchApplyResultSkipped))
+			Expect(result).To(Equal(libraryssa.PatchApplyResultSkipped))
 		})
 
 		It("should apply when GeneratedServiceAccounts changed", func() {
@@ -531,7 +532,7 @@ var _ = Describe("SSA Status Apply Functions", func() {
 
 			result, err := ssa.PatchApplyBindDefinitionStatus(context.Background(), c, bd)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(result).To(Equal(pkgssa.PatchApplyResultPatched))
+			Expect(result).To(Equal(libraryssa.PatchApplyResultPatched))
 		})
 	})
 
@@ -569,7 +570,7 @@ var _ = Describe("SSA Status Apply Functions", func() {
 
 			result, err := ssa.PatchApplyWebhookAuthorizerStatus(context.Background(), c, wa)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(result).To(Equal(pkgssa.PatchApplyResultSkipped))
+			Expect(result).To(Equal(libraryssa.PatchApplyResultSkipped))
 		})
 	})
 })

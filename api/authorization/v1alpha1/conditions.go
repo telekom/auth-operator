@@ -4,16 +4,14 @@
 
 package v1alpha1
 
-import "github.com/telekom/auth-operator/pkg/conditions"
-
 // AuthZConditionType represents authorization-related condition types.
-type AuthZConditionType = conditions.ConditionType
+type AuthZConditionType string
 
 // AuthZConditionReason represents authorization-related condition reasons.
-type AuthZConditionReason = conditions.ConditionReason
+type AuthZConditionReason string
 
 // AuthZConditionMessage represents authorization-related condition messages.
-type AuthZConditionMessage = conditions.ConditionMessage
+type AuthZConditionMessage string
 
 // Ready condition reasons.
 const (

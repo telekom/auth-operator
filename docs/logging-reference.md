@@ -841,6 +841,94 @@ Runs in: `webhook`.
 |-------|---------|------|
 | error | `emergency namespace authorization failed` | `namespace` |
 
+### CRD validation webhooks
+
+Runs in: `webhook`.
+
+#### `internal/webhook/authorization/v1alpha1/binddefinition_webhook.go`
+
+| Level | Message | Keys |
+|-------|---------|------|
+| error | `failed to fetch clusterrole` | `clusterRoleName` |
+| error | `failed to fetch role` | `roleName`, `namespace` |
+| error | `failed to get namespace` | `namespace` |
+| error | `failed to list BindDefinitions` | `targetName` |
+| error | `failed to list RestrictedBindDefinitions` | `targetName` |
+| error | `failed to list namespaces` | `selector` |
+| error | `failed to validate role reference` | `name`, `namespace`, `roleName` |
+| V(0) | `clusterrole not found` | `name`, `clusterRoleName`, `policy` |
+| V(0) | `namespace not found, skipping role checks` | `name`, `namespace` |
+| V(0) | `role not found` | `name`, `roleName`, `namespace`, `policy` |
+| V(0) | `validation failed: duplicate targetName` | `name`, `targetName`, `conflictsWith` |
+| V(0) | `validation failed: invalid roleBindings` | `name`, `error` |
+| V(1) | `validating create` | `name` |
+| V(1) | `validating delete` | `name` |
+| V(1) | `validating update` | `name` |
+
+#### `internal/webhook/authorization/v1alpha1/default_policy_assignment_webhook.go`
+
+| Level | Message | Keys |
+|-------|---------|------|
+| error | `failed to evaluate selected policy assignment` | `selectedPolicy` |
+| error | `failed to resolve default policy assignments` | — |
+
+#### `internal/webhook/authorization/v1alpha1/rbacpolicy_webhook.go`
+
+| Level | Message | Keys |
+|-------|---------|------|
+| error | `failed to list RBACPolicies for defaultAssignment overlap validation` | — |
+| error | `failed to list RestrictedBindDefinitions` | — |
+| error | `failed to list RestrictedRoleDefinitions` | — |
+| V(1) | `validating create` | `name` |
+| V(1) | `validating delete` | `name` |
+| V(1) | `validating update` | `name` |
+
+#### `internal/webhook/authorization/v1alpha1/restrictedbinddefinition_webhook.go`
+
+| Level | Message | Keys |
+|-------|---------|------|
+| error | `failed to get RBACPolicy` | `policyRef` |
+| error | `failed to list BindDefinitions` | `targetName` |
+| error | `failed to list RestrictedBindDefinitions` | `targetName` |
+| error | `transient error fetching RBACPolicy` | `policyRef` |
+| error | `transient error listing BindDefinitions` | `targetName` |
+| error | `transient error listing RestrictedBindDefinitions` | `targetName` |
+| V(0) | `validation failed: duplicate targetName` | `name`, `targetName`, `conflictsWith` |
+| V(1) | `validating create` | `name` |
+| V(1) | `validating delete` | `name` |
+| V(1) | `validating update` | `name` |
+
+#### `internal/webhook/authorization/v1alpha1/restrictedroledefinition_webhook.go`
+
+| Level | Message | Keys |
+|-------|---------|------|
+| error | `failed to get RBACPolicy` | `policyRef` |
+| error | `failed to list RestrictedRoleDefinitions` | `targetName` |
+| error | `failed to list RoleDefinitions` | `targetName` |
+| V(0) | `validation failed: duplicate targetName` | `name`, `targetName`, `conflictsWith` |
+| V(1) | `validating create` | `name` |
+| V(1) | `validating delete` | `name` |
+| V(1) | `validating update` | `name` |
+
+#### `internal/webhook/authorization/v1alpha1/roledefinition_webhook.go`
+
+| Level | Message | Keys |
+|-------|---------|------|
+| error | `failed to list RestrictedRoleDefinitions` | `targetName` |
+| error | `failed to list RoleDefinitions` | `targetName` |
+| V(0) | `validation failed: duplicate targetName` | `name`, `targetName`, `conflictsWith` |
+| V(1) | `validating create` | `name` |
+| V(1) | `validating delete` | `name` |
+| V(1) | `validating update` | `name` |
+
+#### `internal/webhook/authorization/v1alpha1/webhookauthorizer_webhook.go`
+
+| Level | Message | Keys |
+|-------|---------|------|
+| V(1) | `validating create` | `name` |
+| V(1) | `validating delete` | `name` |
+| V(1) | `validating update` | `name` |
+
 ### Namespace admission webhooks
 
 Runs in: `webhook`.
@@ -936,94 +1024,6 @@ Runs in: `webhook`.
 | Level | Message | Keys |
 |-------|---------|------|
 | V(0) | `pod deletion guard decision` | `decision`, `allowed`, `reason`, `user`, `groups`, `verb`, `apiGroup`, `resource`, `namespace`, `name`, `node`, `targetNode`, `targetConfigMap`, `latency`, `error` |
-
-### CRD validation webhooks
-
-Runs in: `webhook`.
-
-#### `api/authorization/v1alpha1/binddefinition_webhook.go`
-
-| Level | Message | Keys |
-|-------|---------|------|
-| error | `failed to fetch clusterrole` | `clusterRoleName` |
-| error | `failed to fetch role` | `roleName`, `namespace` |
-| error | `failed to get namespace` | `namespace` |
-| error | `failed to list BindDefinitions` | `targetName` |
-| error | `failed to list RestrictedBindDefinitions` | `targetName` |
-| error | `failed to list namespaces` | `selector` |
-| error | `failed to validate role reference` | `name`, `namespace`, `roleName` |
-| V(0) | `clusterrole not found` | `name`, `clusterRoleName`, `policy` |
-| V(0) | `namespace not found, skipping role checks` | `name`, `namespace` |
-| V(0) | `role not found` | `name`, `roleName`, `namespace`, `policy` |
-| V(0) | `validation failed: duplicate targetName` | `name`, `targetName`, `conflictsWith` |
-| V(0) | `validation failed: invalid roleBindings` | `name`, `error` |
-| V(1) | `validating create` | `name` |
-| V(1) | `validating delete` | `name` |
-| V(1) | `validating update` | `name` |
-
-#### `api/authorization/v1alpha1/default_policy_assignment_webhook.go`
-
-| Level | Message | Keys |
-|-------|---------|------|
-| error | `failed to evaluate selected policy assignment` | `selectedPolicy` |
-| error | `failed to resolve default policy assignments` | — |
-
-#### `api/authorization/v1alpha1/rbacpolicy_webhook.go`
-
-| Level | Message | Keys |
-|-------|---------|------|
-| error | `failed to list RBACPolicies for defaultAssignment overlap validation` | — |
-| error | `failed to list RestrictedBindDefinitions` | — |
-| error | `failed to list RestrictedRoleDefinitions` | — |
-| V(1) | `validating create` | `name` |
-| V(1) | `validating delete` | `name` |
-| V(1) | `validating update` | `name` |
-
-#### `api/authorization/v1alpha1/restrictedbinddefinition_webhook.go`
-
-| Level | Message | Keys |
-|-------|---------|------|
-| error | `failed to get RBACPolicy` | `policyRef` |
-| error | `failed to list BindDefinitions` | `targetName` |
-| error | `failed to list RestrictedBindDefinitions` | `targetName` |
-| error | `transient error fetching RBACPolicy` | `policyRef` |
-| error | `transient error listing BindDefinitions` | `targetName` |
-| error | `transient error listing RestrictedBindDefinitions` | `targetName` |
-| V(0) | `validation failed: duplicate targetName` | `name`, `targetName`, `conflictsWith` |
-| V(1) | `validating create` | `name` |
-| V(1) | `validating delete` | `name` |
-| V(1) | `validating update` | `name` |
-
-#### `api/authorization/v1alpha1/restrictedroledefinition_webhook.go`
-
-| Level | Message | Keys |
-|-------|---------|------|
-| error | `failed to get RBACPolicy` | `policyRef` |
-| error | `failed to list RestrictedRoleDefinitions` | `targetName` |
-| error | `failed to list RoleDefinitions` | `targetName` |
-| V(0) | `validation failed: duplicate targetName` | `name`, `targetName`, `conflictsWith` |
-| V(1) | `validating create` | `name` |
-| V(1) | `validating delete` | `name` |
-| V(1) | `validating update` | `name` |
-
-#### `api/authorization/v1alpha1/roledefinition_webhook.go`
-
-| Level | Message | Keys |
-|-------|---------|------|
-| error | `failed to list RestrictedRoleDefinitions` | `targetName` |
-| error | `failed to list RoleDefinitions` | `targetName` |
-| V(0) | `validation failed: duplicate targetName` | `name`, `targetName`, `conflictsWith` |
-| V(1) | `validating create` | `name` |
-| V(1) | `validating delete` | `name` |
-| V(1) | `validating update` | `name` |
-
-#### `api/authorization/v1alpha1/webhookauthorizer_webhook.go`
-
-| Level | Message | Keys |
-|-------|---------|------|
-| V(1) | `validating create` | `name` |
-| V(1) | `validating delete` | `name` |
-| V(1) | `validating update` | `name` |
 
 ### API discovery
 

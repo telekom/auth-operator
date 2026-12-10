@@ -12,6 +12,8 @@ import (
 	authzv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 )
 
 // testResourceRules is a minimal, always-valid rule set so specs can focus on the
@@ -41,11 +43,11 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 		return fmt.Sprintf("%s-%d", prefix, nameCounter)
 	}
 
-	newRoleDefinition := func(name string, grant *ConstrainedImpersonationSpec) *RoleDefinition {
-		return &RoleDefinition{
+	newRoleDefinition := func(name string, grant *authorizationv1alpha1.ConstrainedImpersonationSpec) *authorizationv1alpha1.RoleDefinition {
+		return &authorizationv1alpha1.RoleDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: name},
-			Spec: RoleDefinitionSpec{
-				TargetRole:               DefinitionClusterRole,
+			Spec: authorizationv1alpha1.RoleDefinitionSpec{
+				TargetRole:               authorizationv1alpha1.DefinitionClusterRole,
 				TargetName:               name,
 				ScopeNamespaced:          false,
 				ConstrainedImpersonation: grant,
@@ -56,15 +58,15 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 	Context("RoleDefinition spec.constrainedImpersonation", func() {
 		It("accepts a user-info grant with identity and action rules", func() {
 			name := uniqueName("ci-user-info")
-			rd := newRoleDefinition(name, &ConstrainedImpersonationSpec{
-				Mode: ImpersonationModeUserInfo,
-				Identities: []ImpersonationIdentityRule{
-					{Resource: ImpersonationResourceUsers, Names: []string{"jane.doe@example.com"}},
-					{Resource: ImpersonationResourceGroups, Names: []string{"tenant-a"}},
-					{Resource: ImpersonationResourceUIDs, Names: []string{"uid-1234"}},
-					{Resource: ImpersonationResourceUserExtras, ExtraKey: "example.com/scopes", Names: []string{"read"}},
+			rd := newRoleDefinition(name, &authorizationv1alpha1.ConstrainedImpersonationSpec{
+				Mode: authorizationv1alpha1.ImpersonationModeUserInfo,
+				Identities: []authorizationv1alpha1.ImpersonationIdentityRule{
+					{Resource: authorizationv1alpha1.ImpersonationResourceUsers, Names: []string{"jane.doe@example.com"}},
+					{Resource: authorizationv1alpha1.ImpersonationResourceGroups, Names: []string{"tenant-a"}},
+					{Resource: authorizationv1alpha1.ImpersonationResourceUIDs, Names: []string{"uid-1234"}},
+					{Resource: authorizationv1alpha1.ImpersonationResourceUserExtras, ExtraKey: "example.com/scopes", Names: []string{"read"}},
 				},
-				Actions: []ImpersonationActionRule{
+				Actions: []authorizationv1alpha1.ImpersonationActionRule{
 					{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"list", "watch"}},
 				},
 			})
@@ -74,10 +76,10 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 
 		It("accepts an associated-node grant with no names", func() {
 			name := uniqueName("ci-assoc-node")
-			rd := newRoleDefinition(name, &ConstrainedImpersonationSpec{
-				Mode:       ImpersonationModeAssociatedNode,
-				Identities: []ImpersonationIdentityRule{{Resource: ImpersonationResourceNodes}},
-				Actions: []ImpersonationActionRule{
+			rd := newRoleDefinition(name, &authorizationv1alpha1.ConstrainedImpersonationSpec{
+				Mode:       authorizationv1alpha1.ImpersonationModeAssociatedNode,
+				Identities: []authorizationv1alpha1.ImpersonationIdentityRule{{Resource: authorizationv1alpha1.ImpersonationResourceNodes}},
+				Actions: []authorizationv1alpha1.ImpersonationActionRule{
 					{APIGroups: []string{""}, Resources: []string{"nodes/status"}, Verbs: []string{"patch"}},
 				},
 			})
@@ -87,10 +89,10 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 
 		It("accepts a serviceaccount grant", func() {
 			name := uniqueName("ci-sa")
-			rd := newRoleDefinition(name, &ConstrainedImpersonationSpec{
-				Mode:       ImpersonationModeServiceAccount,
-				Identities: []ImpersonationIdentityRule{{Resource: ImpersonationResourceServiceAccounts, Names: []string{"applier"}}},
-				Actions: []ImpersonationActionRule{
+			rd := newRoleDefinition(name, &authorizationv1alpha1.ConstrainedImpersonationSpec{
+				Mode:       authorizationv1alpha1.ImpersonationModeServiceAccount,
+				Identities: []authorizationv1alpha1.ImpersonationIdentityRule{{Resource: authorizationv1alpha1.ImpersonationResourceServiceAccounts, Names: []string{"applier"}}},
+				Actions: []authorizationv1alpha1.ImpersonationActionRule{
 					{APIGroups: []string{""}, Resources: []string{"configmaps"}, Verbs: []string{"get"}},
 				},
 			})
@@ -99,9 +101,9 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 		})
 
 		It("rejects an unknown mode via the enum in the CRD schema", func() {
-			rd := newRoleDefinition(uniqueName("ci-bad-mode"), &ConstrainedImpersonationSpec{
+			rd := newRoleDefinition(uniqueName("ci-bad-mode"), &authorizationv1alpha1.ConstrainedImpersonationSpec{
 				Mode:       "definitely-not-a-mode",
-				Identities: []ImpersonationIdentityRule{{Resource: ImpersonationResourceUsers, Names: []string{"jane"}}},
+				Identities: []authorizationv1alpha1.ImpersonationIdentityRule{{Resource: authorizationv1alpha1.ImpersonationResourceUsers, Names: []string{"jane"}}},
 			})
 			err := k8sClient.Create(ctx, rd)
 			Expect(err).To(HaveOccurred())
@@ -109,24 +111,24 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 		})
 
 		It("rejects an unknown identity resource via the enum in the CRD schema", func() {
-			rd := newRoleDefinition(uniqueName("ci-bad-resource"), &ConstrainedImpersonationSpec{
-				Mode:       ImpersonationModeUserInfo,
-				Identities: []ImpersonationIdentityRule{{Resource: "secrets", Names: []string{"jane"}}},
+			rd := newRoleDefinition(uniqueName("ci-bad-resource"), &authorizationv1alpha1.ConstrainedImpersonationSpec{
+				Mode:       authorizationv1alpha1.ImpersonationModeUserInfo,
+				Identities: []authorizationv1alpha1.ImpersonationIdentityRule{{Resource: "secrets", Names: []string{"jane"}}},
 			})
 			Expect(k8sClient.Create(ctx, rd)).NotTo(Succeed())
 		})
 
 		It("rejects an empty identities list via MinItems", func() {
-			rd := newRoleDefinition(uniqueName("ci-no-identities"), &ConstrainedImpersonationSpec{
-				Mode: ImpersonationModeUserInfo,
+			rd := newRoleDefinition(uniqueName("ci-no-identities"), &authorizationv1alpha1.ConstrainedImpersonationSpec{
+				Mode: authorizationv1alpha1.ImpersonationModeUserInfo,
 			})
 			Expect(k8sClient.Create(ctx, rd)).NotTo(Succeed())
 		})
 
 		It("rejects a system:masters group grant", func() {
-			rd := newRoleDefinition(uniqueName("ci-masters"), &ConstrainedImpersonationSpec{
-				Mode:       ImpersonationModeUserInfo,
-				Identities: []ImpersonationIdentityRule{{Resource: ImpersonationResourceGroups, Names: []string{SystemMastersGroup}}},
+			rd := newRoleDefinition(uniqueName("ci-masters"), &authorizationv1alpha1.ConstrainedImpersonationSpec{
+				Mode:       authorizationv1alpha1.ImpersonationModeUserInfo,
+				Identities: []authorizationv1alpha1.ImpersonationIdentityRule{{Resource: authorizationv1alpha1.ImpersonationResourceGroups, Names: []string{authorizationv1alpha1.SystemMastersGroup}}},
 			})
 			err := k8sClient.Create(ctx, rd)
 			Expect(err).To(HaveOccurred())
@@ -134,9 +136,9 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 		})
 
 		It("rejects names on an associated-node grant", func() {
-			rd := newRoleDefinition(uniqueName("ci-assoc-names"), &ConstrainedImpersonationSpec{
-				Mode:       ImpersonationModeAssociatedNode,
-				Identities: []ImpersonationIdentityRule{{Resource: ImpersonationResourceNodes, Names: []string{"worker-1"}}},
+			rd := newRoleDefinition(uniqueName("ci-assoc-names"), &authorizationv1alpha1.ConstrainedImpersonationSpec{
+				Mode:       authorizationv1alpha1.ImpersonationModeAssociatedNode,
+				Identities: []authorizationv1alpha1.ImpersonationIdentityRule{{Resource: authorizationv1alpha1.ImpersonationResourceNodes, Names: []string{"worker-1"}}},
 			})
 			err := k8sClient.Create(ctx, rd)
 			Expect(err).To(HaveOccurred())
@@ -144,25 +146,25 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 		})
 
 		It("rejects the nodes identity resource in user-info mode", func() {
-			rd := newRoleDefinition(uniqueName("ci-userinfo-nodes"), &ConstrainedImpersonationSpec{
-				Mode:       ImpersonationModeUserInfo,
-				Identities: []ImpersonationIdentityRule{{Resource: ImpersonationResourceNodes, Names: []string{"worker-1"}}},
+			rd := newRoleDefinition(uniqueName("ci-userinfo-nodes"), &authorizationv1alpha1.ConstrainedImpersonationSpec{
+				Mode:       authorizationv1alpha1.ImpersonationModeUserInfo,
+				Identities: []authorizationv1alpha1.ImpersonationIdentityRule{{Resource: authorizationv1alpha1.ImpersonationResourceNodes, Names: []string{"worker-1"}}},
 			})
 			Expect(k8sClient.Create(ctx, rd)).NotTo(Succeed())
 		})
 
 		It("rejects the serviceaccounts identity resource in user-info mode", func() {
-			rd := newRoleDefinition(uniqueName("ci-userinfo-sa"), &ConstrainedImpersonationSpec{
-				Mode:       ImpersonationModeUserInfo,
-				Identities: []ImpersonationIdentityRule{{Resource: ImpersonationResourceServiceAccounts, Names: []string{"applier"}}},
+			rd := newRoleDefinition(uniqueName("ci-userinfo-sa"), &authorizationv1alpha1.ConstrainedImpersonationSpec{
+				Mode:       authorizationv1alpha1.ImpersonationModeUserInfo,
+				Identities: []authorizationv1alpha1.ImpersonationIdentityRule{{Resource: authorizationv1alpha1.ImpersonationResourceServiceAccounts, Names: []string{"applier"}}},
 			})
 			Expect(k8sClient.Create(ctx, rd)).NotTo(Succeed())
 		})
 
 		It("rejects a userextras rule with no extraKey", func() {
-			rd := newRoleDefinition(uniqueName("ci-no-extrakey"), &ConstrainedImpersonationSpec{
-				Mode:       ImpersonationModeUserInfo,
-				Identities: []ImpersonationIdentityRule{{Resource: ImpersonationResourceUserExtras, Names: []string{"read"}}},
+			rd := newRoleDefinition(uniqueName("ci-no-extrakey"), &authorizationv1alpha1.ConstrainedImpersonationSpec{
+				Mode:       authorizationv1alpha1.ImpersonationModeUserInfo,
+				Identities: []authorizationv1alpha1.ImpersonationIdentityRule{{Resource: authorizationv1alpha1.ImpersonationResourceUserExtras, Names: []string{"read"}}},
 			})
 			err := k8sClient.Create(ctx, rd)
 			Expect(err).To(HaveOccurred())
@@ -170,10 +172,10 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 		})
 
 		It("rejects an extraKey on a non-userextras rule", func() {
-			rd := newRoleDefinition(uniqueName("ci-stray-extrakey"), &ConstrainedImpersonationSpec{
-				Mode: ImpersonationModeUserInfo,
-				Identities: []ImpersonationIdentityRule{
-					{Resource: ImpersonationResourceUsers, ExtraKey: "example.com/x", Names: []string{"jane"}},
+			rd := newRoleDefinition(uniqueName("ci-stray-extrakey"), &authorizationv1alpha1.ConstrainedImpersonationSpec{
+				Mode: authorizationv1alpha1.ImpersonationModeUserInfo,
+				Identities: []authorizationv1alpha1.ImpersonationIdentityRule{
+					{Resource: authorizationv1alpha1.ImpersonationResourceUsers, ExtraKey: "example.com/x", Names: []string{"jane"}},
 				},
 			})
 			err := k8sClient.Create(ctx, rd)
@@ -182,10 +184,10 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 		})
 
 		It("rejects a pre-encoded action verb", func() {
-			rd := newRoleDefinition(uniqueName("ci-preencoded"), &ConstrainedImpersonationSpec{
-				Mode:       ImpersonationModeUserInfo,
-				Identities: []ImpersonationIdentityRule{{Resource: ImpersonationResourceUsers, Names: []string{"jane"}}},
-				Actions: []ImpersonationActionRule{
+			rd := newRoleDefinition(uniqueName("ci-preencoded"), &authorizationv1alpha1.ConstrainedImpersonationSpec{
+				Mode:       authorizationv1alpha1.ImpersonationModeUserInfo,
+				Identities: []authorizationv1alpha1.ImpersonationIdentityRule{{Resource: authorizationv1alpha1.ImpersonationResourceUsers, Names: []string{"jane"}}},
+				Actions: []authorizationv1alpha1.ImpersonationActionRule{
 					{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"impersonate-on:user-info:list"}},
 				},
 			})
@@ -194,10 +196,10 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 		})
 
 		It("rejects a wildcard action verb", func() {
-			rd := newRoleDefinition(uniqueName("ci-wildcard-verb"), &ConstrainedImpersonationSpec{
-				Mode:       ImpersonationModeUserInfo,
-				Identities: []ImpersonationIdentityRule{{Resource: ImpersonationResourceUsers, Names: []string{"jane"}}},
-				Actions: []ImpersonationActionRule{
+			rd := newRoleDefinition(uniqueName("ci-wildcard-verb"), &authorizationv1alpha1.ConstrainedImpersonationSpec{
+				Mode:       authorizationv1alpha1.ImpersonationModeUserInfo,
+				Identities: []authorizationv1alpha1.ImpersonationIdentityRule{{Resource: authorizationv1alpha1.ImpersonationResourceUsers, Names: []string{"jane"}}},
+				Actions: []authorizationv1alpha1.ImpersonationActionRule{
 					{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"*"}},
 				},
 			})
@@ -206,16 +208,16 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 
 		It("rejects a cluster-scoped identity resource on a namespaced Role", func() {
 			name := uniqueName("ci-namespaced")
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{Name: name},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionNamespacedRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
 					TargetName:      name,
 					TargetNamespace: "default",
 					ScopeNamespaced: true,
-					ConstrainedImpersonation: &ConstrainedImpersonationSpec{
-						Mode:       ImpersonationModeUserInfo,
-						Identities: []ImpersonationIdentityRule{{Resource: ImpersonationResourceUsers, Names: []string{"jane"}}},
+					ConstrainedImpersonation: &authorizationv1alpha1.ConstrainedImpersonationSpec{
+						Mode:       authorizationv1alpha1.ImpersonationModeUserInfo,
+						Identities: []authorizationv1alpha1.ImpersonationIdentityRule{{Resource: authorizationv1alpha1.ImpersonationResourceUsers, Names: []string{"jane"}}},
 					},
 				},
 			}
@@ -226,17 +228,17 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 
 		It("accepts a serviceaccounts identity resource on a namespaced Role", func() {
 			name := uniqueName("ci-namespaced-sa")
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{Name: name},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionNamespacedRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
 					TargetName:      name,
 					TargetNamespace: "default",
 					ScopeNamespaced: true,
-					ConstrainedImpersonation: &ConstrainedImpersonationSpec{
-						Mode:       ImpersonationModeServiceAccount,
-						Identities: []ImpersonationIdentityRule{{Resource: ImpersonationResourceServiceAccounts, Names: []string{"applier"}}},
-						Actions: []ImpersonationActionRule{
+					ConstrainedImpersonation: &authorizationv1alpha1.ConstrainedImpersonationSpec{
+						Mode:       authorizationv1alpha1.ImpersonationModeServiceAccount,
+						Identities: []authorizationv1alpha1.ImpersonationIdentityRule{{Resource: authorizationv1alpha1.ImpersonationResourceServiceAccounts, Names: []string{"applier"}}},
+						Actions: []authorizationv1alpha1.ImpersonationActionRule{
 							{APIGroups: []string{""}, Resources: []string{"configmaps"}, Verbs: []string{"get"}},
 						},
 					},
@@ -253,7 +255,7 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 			rd := newRoleDefinition(name, nil)
 			Expect(k8sClient.Create(ctx, rd)).To(Succeed())
 
-			fetched := &RoleDefinition{}
+			fetched := &authorizationv1alpha1.RoleDefinition{}
 			Expect(k8sClient.Get(ctx, clientObjectKey(name), fetched)).To(Succeed())
 			Expect(fetched.Spec.ConstrainedImpersonation).To(BeNil())
 			Expect(k8sClient.Delete(ctx, rd)).To(Succeed())
@@ -265,10 +267,10 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 			// Blocker #1: the historical pattern ^([a-z]+|\\*)$ rejected colon-bearing
 			// verbs. Restricting them must now be expressible.
 			name := uniqueName("ci-restricted-verbs")
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{Name: name},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      name,
 					ScopeNamespaced: false,
 					RestrictedVerbs: []string{
@@ -290,10 +292,10 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 			// The pattern was widened precisely, not opened up: an unknown mode or a
 			// non-impersonation colon verb must still be rejected.
 			name := uniqueName("ci-bad-verb")
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{Name: name},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      name,
 					ScopeNamespaced: false,
 					RestrictedVerbs: []string{"escalate:everything"},
@@ -304,10 +306,10 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 
 		It("still rejects an unknown impersonation mode in restrictedVerbs", func() {
 			name := uniqueName("ci-bad-mode-verb")
-			rd := &RoleDefinition{
+			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{Name: name},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      name,
 					ScopeNamespaced: false,
 					RestrictedVerbs: []string{"impersonate:god-mode"},
@@ -318,11 +320,11 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 	})
 
 	Context("RBACPolicy spec.impersonation", func() {
-		newPolicy := func(name string, ic *ImpersonationConfig) *RBACPolicy {
-			return &RBACPolicy{
+		newPolicy := func(name string, ic *authorizationv1alpha1.ImpersonationConfig) *authorizationv1alpha1.RBACPolicy {
+			return &authorizationv1alpha1.RBACPolicy{
 				ObjectMeta: metav1.ObjectMeta{Name: name},
-				Spec: RBACPolicySpec{
-					AppliesTo:     PolicyScope{Namespaces: []string{"*"}},
+				Spec: authorizationv1alpha1.RBACPolicySpec{
+					AppliesTo:     authorizationv1alpha1.PolicyScope{Namespaces: []string{"*"}},
 					Impersonation: ic,
 				},
 			}
@@ -330,9 +332,9 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 
 		It("accepts a ServiceAccount apply identity (existing behaviour)", func() {
 			name := uniqueName("pol-sa")
-			policy := newPolicy(name, &ImpersonationConfig{
+			policy := newPolicy(name, &authorizationv1alpha1.ImpersonationConfig{
 				Enabled:           true,
-				ServiceAccountRef: &SARef{Namespace: "team-a", Name: "applier"},
+				ServiceAccountRef: &authorizationv1alpha1.SARef{Namespace: "team-a", Name: "applier"},
 			})
 			Expect(k8sClient.Create(ctx, policy)).To(Succeed())
 			Expect(k8sClient.Delete(ctx, policy)).To(Succeed())
@@ -340,22 +342,22 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 
 		It("accepts a full user-info apply identity", func() {
 			name := uniqueName("pol-userinfo")
-			policy := newPolicy(name, &ImpersonationConfig{
+			policy := newPolicy(name, &authorizationv1alpha1.ImpersonationConfig{
 				Enabled:  true,
 				UserName: "jane@example.com",
 				UID:      "uid-1",
 				Groups:   []string{"dev"},
-				Extra:    []ImpersonationExtra{{Key: "example.com/scopes", Values: []string{"write"}}},
-				Mode:     ImpersonationModeUserInfo,
+				Extra:    []authorizationv1alpha1.ImpersonationExtra{{Key: "example.com/scopes", Values: []string{"write"}}},
+				Mode:     authorizationv1alpha1.ImpersonationModeUserInfo,
 			})
 			Expect(k8sClient.Create(ctx, policy)).To(Succeed())
 			Expect(k8sClient.Delete(ctx, policy)).To(Succeed())
 		})
 
 		It("rejects mixing serviceAccountRef with uid (the header-mixing trap)", func() {
-			policy := newPolicy(uniqueName("pol-trap-uid"), &ImpersonationConfig{
+			policy := newPolicy(uniqueName("pol-trap-uid"), &authorizationv1alpha1.ImpersonationConfig{
 				Enabled:           true,
-				ServiceAccountRef: &SARef{Namespace: "team-a", Name: "applier"},
+				ServiceAccountRef: &authorizationv1alpha1.SARef{Namespace: "team-a", Name: "applier"},
 				UID:               "uid-1",
 			})
 			err := k8sClient.Create(ctx, policy)
@@ -381,10 +383,10 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 		// (spec.impersonation), whereas the Go webhook reports Forbidden on the
 		// offending child path (spec.impersonation.uid / .groups / .extra).
 		DescribeTable("enforces the header-mixing trap via the CEL rule on the generated CRD schema",
-			func(childField string, mutate func(*ImpersonationConfig)) {
-				ic := &ImpersonationConfig{
+			func(childField string, mutate func(*authorizationv1alpha1.ImpersonationConfig)) {
+				ic := &authorizationv1alpha1.ImpersonationConfig{
 					Enabled:           true,
-					ServiceAccountRef: &SARef{Namespace: "team-a", Name: "applier"},
+					ServiceAccountRef: &authorizationv1alpha1.SARef{Namespace: "team-a", Name: "applier"},
 				}
 				mutate(ic)
 				err := k8sClient.Create(ctx, newPolicy(uniqueName("pol-cel-trap"), ic))
@@ -396,10 +398,10 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 						"a Forbidden error on spec.impersonation.%s means only the Go webhook rejected it",
 					childField)
 			},
-			Entry("uid", "uid", func(ic *ImpersonationConfig) { ic.UID = "uid-1" }),
-			Entry("groups", "groups", func(ic *ImpersonationConfig) { ic.Groups = []string{"dev"} }),
-			Entry("extra", "extra", func(ic *ImpersonationConfig) {
-				ic.Extra = []ImpersonationExtra{{Key: "example.com/a", Values: []string{"1"}}}
+			Entry("uid", "uid", func(ic *authorizationv1alpha1.ImpersonationConfig) { ic.UID = "uid-1" }),
+			Entry("groups", "groups", func(ic *authorizationv1alpha1.ImpersonationConfig) { ic.Groups = []string{"dev"} }),
+			Entry("extra", "extra", func(ic *authorizationv1alpha1.ImpersonationConfig) {
+				ic.Extra = []authorizationv1alpha1.ImpersonationExtra{{Key: "example.com/a", Values: []string{"1"}}}
 			}),
 		)
 
@@ -407,37 +409,37 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 		// conflicting fields must be accepted, so the CEL rule cannot regress into
 		// rejecting everything.
 		It("admits a serviceAccountRef with no uid, groups or extra (CEL positive case)", func() {
-			policy := newPolicy(uniqueName("pol-cel-ok"), &ImpersonationConfig{
+			policy := newPolicy(uniqueName("pol-cel-ok"), &authorizationv1alpha1.ImpersonationConfig{
 				Enabled:           true,
-				ServiceAccountRef: &SARef{Namespace: "team-a", Name: "applier"},
+				ServiceAccountRef: &authorizationv1alpha1.SARef{Namespace: "team-a", Name: "applier"},
 			})
 			Expect(k8sClient.Create(ctx, policy)).To(Succeed())
 			Expect(k8sClient.Delete(ctx, policy)).To(Succeed())
 		})
 
 		It("rejects mixing serviceAccountRef with groups", func() {
-			policy := newPolicy(uniqueName("pol-trap-groups"), &ImpersonationConfig{
+			policy := newPolicy(uniqueName("pol-trap-groups"), &authorizationv1alpha1.ImpersonationConfig{
 				Enabled:           true,
-				ServiceAccountRef: &SARef{Namespace: "team-a", Name: "applier"},
+				ServiceAccountRef: &authorizationv1alpha1.SARef{Namespace: "team-a", Name: "applier"},
 				Groups:            []string{"dev"},
 			})
 			Expect(k8sClient.Create(ctx, policy)).NotTo(Succeed())
 		})
 
 		It("rejects mixing serviceAccountRef with extra", func() {
-			policy := newPolicy(uniqueName("pol-trap-extra"), &ImpersonationConfig{
+			policy := newPolicy(uniqueName("pol-trap-extra"), &authorizationv1alpha1.ImpersonationConfig{
 				Enabled:           true,
-				ServiceAccountRef: &SARef{Namespace: "team-a", Name: "applier"},
-				Extra:             []ImpersonationExtra{{Key: "example.com/a", Values: []string{"1"}}},
+				ServiceAccountRef: &authorizationv1alpha1.SARef{Namespace: "team-a", Name: "applier"},
+				Extra:             []authorizationv1alpha1.ImpersonationExtra{{Key: "example.com/a", Values: []string{"1"}}},
 			})
 			Expect(k8sClient.Create(ctx, policy)).NotTo(Succeed())
 		})
 
 		It("rejects a system:masters group", func() {
-			policy := newPolicy(uniqueName("pol-masters"), &ImpersonationConfig{
+			policy := newPolicy(uniqueName("pol-masters"), &authorizationv1alpha1.ImpersonationConfig{
 				Enabled:  true,
 				UserName: "jane",
-				Groups:   []string{SystemMastersGroup},
+				Groups:   []string{authorizationv1alpha1.SystemMastersGroup},
 			})
 			err := k8sClient.Create(ctx, policy)
 			Expect(err).To(HaveOccurred())
@@ -445,10 +447,10 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 		})
 
 		It("rejects a declared mode that the identity does not select", func() {
-			policy := newPolicy(uniqueName("pol-mode-mismatch"), &ImpersonationConfig{
+			policy := newPolicy(uniqueName("pol-mode-mismatch"), &authorizationv1alpha1.ImpersonationConfig{
 				Enabled:           true,
-				ServiceAccountRef: &SARef{Namespace: "team-a", Name: "applier"},
-				Mode:              ImpersonationModeUserInfo,
+				ServiceAccountRef: &authorizationv1alpha1.SARef{Namespace: "team-a", Name: "applier"},
+				Mode:              authorizationv1alpha1.ImpersonationModeUserInfo,
 			})
 			err := k8sClient.Create(ctx, policy)
 			Expect(err).To(HaveOccurred())
@@ -459,17 +461,17 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 	Context("RBACPolicy spec.roleLimits.constrainedImpersonation", func() {
 		It("accepts a full limits block", func() {
 			name := uniqueName("pol-ci-limits")
-			policy := &RBACPolicy{
+			policy := &authorizationv1alpha1.RBACPolicy{
 				ObjectMeta: metav1.ObjectMeta{Name: name},
-				Spec: RBACPolicySpec{
-					AppliesTo: PolicyScope{Namespaces: []string{"*"}},
-					RoleLimits: &RoleLimits{
+				Spec: authorizationv1alpha1.RBACPolicySpec{
+					AppliesTo: authorizationv1alpha1.PolicyScope{Namespaces: []string{"*"}},
+					RoleLimits: &authorizationv1alpha1.RoleLimits{
 						AllowClusterRoles: true,
 						ForbiddenVerbs:    []string{"impersonate:arbitrary-node"},
-						ConstrainedImpersonation: &ConstrainedImpersonationLimits{
+						ConstrainedImpersonation: &authorizationv1alpha1.ConstrainedImpersonationLimits{
 							Allowed:                  true,
-							AllowedModes:             []ImpersonationMode{ImpersonationModeUserInfo},
-							AllowedIdentityResources: []ImpersonationIdentityResource{ImpersonationResourceUsers},
+							AllowedModes:             []authorizationv1alpha1.ImpersonationMode{authorizationv1alpha1.ImpersonationModeUserInfo},
+							AllowedIdentityResources: []authorizationv1alpha1.ImpersonationIdentityResource{authorizationv1alpha1.ImpersonationResourceUsers},
 							ForbiddenActionVerbs:     []string{"delete"},
 							ForbidLegacyFallback:     true,
 						},
@@ -481,14 +483,14 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 		})
 
 		It("rejects an unknown allowed mode", func() {
-			policy := &RBACPolicy{
+			policy := &authorizationv1alpha1.RBACPolicy{
 				ObjectMeta: metav1.ObjectMeta{Name: uniqueName("pol-ci-bad-mode")},
-				Spec: RBACPolicySpec{
-					AppliesTo: PolicyScope{Namespaces: []string{"*"}},
-					RoleLimits: &RoleLimits{
-						ConstrainedImpersonation: &ConstrainedImpersonationLimits{
+				Spec: authorizationv1alpha1.RBACPolicySpec{
+					AppliesTo: authorizationv1alpha1.PolicyScope{Namespaces: []string{"*"}},
+					RoleLimits: &authorizationv1alpha1.RoleLimits{
+						ConstrainedImpersonation: &authorizationv1alpha1.ConstrainedImpersonationLimits{
 							Allowed:      true,
-							AllowedModes: []ImpersonationMode{"bogus"},
+							AllowedModes: []authorizationv1alpha1.ImpersonationMode{"bogus"},
 						},
 					},
 				},
@@ -500,14 +502,14 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 	Context("WebhookAuthorizer principal uid and extra matchers", func() {
 		It("accepts uid and extra matchers and the impersonation verb policy", func() {
 			name := uniqueName("wa-ci")
-			wa := &WebhookAuthorizer{
+			wa := &authorizationv1alpha1.WebhookAuthorizer{
 				ObjectMeta: metav1.ObjectMeta{Name: name},
-				Spec: WebhookAuthorizerSpec{
-					ImpersonationVerbPolicy: ImpersonationVerbPolicyRequireExplicitVerb,
-					AllowedPrincipals: []Principal{{
+				Spec: authorizationv1alpha1.WebhookAuthorizerSpec{
+					ImpersonationVerbPolicy: authorizationv1alpha1.ImpersonationVerbPolicyRequireExplicitVerb,
+					AllowedPrincipals: []authorizationv1alpha1.Principal{{
 						User: "system:serviceaccount:kube-system:node-agent",
 						UID:  "uid-1",
-						Extra: []PrincipalExtraMatch{
+						Extra: []authorizationv1alpha1.PrincipalExtraMatch{
 							{Key: "authentication.kubernetes.io/node-name", Values: []string{"worker-1"}},
 						},
 					}},
@@ -520,10 +522,10 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 
 		It("accepts a uid-only principal", func() {
 			name := uniqueName("wa-uid-only")
-			wa := &WebhookAuthorizer{
+			wa := &authorizationv1alpha1.WebhookAuthorizer{
 				ObjectMeta: metav1.ObjectMeta{Name: name},
-				Spec: WebhookAuthorizerSpec{
-					AllowedPrincipals: []Principal{{UID: "uid-42"}},
+				Spec: authorizationv1alpha1.WebhookAuthorizerSpec{
+					AllowedPrincipals: []authorizationv1alpha1.Principal{{UID: "uid-42"}},
 					ResourceRules:     testResourceRules(),
 				},
 			}
@@ -533,11 +535,11 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 
 		It("accepts an extra-only principal", func() {
 			name := uniqueName("wa-extra-only")
-			wa := &WebhookAuthorizer{
+			wa := &authorizationv1alpha1.WebhookAuthorizer{
 				ObjectMeta: metav1.ObjectMeta{Name: name},
-				Spec: WebhookAuthorizerSpec{
-					AllowedPrincipals: []Principal{{
-						Extra: []PrincipalExtraMatch{{Key: "example.com/tier", Values: []string{"platform"}}},
+				Spec: authorizationv1alpha1.WebhookAuthorizerSpec{
+					AllowedPrincipals: []authorizationv1alpha1.Principal{{
+						Extra: []authorizationv1alpha1.PrincipalExtraMatch{{Key: "example.com/tier", Values: []string{"platform"}}},
 					}},
 					ResourceRules: testResourceRules(),
 				},
@@ -547,10 +549,10 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 		})
 
 		It("rejects a principal with no matchers at all", func() {
-			wa := &WebhookAuthorizer{
+			wa := &authorizationv1alpha1.WebhookAuthorizer{
 				ObjectMeta: metav1.ObjectMeta{Name: uniqueName("wa-empty-principal")},
-				Spec: WebhookAuthorizerSpec{
-					AllowedPrincipals: []Principal{{}},
+				Spec: authorizationv1alpha1.WebhookAuthorizerSpec{
+					AllowedPrincipals: []authorizationv1alpha1.Principal{{}},
 					ResourceRules:     testResourceRules(),
 				},
 			}
@@ -558,11 +560,11 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 		})
 
 		It("rejects an unknown impersonationVerbPolicy", func() {
-			wa := &WebhookAuthorizer{
+			wa := &authorizationv1alpha1.WebhookAuthorizer{
 				ObjectMeta: metav1.ObjectMeta{Name: uniqueName("wa-bad-policy")},
-				Spec: WebhookAuthorizerSpec{
+				Spec: authorizationv1alpha1.WebhookAuthorizerSpec{
 					ImpersonationVerbPolicy: "Maybe",
-					AllowedPrincipals:       []Principal{{User: "jane"}},
+					AllowedPrincipals:       []authorizationv1alpha1.Principal{{User: "jane"}},
 					ResourceRules:           testResourceRules(),
 				},
 			}
@@ -573,18 +575,18 @@ var _ = Describe("Constrained impersonation CRD schema and admission", func() {
 			// The fail-safe default must come from the CRD so operators do not have to
 			// opt into the hardening explicitly.
 			name := uniqueName("wa-default-policy")
-			wa := &WebhookAuthorizer{
+			wa := &authorizationv1alpha1.WebhookAuthorizer{
 				ObjectMeta: metav1.ObjectMeta{Name: name},
-				Spec: WebhookAuthorizerSpec{
-					AllowedPrincipals: []Principal{{User: "jane"}},
+				Spec: authorizationv1alpha1.WebhookAuthorizerSpec{
+					AllowedPrincipals: []authorizationv1alpha1.Principal{{User: "jane"}},
 					ResourceRules:     testResourceRules(),
 				},
 			}
 			Expect(k8sClient.Create(ctx, wa)).To(Succeed())
 
-			fetched := &WebhookAuthorizer{}
+			fetched := &authorizationv1alpha1.WebhookAuthorizer{}
 			Expect(k8sClient.Get(ctx, clientObjectKey(name), fetched)).To(Succeed())
-			Expect(fetched.Spec.ImpersonationVerbPolicy).To(Equal(ImpersonationVerbPolicyRequireExplicitVerb))
+			Expect(fetched.Spec.ImpersonationVerbPolicy).To(Equal(authorizationv1alpha1.ImpersonationVerbPolicyRequireExplicitVerb))
 			Expect(k8sClient.Delete(ctx, wa)).To(Succeed())
 		})
 	})

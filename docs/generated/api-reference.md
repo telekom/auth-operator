@@ -89,8 +89,6 @@ _Appears in:_
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#condition-v1-meta) array_ | Conditions defines current service state of the Bind definition. All conditions should evaluate to true to signify successful reconciliation. |  | Optional: \{\} <br /> |
 
 
-
-
 #### BindingLimits
 
 
@@ -579,8 +577,6 @@ _Appears in:_
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#condition-v1-meta) array_ | Conditions defines current service state of the RBACPolicy. |  | Optional: \{\} <br /> |
 
 
-
-
 #### ResourceVerbRule
 
 
@@ -686,8 +682,6 @@ _Appears in:_
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#condition-v1-meta) array_ | Conditions defines current service state. |  | Optional: \{\} <br /> |
 
 
-
-
 #### RestrictedRoleDefinition
 
 
@@ -750,8 +744,6 @@ _Appears in:_
 | `roleReconciled` _boolean_ | RoleReconciled indicates whether the target role has been successfully reconciled. |  | Optional: \{\} <br /> |
 | `policyViolations` _string array_ | PolicyViolations lists policy violations detected during the last reconciliation. |  | Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#condition-v1-meta) array_ | Conditions defines current service state. |  | Optional: \{\} <br /> |
-
-
 
 
 #### RoleDefinition
@@ -819,8 +811,6 @@ _Appears in:_
 | `observedGeneration` _integer_ | ObservedGeneration is the last observed generation of the resource.<br />This is used by kstatus to determine if the resource is current. |  | Optional: \{\} <br /> |
 | `roleReconciled` _boolean_ | RoleReconciled indicates whether the target role has been successfully reconciled. |  | Optional: \{\} <br /> |
 | `conditions` _[Condition](https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#condition-v1-meta) array_ | Conditions defines current service state of the Role definition. All conditions should evaluate to true to signify successful reconciliation. |  | Optional: \{\} <br /> |
-
-
 
 
 #### RoleLimits

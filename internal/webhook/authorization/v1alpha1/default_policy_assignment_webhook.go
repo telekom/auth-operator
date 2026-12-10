@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
+	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 	"github.com/telekom/auth-operator/pkg/helpers"
 )
 
@@ -42,7 +43,7 @@ func parseRequesterServiceAccount(username string) requesterServiceAccount {
 	}
 }
 
-func requesterMatchesDefaultAssignment(da *DefaultPolicyAssignment, username string, groups []string) bool {
+func requesterMatchesDefaultAssignment(da *authorizationv1alpha1.DefaultPolicyAssignment, username string, groups []string) bool {
 	if da == nil {
 		return false
 	}
@@ -96,15 +97,15 @@ func resolveDefaultPoliciesForRequester(ctx context.Context, c client.Reader, us
 	return matchedPolicies, nil
 }
 
-func listPoliciesWithDefaultAssignment(ctx context.Context, c client.Reader, useIndex bool) ([]RBACPolicy, error) {
-	policies := make([]RBACPolicy, 0)
+func listPoliciesWithDefaultAssignment(ctx context.Context, c client.Reader, useIndex bool) ([]authorizationv1alpha1.RBACPolicy, error) {
+	policies := make([]authorizationv1alpha1.RBACPolicy, 0)
 	continueToken := ""
 
 	for {
-		policyList := &RBACPolicyList{}
+		policyList := &authorizationv1alpha1.RBACPolicyList{}
 		listOpts := make([]client.ListOption, 0, 1)
 		if useIndex {
-			listOpts = append(listOpts, client.MatchingFields{HasDefaultAssignmentField: "true"})
+			listOpts = append(listOpts, client.MatchingFields{authorizationv1alpha1.HasDefaultAssignmentField: "true"})
 		}
 
 		nextContinueToken, err := listAdmissionPage(ctx, c, policyList, continueToken, listOpts...)
@@ -132,7 +133,7 @@ func selectedPolicyAssignment(ctx context.Context, c client.Reader, selectedPoli
 		return false, false, false, nil
 	}
 
-	selected := &RBACPolicy{}
+	selected := &authorizationv1alpha1.RBACPolicy{}
 	if err := c.Get(ctx, client.ObjectKey{Name: selectedPolicy}, selected); err != nil {
 		if apierrors.IsNotFound(err) {
 			return false, false, false, err
@@ -300,10 +301,10 @@ func operatorFinalizerUpdateAllowed(ctx context.Context, oldObj, newObj client.O
 
 func managedFinalizerForObject(obj client.Object) (string, bool) {
 	switch obj.(type) {
-	case *RestrictedBindDefinition:
-		return RestrictedBindDefinitionFinalizer, true
-	case *RestrictedRoleDefinition:
-		return RestrictedRoleDefinitionFinalizer, true
+	case *authorizationv1alpha1.RestrictedBindDefinition:
+		return authorizationv1alpha1.RestrictedBindDefinitionFinalizer, true
+	case *authorizationv1alpha1.RestrictedRoleDefinition:
+		return authorizationv1alpha1.RestrictedRoleDefinitionFinalizer, true
 	default:
 		return "", false
 	}

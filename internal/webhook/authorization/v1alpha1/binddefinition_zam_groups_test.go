@@ -12,6 +12,8 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 )
 
 // Admission must accept production ZAM role groups ("dttcaas-" +
@@ -21,7 +23,7 @@ import (
 // The empty-name control proves the same path still rejects invalid subjects.
 func TestBindDefinitionAdmissionZAMGroups(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := AddToScheme(scheme); err != nil {
+	if err := authorizationv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
 	if err := rbacv1.AddToScheme(scheme); err != nil {
@@ -45,7 +47,7 @@ func TestBindDefinitionAdmissionZAMGroups(t *testing.T) {
 			subjects := []rbacv1.Subject{{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: tt.group}}
 			bd := bindDefinitionForSubjectValidation("zam-groups", subjects)
 			_, bdErr := (&BindDefinitionValidator{Client: c}).ValidateCreate(context.Background(), bd)
-			rbd := &RestrictedBindDefinition{ObjectMeta: bd.ObjectMeta, Spec: RestrictedBindDefinitionSpec{
+			rbd := &authorizationv1alpha1.RestrictedBindDefinition{ObjectMeta: bd.ObjectMeta, Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
 				TargetName: "zam-groups", Subjects: subjects, ClusterRoleBindings: &bd.Spec.ClusterRoleBindings,
 			}}
 			rbdErr := (&RestrictedBindDefinitionValidator{Client: c}).validateRestrictedBindDefinitionSpec(context.Background(), rbd)

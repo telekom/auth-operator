@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 
+	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 	"github.com/telekom/auth-operator/pkg/helpers"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -32,11 +33,11 @@ type RestrictedRoleDefinitionValidator struct {
 	Reader client.Reader
 }
 
-var _ admission.Validator[*RestrictedRoleDefinition] = &RestrictedRoleDefinitionValidator{}
+var _ admission.Validator[*authorizationv1alpha1.RestrictedRoleDefinition] = &RestrictedRoleDefinitionValidator{}
 
-// SetupWebhookWithManager will setup the manager to manage the webhooks.
-func (r *RestrictedRoleDefinition) SetupWebhookWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewWebhookManagedBy(mgr, r).
+// SetupRestrictedRoleDefinitionWebhookWithManager registers the RestrictedRoleDefinition validating webhook with the manager.
+func SetupRestrictedRoleDefinitionWebhookWithManager(mgr ctrl.Manager) error {
+	return ctrl.NewWebhookManagedBy(mgr, &authorizationv1alpha1.RestrictedRoleDefinition{}).
 		WithValidator(&RestrictedRoleDefinitionValidator{
 			Client: mgr.GetClient(),
 			Reader: mgr.GetAPIReader(),
@@ -47,8 +48,8 @@ func (r *RestrictedRoleDefinition) SetupWebhookWithManager(mgr ctrl.Manager) err
 // +kubebuilder:webhook:path=/validate-authorization-t-caas-telekom-com-v1alpha1-restrictedroledefinition,mutating=false,failurePolicy=fail,sideEffects=None,groups=authorization.t-caas.telekom.com,resources=restrictedroledefinitions,verbs=create;update;delete,versions=v1alpha1,name=restrictedroledefinition.validating.webhook.auth.t-caas.telekom.de,admissionReviewVersions=v1
 
 // ValidateCreate implements admission.Validator for RestrictedRoleDefinition.
-func (v *RestrictedRoleDefinitionValidator) ValidateCreate(ctx context.Context, obj *RestrictedRoleDefinition) (admission.Warnings, error) {
-	ctx, cancel := context.WithTimeout(ctx, WebhookCacheTimeout)
+func (v *RestrictedRoleDefinitionValidator) ValidateCreate(ctx context.Context, obj *authorizationv1alpha1.RestrictedRoleDefinition) (admission.Warnings, error) {
+	ctx, cancel := context.WithTimeout(ctx, authorizationv1alpha1.WebhookCacheTimeout)
 	defer cancel()
 
 	logger := log.FromContext(ctx).WithName("restrictedroledefinition-webhook")
@@ -67,25 +68,25 @@ func (v *RestrictedRoleDefinitionValidator) ValidateCreate(ctx context.Context, 
 	if err := validateDefaultPolicyForRequester(
 		ctx,
 		v.defaultPolicyReader(),
-		schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedRoleDefinitionKind},
+		schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedRoleDefinitionKind},
 		obj.Name,
 		obj.Spec.PolicyRef.Name,
 	); err != nil {
 		return nil, err
 	}
 
-	return ConstrainedImpersonationWarnings(obj.Spec.ConstrainedImpersonation, "spec.constrainedImpersonation"), nil
+	return authorizationv1alpha1.ConstrainedImpersonationWarnings(obj.Spec.ConstrainedImpersonation, "spec.constrainedImpersonation"), nil
 }
 
 // ValidateUpdate implements admission.Validator for RestrictedRoleDefinition.
-func (v *RestrictedRoleDefinitionValidator) ValidateUpdate(ctx context.Context, oldObj, newObj *RestrictedRoleDefinition) (admission.Warnings, error) {
-	ctx, cancel := context.WithTimeout(ctx, WebhookCacheTimeout)
+func (v *RestrictedRoleDefinitionValidator) ValidateUpdate(ctx context.Context, oldObj, newObj *authorizationv1alpha1.RestrictedRoleDefinition) (admission.Warnings, error) {
+	ctx, cancel := context.WithTimeout(ctx, authorizationv1alpha1.WebhookCacheTimeout)
 	defer cancel()
 
 	logger := log.FromContext(ctx).WithName("restrictedroledefinition-webhook")
 	logger.V(1).Info("validating update", "name", newObj.Name)
 
-	if newObj.Spec.TargetRole == DefinitionClusterRole {
+	if newObj.Spec.TargetRole == authorizationv1alpha1.DefinitionClusterRole {
 		if err := rejectProtectedRestrictedRoleLabels(newObj); err != nil {
 			return nil, err
 		}
@@ -95,7 +96,7 @@ func (v *RestrictedRoleDefinitionValidator) ValidateUpdate(ctx context.Context, 
 		return nil, validateDefaultPolicyForMetadataUpdate(
 			ctx,
 			v.defaultPolicyReader(),
-			schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedRoleDefinitionKind},
+			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedRoleDefinitionKind},
 			newObj.Name,
 			newObj.Spec.PolicyRef.Name,
 			oldObj,
@@ -119,11 +120,11 @@ func (v *RestrictedRoleDefinitionValidator) ValidateUpdate(ctx context.Context, 
 	}
 	if len(allErrs) > 0 {
 		return nil, apierrors.NewInvalid(
-			schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedRoleDefinitionKind},
+			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedRoleDefinitionKind},
 			newObj.Name, allErrs)
 	}
 
-	if newObj.Spec.TargetRole == DefinitionClusterRole {
+	if newObj.Spec.TargetRole == authorizationv1alpha1.DefinitionClusterRole {
 		if err := rejectProtectedRestrictedRoleLabels(newObj); err != nil {
 			return nil, err
 		}
@@ -133,7 +134,7 @@ func (v *RestrictedRoleDefinitionValidator) ValidateUpdate(ctx context.Context, 
 		return nil, validateDefaultPolicyForMetadataUpdate(
 			ctx,
 			v.defaultPolicyReader(),
-			schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedRoleDefinitionKind},
+			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedRoleDefinitionKind},
 			newObj.Name,
 			newObj.Spec.PolicyRef.Name,
 			oldObj,
@@ -156,19 +157,19 @@ func (v *RestrictedRoleDefinitionValidator) ValidateUpdate(ctx context.Context, 
 	if err := validateDefaultPolicyForRequester(
 		ctx,
 		v.defaultPolicyReader(),
-		schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedRoleDefinitionKind},
+		schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedRoleDefinitionKind},
 		newObj.Name,
 		newObj.Spec.PolicyRef.Name,
 	); err != nil {
 		return nil, err
 	}
 
-	return ConstrainedImpersonationWarnings(newObj.Spec.ConstrainedImpersonation, "spec.constrainedImpersonation"), nil
+	return authorizationv1alpha1.ConstrainedImpersonationWarnings(newObj.Spec.ConstrainedImpersonation, "spec.constrainedImpersonation"), nil
 }
 
 // ValidateDelete implements admission.Validator for RestrictedRoleDefinition.
-func (v *RestrictedRoleDefinitionValidator) ValidateDelete(ctx context.Context, obj *RestrictedRoleDefinition) (admission.Warnings, error) {
-	ctx, cancel := context.WithTimeout(ctx, WebhookCacheTimeout)
+func (v *RestrictedRoleDefinitionValidator) ValidateDelete(ctx context.Context, obj *authorizationv1alpha1.RestrictedRoleDefinition) (admission.Warnings, error) {
+	ctx, cancel := context.WithTimeout(ctx, authorizationv1alpha1.WebhookCacheTimeout)
 	defer cancel()
 
 	logger := log.FromContext(ctx).WithName("restrictedroledefinition-webhook")
@@ -187,11 +188,11 @@ func (v *RestrictedRoleDefinitionValidator) defaultPolicyReader() client.Reader 
 }
 
 // validateRestrictedRoleDefinitionSpec validates the spec for duplicate targetName.
-func (v *RestrictedRoleDefinitionValidator) validateRestrictedRoleDefinitionSpec(ctx context.Context, obj *RestrictedRoleDefinition) error {
+func (v *RestrictedRoleDefinitionValidator) validateRestrictedRoleDefinitionSpec(ctx context.Context, obj *authorizationv1alpha1.RestrictedRoleDefinition) error {
 	logger := log.FromContext(ctx).WithName("restrictedroledefinition-webhook")
 
 	if err := validateRoleTargetFields(
-		schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedRoleDefinitionKind},
+		schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedRoleDefinitionKind},
 		obj.Name,
 		obj.Spec.TargetRole,
 		obj.Spec.TargetName,
@@ -211,7 +212,7 @@ func (v *RestrictedRoleDefinitionValidator) validateRestrictedRoleDefinitionSpec
 		logger.Info("validation failed: duplicate targetName",
 			"name", obj.Name, "targetName", obj.Spec.TargetName, "conflictsWith", existingRRD.Name)
 		return apierrors.NewInvalid(
-			schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedRoleDefinitionKind},
+			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedRoleDefinitionKind},
 			obj.Name,
 			field.ErrorList{field.Duplicate(field.NewPath("spec", "targetName"),
 				fmt.Sprintf("%s (already used by RestrictedRoleDefinition %q)", obj.Spec.TargetName, existingRRD.Name))})
@@ -225,13 +226,13 @@ func (v *RestrictedRoleDefinitionValidator) validateRestrictedRoleDefinitionSpec
 	}
 	if existingRD != nil {
 		return apierrors.NewInvalid(
-			schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedRoleDefinitionKind},
+			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedRoleDefinitionKind},
 			obj.Name,
 			field.ErrorList{field.Duplicate(field.NewPath("spec", "targetName"),
 				fmt.Sprintf("%s (already used by RoleDefinition %q)", obj.Spec.TargetName, existingRD.Name))})
 	}
 
-	if obj.Spec.TargetRole == DefinitionClusterRole {
+	if obj.Spec.TargetRole == authorizationv1alpha1.DefinitionClusterRole {
 		if err := rejectProtectedRestrictedRoleLabels(obj); err != nil {
 			return err
 		}
@@ -246,13 +247,13 @@ func (v *RestrictedRoleDefinitionValidator) validateRestrictedRoleDefinitionSpec
 	// Structural validation of the constrained impersonation grant. Policy
 	// compliance (allowed modes, name limits, legacy-fallback) is evaluated by the
 	// controller against the governing RBACPolicy.
-	if errs := ValidateConstrainedImpersonationSpec(
+	if errs := authorizationv1alpha1.ValidateConstrainedImpersonationSpec(
 		obj.Spec.ConstrainedImpersonation,
-		obj.Spec.TargetRole == DefinitionClusterRole,
+		obj.Spec.TargetRole == authorizationv1alpha1.DefinitionClusterRole,
 		field.NewPath("spec", "constrainedImpersonation"),
 	); len(errs) > 0 {
 		return apierrors.NewInvalid(
-			schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedRoleDefinitionKind}, obj.Name, errs)
+			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedRoleDefinitionKind}, obj.Name, errs)
 	}
 
 	// Validate restrictedAPIs versions follow the expected format.
@@ -262,12 +263,12 @@ func (v *RestrictedRoleDefinitionValidator) validateRestrictedRoleDefinitionSpec
 //nolint:nilnil // A nil object with nil error means no conflicting targetName was found.
 func (v *RestrictedRoleDefinitionValidator) findRestrictedRoleDefinitionTargetNameConflict(
 	ctx context.Context,
-	obj *RestrictedRoleDefinition,
-) (*RestrictedRoleDefinition, error) {
+	obj *authorizationv1alpha1.RestrictedRoleDefinition,
+) (*authorizationv1alpha1.RestrictedRoleDefinition, error) {
 	reader := v.defaultPolicyReader()
 	continueToken := ""
 	for {
-		rrdList := &RestrictedRoleDefinitionList{}
+		rrdList := &authorizationv1alpha1.RestrictedRoleDefinitionList{}
 		nextContinueToken, err := listAdmissionPage(ctx, reader, rrdList, continueToken)
 		if err != nil {
 			return nil, err
@@ -290,12 +291,12 @@ func (v *RestrictedRoleDefinitionValidator) findRestrictedRoleDefinitionTargetNa
 //nolint:nilnil // A nil object with nil error means no conflicting targetName was found.
 func (v *RestrictedRoleDefinitionValidator) findRoleDefinitionTargetNameConflict(
 	ctx context.Context,
-	obj *RestrictedRoleDefinition,
-) (*RoleDefinition, error) {
+	obj *authorizationv1alpha1.RestrictedRoleDefinition,
+) (*authorizationv1alpha1.RoleDefinition, error) {
 	reader := v.defaultPolicyReader()
 	continueToken := ""
 	for {
-		rdList := &RoleDefinitionList{}
+		rdList := &authorizationv1alpha1.RoleDefinitionList{}
 		nextContinueToken, err := listAdmissionPage(ctx, reader, rdList, continueToken)
 		if err != nil {
 			return nil, err
@@ -317,12 +318,12 @@ func (v *RestrictedRoleDefinitionValidator) findRoleDefinitionTargetNameConflict
 // validateNoDuplicateRestrictedRRDAPIs rejects duplicate API group names in RestrictedAPIs.
 // Duplicate entries are ambiguous because only the first match is used during
 // filtering — subsequent entries for the same group name are silently ignored.
-func validateNoDuplicateRestrictedRRDAPIs(obj *RestrictedRoleDefinition) error {
+func validateNoDuplicateRestrictedRRDAPIs(obj *authorizationv1alpha1.RestrictedRoleDefinition) error {
 	seen := make(map[string]int, len(obj.Spec.RestrictedAPIs))
 	for i, group := range obj.Spec.RestrictedAPIs {
 		if prev, ok := seen[group.Name]; ok {
 			return apierrors.NewInvalid(
-				schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedRoleDefinitionKind},
+				schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedRoleDefinitionKind},
 				obj.Name,
 				field.ErrorList{field.Duplicate(
 					field.NewPath("spec", "restrictedApis").Index(i).Child("name"),
@@ -335,13 +336,13 @@ func validateNoDuplicateRestrictedRRDAPIs(obj *RestrictedRoleDefinition) error {
 	return nil
 }
 
-func rejectProtectedRestrictedRoleLabels(obj *RestrictedRoleDefinition) error {
+func rejectProtectedRestrictedRoleLabels(obj *authorizationv1alpha1.RestrictedRoleDefinition) error {
 	for key := range obj.Labels {
 		if !helpers.IsProtectedRestrictedLabel(key) {
 			continue
 		}
 		return apierrors.NewInvalid(
-			schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedRoleDefinitionKind},
+			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedRoleDefinitionKind},
 			obj.Name,
 			field.ErrorList{
 				field.Forbidden(
@@ -356,12 +357,12 @@ func rejectProtectedRestrictedRoleLabels(obj *RestrictedRoleDefinition) error {
 
 // validateRestrictedRoleDefinitionAPIsVersions ensures every version entry
 // starts with 'v' and is at most maxVersionLength characters.
-func validateRestrictedRoleDefinitionAPIsVersions(obj *RestrictedRoleDefinition) error {
+func validateRestrictedRoleDefinitionAPIsVersions(obj *authorizationv1alpha1.RestrictedRoleDefinition) error {
 	for i, group := range obj.Spec.RestrictedAPIs {
 		for j, gv := range group.Versions {
 			if !strings.HasPrefix(gv.Version, "v") || len(gv.Version) > maxVersionLength {
 				return apierrors.NewInvalid(
-					schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedRoleDefinitionKind},
+					schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedRoleDefinitionKind},
 					obj.Name,
 					field.ErrorList{field.Invalid(
 						field.NewPath("spec", "restrictedApis").Index(i).Child("versions").Index(j).Child("version"),
@@ -374,14 +375,14 @@ func validateRestrictedRoleDefinitionAPIsVersions(obj *RestrictedRoleDefinition)
 
 // validatePolicyRefExists verifies that the referenced RBACPolicy exists.
 // Full policy compliance evaluation is performed by the controller during reconciliation.
-func (v *RestrictedRoleDefinitionValidator) validatePolicyRefExists(ctx context.Context, obj *RestrictedRoleDefinition) error {
+func (v *RestrictedRoleDefinitionValidator) validatePolicyRefExists(ctx context.Context, obj *authorizationv1alpha1.RestrictedRoleDefinition) error {
 	logger := log.FromContext(ctx).WithName("restrictedroledefinition-webhook")
 
-	rbacPolicy := &RBACPolicy{}
+	rbacPolicy := &authorizationv1alpha1.RBACPolicy{}
 	if err := v.defaultPolicyReader().Get(ctx, client.ObjectKey{Name: obj.Spec.PolicyRef.Name}, rbacPolicy); err != nil {
 		if apierrors.IsNotFound(err) {
 			return apierrors.NewInvalid(
-				schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedRoleDefinitionKind},
+				schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedRoleDefinitionKind},
 				obj.Name,
 				field.ErrorList{field.NotFound(
 					field.NewPath("spec", "policyRef", "name"),
@@ -395,7 +396,7 @@ func (v *RestrictedRoleDefinitionValidator) validatePolicyRefExists(ctx context.
 
 	if rbacPolicy.GetDeletionTimestamp() != nil {
 		return invalidDeletingPolicyRef(
-			schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedRoleDefinitionKind},
+			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedRoleDefinitionKind},
 			obj.Name,
 			obj.Spec.PolicyRef.Name,
 		)

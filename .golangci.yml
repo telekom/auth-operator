@@ -184,7 +184,7 @@ linters:
         path: test/e2e/
       - linters:
           - goconst
-        path: api/authorization/v1alpha1/.*_webhook\.go$
+        path: internal/webhook/authorization/v1alpha1/.*_webhook\.go$
       - linters:
           - goconst
         path: cmd/controller\.go$
@@ -212,10 +212,10 @@ linters:
         text: "ginkgo"
       - linters:
           - gocyclo
-        path: api/authorization/v1alpha1/binddefinition_webhook\.go$
+        path: internal/webhook/authorization/v1alpha1/binddefinition_webhook\.go$
       - linters:
           - gocyclo
-        path: api/authorization/v1alpha1/rbacpolicy_webhook\.go$
+        path: internal/webhook/authorization/v1alpha1/rbacpolicy_webhook\.go$
       - linters:
           - gocyclo
         path: internal/controller/authorization/restrictedbinddefinition_controller\.go$

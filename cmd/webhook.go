@@ -14,6 +14,7 @@ import (
 
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 	authorizationwebhook "github.com/telekom/auth-operator/internal/webhook/authorization"
+	webhookv1alpha1 "github.com/telekom/auth-operator/internal/webhook/authorization/v1alpha1"
 	"github.com/telekom/auth-operator/pkg/indexer"
 	"github.com/telekom/auth-operator/pkg/system"
 	"github.com/telekom/auth-operator/pkg/tracing"
@@ -221,7 +222,7 @@ func certRotationConfig() certrotation.Config {
 
 func configureWebhooks(ctx context.Context, mgr manager.Manager, tp *tracing.Provider) error {
 	log := ctrl.LoggerFrom(ctx).WithName("webhook-setup")
-	if err := authorizationv1alpha1.ValidateNamespaceAdmissionSelectorLabelGroups(bindDefinitionNamespaceSelectorLabelGroups); err != nil {
+	if err := webhookv1alpha1.ValidateNamespaceAdmissionSelectorLabelGroups(bindDefinitionNamespaceSelectorLabelGroups); err != nil {
 		return fmt.Errorf("invalid BindDefinition namespace selector label groups: %w", err)
 	}
 
@@ -266,12 +267,12 @@ func configureWebhooks(ctx context.Context, mgr manager.Manager, tp *tracing.Pro
 	mgr.GetWebhookServer().Register("/authorize", authorizer)
 
 	log.Info("setting up RoleDefinition webhook")
-	if err := (&authorizationv1alpha1.RoleDefinition{}).SetupWebhookWithManager(mgr); err != nil {
+	if err := webhookv1alpha1.SetupRoleDefinitionWebhookWithManager(mgr); err != nil {
 		return fmt.Errorf("unable to create webhook for RoleDefinition: %w", err)
 	}
 
 	log.Info("setting up BindDefinition webhook")
-	if err := (&authorizationv1alpha1.BindDefinition{}).SetupWebhookWithManager(mgr, bindDefinitionNamespaceSelectorLabelGroups...); err != nil {
+	if err := webhookv1alpha1.SetupBindDefinitionWebhookWithManager(mgr, bindDefinitionNamespaceSelectorLabelGroups...); err != nil {
 		return fmt.Errorf("unable to create webhook for BindDefinition: %w", err)
 	}
 	if emergencyNamespaceScope.Tenant == "" && !emergencyNamespaceScope.AllowCrossTenant {
@@ -319,25 +320,25 @@ func configureWebhooks(ctx context.Context, mgr manager.Manager, tp *tracing.Pro
 
 	// Setup WebhookAuthorizer validator
 	log.Info("setting up WebhookAuthorizer validating webhook")
-	if err := (&authorizationv1alpha1.WebhookAuthorizer{}).SetupWebhookWithManager(mgr); err != nil {
+	if err := webhookv1alpha1.SetupWebhookAuthorizerWebhookWithManager(mgr); err != nil {
 		return fmt.Errorf("unable to create webhook for WebhookAuthorizer: %w", err)
 	}
 
 	// Setup RBACPolicy validator
 	log.Info("setting up RBACPolicy validating webhook")
-	if err := (&authorizationv1alpha1.RBACPolicy{}).SetupWebhookWithManager(mgr); err != nil {
+	if err := webhookv1alpha1.SetupRBACPolicyWebhookWithManager(mgr); err != nil {
 		return fmt.Errorf("unable to create webhook for RBACPolicy: %w", err)
 	}
 
 	// Setup RestrictedBindDefinition validator
 	log.Info("setting up RestrictedBindDefinition validating webhook")
-	if err := (&authorizationv1alpha1.RestrictedBindDefinition{}).SetupWebhookWithManager(mgr, bindDefinitionNamespaceSelectorLabelGroups...); err != nil {
+	if err := webhookv1alpha1.SetupRestrictedBindDefinitionWebhookWithManager(mgr, bindDefinitionNamespaceSelectorLabelGroups...); err != nil {
 		return fmt.Errorf("unable to create webhook for RestrictedBindDefinition: %w", err)
 	}
 
 	// Setup RestrictedRoleDefinition validator
 	log.Info("setting up RestrictedRoleDefinition validating webhook")
-	if err := (&authorizationv1alpha1.RestrictedRoleDefinition{}).SetupWebhookWithManager(mgr); err != nil {
+	if err := webhookv1alpha1.SetupRestrictedRoleDefinitionWebhookWithManager(mgr); err != nil {
 		return fmt.Errorf("unable to create webhook for RestrictedRoleDefinition: %w", err)
 	}
 

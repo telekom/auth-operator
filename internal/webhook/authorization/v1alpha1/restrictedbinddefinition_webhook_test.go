@@ -14,22 +14,24 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 )
 
 var _ = Describe("RestrictedBindDefinition Webhook", func() {
 
 	var (
-		policy *RBACPolicy
+		policy *authorizationv1alpha1.RBACPolicy
 	)
 
 	// Create a shared RBACPolicy for all tests.
 	BeforeEach(func() {
-		policy = &RBACPolicy{
+		policy = &authorizationv1alpha1.RBACPolicy{
 			ObjectMeta: metav1.ObjectMeta{
 				Name: "test-rbd-webhook-policy",
 			},
-			Spec: RBACPolicySpec{
-				AppliesTo: PolicyScope{
+			Spec: authorizationv1alpha1.RBACPolicySpec{
+				AppliesTo: authorizationv1alpha1.PolicyScope{
 					Namespaces: []string{"default"},
 				},
 			},
@@ -43,13 +45,13 @@ var _ = Describe("RestrictedBindDefinition Webhook", func() {
 
 		// Wait for the informer cache to sync the RBACPolicy so webhook validators
 		// using mgr.GetClient() can find it. DryRun avoids side effects.
-		probe := &RestrictedBindDefinition{
+		probe := &authorizationv1alpha1.RestrictedBindDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "cache-sync-probe-rbd"},
-			Spec: RestrictedBindDefinitionSpec{
-				PolicyRef:           RBACPolicyReference{Name: policy.Name},
+			Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+				PolicyRef:           authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
 				TargetName:          "cache-sync-probe-rbd",
 				Subjects:            []rbacv1.Subject{{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "probe"}},
-				ClusterRoleBindings: &ClusterBinding{ClusterRoleRefs: []string{"probe"}},
+				ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{ClusterRoleRefs: []string{"probe"}},
 			},
 		}
 		Eventually(func() error {
@@ -60,17 +62,17 @@ var _ = Describe("RestrictedBindDefinition Webhook", func() {
 	Context("When creating RestrictedBindDefinition under Validating Webhook", func() {
 
 		It("Should admit a valid RestrictedBindDefinition", func() {
-			rbd := &RestrictedBindDefinition{
+			rbd := &authorizationv1alpha1.RestrictedBindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rbd-valid",
 				},
-				Spec: RestrictedBindDefinitionSpec{
-					PolicyRef:  RBACPolicyReference{Name: policy.Name},
+				Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+					PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
 					TargetName: "test-rbd-valid",
 					Subjects: []rbacv1.Subject{
 						{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "test-group"},
 					},
-					ClusterRoleBindings: &ClusterBinding{
+					ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{"some-role"},
 					},
 				},
@@ -80,17 +82,17 @@ var _ = Describe("RestrictedBindDefinition Webhook", func() {
 		})
 
 		It("Should deny when referenced RBACPolicy does not exist", func() {
-			rbd := &RestrictedBindDefinition{
+			rbd := &authorizationv1alpha1.RestrictedBindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rbd-no-policy",
 				},
-				Spec: RestrictedBindDefinitionSpec{
-					PolicyRef:  RBACPolicyReference{Name: "nonexistent-policy"},
+				Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+					PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: "nonexistent-policy"},
 					TargetName: "test-rbd-no-policy",
 					Subjects: []rbacv1.Subject{
 						{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "test-group"},
 					},
-					ClusterRoleBindings: &ClusterBinding{
+					ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{"some-role"},
 					},
 				},
@@ -103,34 +105,34 @@ var _ = Describe("RestrictedBindDefinition Webhook", func() {
 		})
 
 		It("Should deny duplicate targetName", func() {
-			rbd1 := &RestrictedBindDefinition{
+			rbd1 := &authorizationv1alpha1.RestrictedBindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rbd-dup-first",
 				},
-				Spec: RestrictedBindDefinitionSpec{
-					PolicyRef:  RBACPolicyReference{Name: policy.Name},
+				Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+					PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
 					TargetName: "shared-rbd-target",
 					Subjects: []rbacv1.Subject{
 						{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "test-group"},
 					},
-					ClusterRoleBindings: &ClusterBinding{
+					ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{"some-role"},
 					},
 				},
 			}
 			Expect(k8sClient.Create(ctx, rbd1)).To(Succeed())
 
-			rbd2 := &RestrictedBindDefinition{
+			rbd2 := &authorizationv1alpha1.RestrictedBindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rbd-dup-second",
 				},
-				Spec: RestrictedBindDefinitionSpec{
-					PolicyRef:  RBACPolicyReference{Name: policy.Name},
+				Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+					PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
 					TargetName: "shared-rbd-target",
 					Subjects: []rbacv1.Subject{
 						{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "test-group"},
 					},
-					ClusterRoleBindings: &ClusterBinding{
+					ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{"some-role"},
 					},
 				},
@@ -146,17 +148,17 @@ var _ = Describe("RestrictedBindDefinition Webhook", func() {
 		})
 
 		It("Should deny with invalid namespace selector", func() {
-			rbd := &RestrictedBindDefinition{
+			rbd := &authorizationv1alpha1.RestrictedBindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rbd-bad-nssel",
 				},
-				Spec: RestrictedBindDefinitionSpec{
-					PolicyRef:  RBACPolicyReference{Name: policy.Name},
+				Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+					PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
 					TargetName: "test-rbd-bad-nssel",
 					Subjects: []rbacv1.Subject{
 						{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "test-group"},
 					},
-					RoleBindings: []NamespaceBinding{
+					RoleBindings: []authorizationv1alpha1.NamespaceBinding{
 						{
 							ClusterRoleRefs: []string{"some-role"},
 							NamespaceSelector: []metav1.LabelSelector{
@@ -180,12 +182,12 @@ var _ = Describe("RestrictedBindDefinition Webhook", func() {
 	Context("When CEL validation rejects invalid RestrictedBindDefinitions", func() {
 
 		It("Should deny a RestrictedBindDefinition without clusterRoleBindings or roleBindings", func() {
-			rbd := &RestrictedBindDefinition{
+			rbd := &authorizationv1alpha1.RestrictedBindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rbd-cel-no-bindings",
 				},
-				Spec: RestrictedBindDefinitionSpec{
-					PolicyRef:  RBACPolicyReference{Name: policy.Name},
+				Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+					PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
 					TargetName: "test-rbd-cel-no-bindings",
 					Subjects: []rbacv1.Subject{
 						{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "test-group"},
@@ -198,15 +200,15 @@ var _ = Describe("RestrictedBindDefinition Webhook", func() {
 		})
 
 		It("Should deny a RestrictedBindDefinition with empty subjects", func() {
-			rbd := &RestrictedBindDefinition{
+			rbd := &authorizationv1alpha1.RestrictedBindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rbd-cel-no-subjects",
 				},
-				Spec: RestrictedBindDefinitionSpec{
-					PolicyRef:  RBACPolicyReference{Name: policy.Name},
+				Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+					PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
 					TargetName: "test-rbd-cel-no-subjects",
 					Subjects:   []rbacv1.Subject{},
-					ClusterRoleBindings: &ClusterBinding{
+					ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{"view"},
 					},
 				},
@@ -217,17 +219,17 @@ var _ = Describe("RestrictedBindDefinition Webhook", func() {
 		})
 
 		It("Should deny a RestrictedBindDefinition with an empty ClusterRole ref name", func() {
-			rbd := &RestrictedBindDefinition{
+			rbd := &authorizationv1alpha1.RestrictedBindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rbd-cel-empty-cr",
 				},
-				Spec: RestrictedBindDefinitionSpec{
-					PolicyRef:  RBACPolicyReference{Name: policy.Name},
+				Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+					PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
 					TargetName: "test-rbd-cel-empty-cr",
 					Subjects: []rbacv1.Subject{
 						{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "test-group"},
 					},
-					ClusterRoleBindings: &ClusterBinding{
+					ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{""},
 					},
 				},
@@ -238,17 +240,17 @@ var _ = Describe("RestrictedBindDefinition Webhook", func() {
 		})
 
 		It("Should deny a RestrictedBindDefinition with an empty Role ref name", func() {
-			rbd := &RestrictedBindDefinition{
+			rbd := &authorizationv1alpha1.RestrictedBindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rbd-cel-empty-role",
 				},
-				Spec: RestrictedBindDefinitionSpec{
-					PolicyRef:  RBACPolicyReference{Name: policy.Name},
+				Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+					PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
 					TargetName: "test-rbd-cel-empty-role",
 					Subjects: []rbacv1.Subject{
 						{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "test-group"},
 					},
-					RoleBindings: []NamespaceBinding{
+					RoleBindings: []authorizationv1alpha1.NamespaceBinding{
 						{
 							Namespace: "default",
 							RoleRefs:  []string{""},
@@ -262,17 +264,17 @@ var _ = Describe("RestrictedBindDefinition Webhook", func() {
 		})
 
 		It("Should deny a RestrictedBindDefinition with ServiceAccount subject missing namespace", func() {
-			rbd := &RestrictedBindDefinition{
+			rbd := &authorizationv1alpha1.RestrictedBindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rbd-cel-sa-no-ns",
 				},
-				Spec: RestrictedBindDefinitionSpec{
-					PolicyRef:  RBACPolicyReference{Name: policy.Name},
+				Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+					PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
 					TargetName: "test-rbd-cel-sa-no-ns",
 					Subjects: []rbacv1.Subject{
 						{Kind: rbacv1.ServiceAccountKind, Name: "my-sa"},
 					},
-					ClusterRoleBindings: &ClusterBinding{
+					ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{"view"},
 					},
 				},
@@ -335,15 +337,15 @@ var _ = Describe("RestrictedBindDefinition Webhook", func() {
 
 			for _, tc := range testCases {
 				By(tc.name)
-				rbd := &RestrictedBindDefinition{
+				rbd := &authorizationv1alpha1.RestrictedBindDefinition{
 					ObjectMeta: metav1.ObjectMeta{
 						Name: tc.objectName,
 					},
-					Spec: RestrictedBindDefinitionSpec{
-						PolicyRef:  RBACPolicyReference{Name: policy.Name},
+					Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+						PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
 						TargetName: tc.objectName,
 						Subjects:   []rbacv1.Subject{tc.subject},
-						ClusterRoleBindings: &ClusterBinding{
+						ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{
 							ClusterRoleRefs: []string{"view"},
 						},
 					},
@@ -357,17 +359,17 @@ var _ = Describe("RestrictedBindDefinition Webhook", func() {
 		})
 
 		It("Should deny a RestrictedBindDefinition roleBinding with refs but no namespace target", func() {
-			rbd := &RestrictedBindDefinition{
+			rbd := &authorizationv1alpha1.RestrictedBindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rbd-cel-rb-no-target",
 				},
-				Spec: RestrictedBindDefinitionSpec{
-					PolicyRef:  RBACPolicyReference{Name: policy.Name},
+				Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+					PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
 					TargetName: "test-rbd-cel-rb-no-target",
 					Subjects: []rbacv1.Subject{
 						{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "test-group"},
 					},
-					RoleBindings: []NamespaceBinding{
+					RoleBindings: []authorizationv1alpha1.NamespaceBinding{
 						{RoleRefs: []string{"reader"}},
 					},
 				},
@@ -379,17 +381,17 @@ var _ = Describe("RestrictedBindDefinition Webhook", func() {
 		})
 
 		It("Should deny a RestrictedBindDefinition roleBinding that references the same Role and ClusterRole name", func() {
-			rbd := &RestrictedBindDefinition{
+			rbd := &authorizationv1alpha1.RestrictedBindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rbd-cel-rb-name-collision",
 				},
-				Spec: RestrictedBindDefinitionSpec{
-					PolicyRef:  RBACPolicyReference{Name: policy.Name},
+				Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+					PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
 					TargetName: "test-rbd-cel-rb-name-collision",
 					Subjects: []rbacv1.Subject{
 						{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "test-group"},
 					},
-					RoleBindings: []NamespaceBinding{
+					RoleBindings: []authorizationv1alpha1.NamespaceBinding{
 						{
 							Namespace:       "default",
 							ClusterRoleRefs: []string{"reader"},
@@ -405,17 +407,17 @@ var _ = Describe("RestrictedBindDefinition Webhook", func() {
 		})
 
 		It("Should deny RoleBinding name collisions across separate roleBinding entries", func() {
-			rbd := &RestrictedBindDefinition{
+			rbd := &authorizationv1alpha1.RestrictedBindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rbd-cross-entry-rb-name-collision",
 				},
-				Spec: RestrictedBindDefinitionSpec{
-					PolicyRef:  RBACPolicyReference{Name: policy.Name},
+				Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+					PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
 					TargetName: "test-rbd-cross-entry-rb-name-collision",
 					Subjects: []rbacv1.Subject{
 						{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "test-group"},
 					},
-					RoleBindings: []NamespaceBinding{
+					RoleBindings: []authorizationv1alpha1.NamespaceBinding{
 						{
 							Namespace:       "default",
 							ClusterRoleRefs: []string{"reader"},
@@ -434,17 +436,17 @@ var _ = Describe("RestrictedBindDefinition Webhook", func() {
 		})
 
 		It("Should deny ClusterRoleBinding name collisions", func() {
-			rbd := &RestrictedBindDefinition{
+			rbd := &authorizationv1alpha1.RestrictedBindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rbd-crb-name-collision",
 				},
-				Spec: RestrictedBindDefinitionSpec{
-					PolicyRef:  RBACPolicyReference{Name: policy.Name},
+				Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+					PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
 					TargetName: strings.Repeat("t", 200),
 					Subjects: []rbacv1.Subject{
 						{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "test-group"},
 					},
-					ClusterRoleBindings: &ClusterBinding{
+					ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{
 							strings.Repeat("r", 43) + "-00009021",
 							strings.Repeat("r", 43) + "-00015513",
@@ -462,17 +464,17 @@ var _ = Describe("RestrictedBindDefinition Webhook", func() {
 	Context("When updating RestrictedBindDefinition under Validating Webhook", func() {
 
 		It("Should deny changing targetName (immutable)", func() {
-			rbd := &RestrictedBindDefinition{
+			rbd := &authorizationv1alpha1.RestrictedBindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rbd-immut-tn",
 				},
-				Spec: RestrictedBindDefinitionSpec{
-					PolicyRef:  RBACPolicyReference{Name: policy.Name},
+				Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+					PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
 					TargetName: "test-rbd-immut-tn",
 					Subjects: []rbacv1.Subject{
 						{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "test-group"},
 					},
-					ClusterRoleBindings: &ClusterBinding{
+					ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{"some-role"},
 					},
 				},
@@ -480,9 +482,9 @@ var _ = Describe("RestrictedBindDefinition Webhook", func() {
 			Expect(k8sClient.Create(ctx, rbd)).To(Succeed())
 
 			Eventually(func(g Gomega) {
-				latest := &RestrictedBindDefinition{}
+				latest := &authorizationv1alpha1.RestrictedBindDefinition{}
 				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rbd), latest)).To(Succeed())
-				latest.Spec.TargetName = testModifiedValue
+				latest.Spec.TargetName = "modified"
 				err := k8sClient.Update(ctx, latest)
 				g.Expect(err).To(HaveOccurred())
 				g.Expect(err.Error()).To(ContainSubstring("immutable"))
@@ -492,17 +494,17 @@ var _ = Describe("RestrictedBindDefinition Webhook", func() {
 		})
 
 		It("Should deny changing policyRef (immutable)", func() {
-			rbd := &RestrictedBindDefinition{
+			rbd := &authorizationv1alpha1.RestrictedBindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rbd-immut-pr",
 				},
-				Spec: RestrictedBindDefinitionSpec{
-					PolicyRef:  RBACPolicyReference{Name: policy.Name},
+				Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+					PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
 					TargetName: "test-rbd-immut-pr",
 					Subjects: []rbacv1.Subject{
 						{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "test-group"},
 					},
-					ClusterRoleBindings: &ClusterBinding{
+					ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{"some-role"},
 					},
 				},
@@ -510,7 +512,7 @@ var _ = Describe("RestrictedBindDefinition Webhook", func() {
 			Expect(k8sClient.Create(ctx, rbd)).To(Succeed())
 
 			Eventually(func(g Gomega) {
-				latest := &RestrictedBindDefinition{}
+				latest := &authorizationv1alpha1.RestrictedBindDefinition{}
 				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rbd), latest)).To(Succeed())
 				latest.Spec.PolicyRef.Name = "different-policy"
 				err := k8sClient.Update(ctx, latest)
@@ -522,17 +524,17 @@ var _ = Describe("RestrictedBindDefinition Webhook", func() {
 		})
 
 		It("Should admit valid updates to mutable fields", func() {
-			rbd := &RestrictedBindDefinition{
+			rbd := &authorizationv1alpha1.RestrictedBindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rbd-mut-ok",
 				},
-				Spec: RestrictedBindDefinitionSpec{
-					PolicyRef:  RBACPolicyReference{Name: policy.Name},
+				Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+					PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
 					TargetName: "test-rbd-mut-ok",
 					Subjects: []rbacv1.Subject{
 						{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "test-group"},
 					},
-					ClusterRoleBindings: &ClusterBinding{
+					ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{"some-role"},
 					},
 				},
@@ -541,7 +543,7 @@ var _ = Describe("RestrictedBindDefinition Webhook", func() {
 
 			// Update subjects (mutable).
 			Eventually(func(g Gomega) {
-				latest := &RestrictedBindDefinition{}
+				latest := &authorizationv1alpha1.RestrictedBindDefinition{}
 				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(rbd), latest)).To(Succeed())
 				latest.Spec.Subjects = []rbacv1.Subject{
 					{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "updated-group"},
@@ -556,17 +558,17 @@ var _ = Describe("RestrictedBindDefinition Webhook", func() {
 	Context("When deleting RestrictedBindDefinition under Validating Webhook", func() {
 
 		It("Should allow delete when the selected policy has no default assignment", func() {
-			rbd := &RestrictedBindDefinition{
+			rbd := &authorizationv1alpha1.RestrictedBindDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-rbd-delete",
 				},
-				Spec: RestrictedBindDefinitionSpec{
-					PolicyRef:  RBACPolicyReference{Name: policy.Name},
+				Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+					PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
 					TargetName: "test-rbd-delete",
 					Subjects: []rbacv1.Subject{
 						{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "test-group"},
 					},
-					ClusterRoleBindings: &ClusterBinding{
+					ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{
 						ClusterRoleRefs: []string{"some-role"},
 					},
 				},

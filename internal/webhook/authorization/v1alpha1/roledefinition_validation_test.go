@@ -11,6 +11,8 @@ import (
 	. "github.com/onsi/gomega"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 )
 
 func safeAggregateFromSelectorLabels() map[string]string {
@@ -27,23 +29,23 @@ func safeAggregateFromSelectorLabels() map[string]string {
 func TestValidateRoleDefinitionSpec(t *testing.T) {
 	tests := []struct {
 		name    string
-		rd      *RoleDefinition
+		rd      *authorizationv1alpha1.RoleDefinition
 		wantErr string
 	}{
 		{
 			name: "valid ClusterRole with no aggregation",
-			rd: &RoleDefinition{
-				Spec: RoleDefinitionSpec{
-					TargetRole: DefinitionClusterRole,
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
 					TargetName: "test-role",
 				},
 			},
 		},
 		{
 			name: "valid ClusterRole with metrics access",
-			rd: &RoleDefinition{
-				Spec: RoleDefinitionSpec{
-					TargetRole:           DefinitionClusterRole,
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:           authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:           "test-role",
 					MetricsAccessAllowed: true,
 				},
@@ -51,18 +53,18 @@ func TestValidateRoleDefinitionSpec(t *testing.T) {
 		},
 		{
 			name: "valid ClusterRole with RFC1123 subdomain targetName",
-			rd: &RoleDefinition{
-				Spec: RoleDefinitionSpec{
-					TargetRole: DefinitionClusterRole,
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
 					TargetName: strings.Repeat("a", 63) + "." + strings.Repeat("b", 63),
 				},
 			},
 		},
 		{
 			name: "valid ClusterRole with aggregationLabels",
-			rd: &RoleDefinition{
-				Spec: RoleDefinitionSpec{
-					TargetRole: DefinitionClusterRole,
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
 					TargetName: "test-role",
 					AggregationLabels: map[string]string{
 						"custom.example.com/aggregate-to-monitoring": "true",
@@ -72,9 +74,9 @@ func TestValidateRoleDefinitionSpec(t *testing.T) {
 		},
 		{
 			name: "valid ClusterRole with aggregateFrom",
-			rd: &RoleDefinition{
-				Spec: RoleDefinitionSpec{
-					TargetRole: DefinitionClusterRole,
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
 					TargetName: "test-role",
 					AggregateFrom: &rbacv1.AggregationRule{
 						ClusterRoleSelectors: []metav1.LabelSelector{
@@ -86,9 +88,9 @@ func TestValidateRoleDefinitionSpec(t *testing.T) {
 		},
 		{
 			name: "reject aggregationLabels on Role",
-			rd: &RoleDefinition{
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionNamespacedRole,
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
 					TargetName:      "test-role",
 					TargetNamespace: "default",
 					AggregationLabels: map[string]string{
@@ -100,9 +102,9 @@ func TestValidateRoleDefinitionSpec(t *testing.T) {
 		},
 		{
 			name: "reject metrics access on Role",
-			rd: &RoleDefinition{
-				Spec: RoleDefinitionSpec{
-					TargetRole:           DefinitionNamespacedRole,
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:           authorizationv1alpha1.DefinitionNamespacedRole,
 					TargetName:           "test-role",
 					TargetNamespace:      "default",
 					MetricsAccessAllowed: true,
@@ -112,15 +114,15 @@ func TestValidateRoleDefinitionSpec(t *testing.T) {
 		},
 		{
 			name: "reject metadata aggregation label on Role",
-			rd: &RoleDefinition{
+			rd: &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{
 					Name: "test-role",
 					Labels: map[string]string{
 						rbacv1.GroupName + "/aggregate-to-view": "true",
 					},
 				},
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionNamespacedRole,
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
 					TargetName:      "test-role",
 					TargetNamespace: "default",
 				},
@@ -129,9 +131,9 @@ func TestValidateRoleDefinitionSpec(t *testing.T) {
 		},
 		{
 			name: "reject aggregateFrom on Role",
-			rd: &RoleDefinition{
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionNamespacedRole,
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
 					TargetName:      "test-role",
 					TargetNamespace: "default",
 					AggregateFrom: &rbacv1.AggregationRule{
@@ -145,25 +147,25 @@ func TestValidateRoleDefinitionSpec(t *testing.T) {
 		},
 		{
 			name: "reject aggregateFrom with restrictedApis",
-			rd: &RoleDefinition{
-				Spec: RoleDefinitionSpec{
-					TargetRole: DefinitionClusterRole,
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
 					TargetName: "test-role",
 					AggregateFrom: &rbacv1.AggregationRule{
 						ClusterRoleSelectors: []metav1.LabelSelector{
 							{MatchLabels: safeAggregateFromSelectorLabels()},
 						},
 					},
-					RestrictedAPIs: []RestrictedAPIGroup{{Name: "apps"}},
+					RestrictedAPIs: []authorizationv1alpha1.RestrictedAPIGroup{{Name: "apps"}},
 				},
 			},
 			wantErr: "aggregateFrom is mutually exclusive",
 		},
 		{
 			name: "reject aggregateFrom with restrictedResources",
-			rd: &RoleDefinition{
-				Spec: RoleDefinitionSpec{
-					TargetRole: DefinitionClusterRole,
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
 					TargetName: "test-role",
 					AggregateFrom: &rbacv1.AggregationRule{
 						ClusterRoleSelectors: []metav1.LabelSelector{
@@ -177,9 +179,9 @@ func TestValidateRoleDefinitionSpec(t *testing.T) {
 		},
 		{
 			name: "reject aggregateFrom with restrictedVerbs",
-			rd: &RoleDefinition{
-				Spec: RoleDefinitionSpec{
-					TargetRole: DefinitionClusterRole,
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
 					TargetName: "test-role",
 					AggregateFrom: &rbacv1.AggregationRule{
 						ClusterRoleSelectors: []metav1.LabelSelector{
@@ -193,9 +195,9 @@ func TestValidateRoleDefinitionSpec(t *testing.T) {
 		},
 		{
 			name: "reject aggregateFrom with metrics access",
-			rd: &RoleDefinition{
-				Spec: RoleDefinitionSpec{
-					TargetRole: DefinitionClusterRole,
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
 					TargetName: "test-role",
 					AggregateFrom: &rbacv1.AggregationRule{
 						ClusterRoleSelectors: []metav1.LabelSelector{
@@ -209,9 +211,9 @@ func TestValidateRoleDefinitionSpec(t *testing.T) {
 		},
 		{
 			name: "reject aggregateFrom with empty selectors",
-			rd: &RoleDefinition{
-				Spec: RoleDefinitionSpec{
-					TargetRole: DefinitionClusterRole,
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
 					TargetName: "test-role",
 					AggregateFrom: &rbacv1.AggregationRule{
 						ClusterRoleSelectors: []metav1.LabelSelector{},
@@ -222,9 +224,9 @@ func TestValidateRoleDefinitionSpec(t *testing.T) {
 		},
 		{
 			name: "reject aggregateFrom without fragment label",
-			rd: &RoleDefinition{
-				Spec: RoleDefinitionSpec{
-					TargetRole: DefinitionClusterRole,
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
 					TargetName: "test-role",
 					AggregateFrom: &rbacv1.AggregationRule{
 						ClusterRoleSelectors: []metav1.LabelSelector{
@@ -239,9 +241,9 @@ func TestValidateRoleDefinitionSpec(t *testing.T) {
 		},
 		{
 			name: "reject aggregateFrom with system label",
-			rd: &RoleDefinition{
-				Spec: RoleDefinitionSpec{
-					TargetRole: DefinitionClusterRole,
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
 					TargetName: "test-role",
 					AggregateFrom: &rbacv1.AggregationRule{
 						ClusterRoleSelectors: []metav1.LabelSelector{
@@ -258,9 +260,9 @@ func TestValidateRoleDefinitionSpec(t *testing.T) {
 		},
 		{
 			name: "reject aggregateFrom with matchExpressions",
-			rd: &RoleDefinition{
-				Spec: RoleDefinitionSpec{
-					TargetRole: DefinitionClusterRole,
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
 					TargetName: "test-role",
 					AggregateFrom: &rbacv1.AggregationRule{
 						ClusterRoleSelectors: []metav1.LabelSelector{{
@@ -277,15 +279,15 @@ func TestValidateRoleDefinitionSpec(t *testing.T) {
 		},
 		{
 			name: "reject missing target fields",
-			rd: &RoleDefinition{
-				Spec: RoleDefinitionSpec{},
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{},
 			},
 			wantErr: "targetRole is required",
 		},
 		{
 			name: "reject invalid targetRole",
-			rd: &RoleDefinition{
-				Spec: RoleDefinitionSpec{
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
 					TargetRole: "InvalidRole",
 					TargetName: "test-role",
 				},
@@ -294,9 +296,9 @@ func TestValidateRoleDefinitionSpec(t *testing.T) {
 		},
 		{
 			name: "reject invalid targetNamespace",
-			rd: &RoleDefinition{
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionNamespacedRole,
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
 					TargetName:      "test-role",
 					TargetNamespace: "Bad/Name",
 				},
@@ -305,9 +307,9 @@ func TestValidateRoleDefinitionSpec(t *testing.T) {
 		},
 		{
 			name: "reject Role without targetNamespace",
-			rd: &RoleDefinition{
-				Spec: RoleDefinitionSpec{
-					TargetRole: DefinitionNamespacedRole,
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionNamespacedRole,
 					TargetName: "test-role",
 				},
 			},
@@ -315,9 +317,9 @@ func TestValidateRoleDefinitionSpec(t *testing.T) {
 		},
 		{
 			name: "reject ClusterRole with targetNamespace",
-			rd: &RoleDefinition{
-				Spec: RoleDefinitionSpec{
-					TargetRole:      DefinitionClusterRole,
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 					TargetName:      "test-role",
 					TargetNamespace: "default",
 				},

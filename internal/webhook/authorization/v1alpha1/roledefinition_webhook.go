@@ -20,6 +20,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
+
+	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 )
 
 // RoleDefinitionValidator implements admission.Validator for RoleDefinition.
@@ -31,7 +33,7 @@ type RoleDefinitionValidator struct {
 	Reader client.Reader
 }
 
-var _ admission.Validator[*RoleDefinition] = &RoleDefinitionValidator{}
+var _ admission.Validator[*authorizationv1alpha1.RoleDefinition] = &RoleDefinitionValidator{}
 
 func (v *RoleDefinitionValidator) reader() client.Reader {
 	if v.Reader != nil {
@@ -40,9 +42,9 @@ func (v *RoleDefinitionValidator) reader() client.Reader {
 	return v.Client
 }
 
-// SetupWebhookWithManager will setup the manager to manage the webhooks.
-func (r *RoleDefinition) SetupWebhookWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewWebhookManagedBy(mgr, r).
+// SetupRoleDefinitionWebhookWithManager registers the RoleDefinition validating webhook with the manager.
+func SetupRoleDefinitionWebhookWithManager(mgr ctrl.Manager) error {
+	return ctrl.NewWebhookManagedBy(mgr, &authorizationv1alpha1.RoleDefinition{}).
 		WithValidator(&RoleDefinitionValidator{Client: mgr.GetClient(), Reader: mgr.GetAPIReader()}).
 		Complete()
 }
@@ -52,7 +54,7 @@ func (r *RoleDefinition) SetupWebhookWithManager(mgr ctrl.Manager) error {
 // validateRestrictedAPIsVersions ensures every version entry starts with 'v'
 // and is at most maxVersionLength characters. This was previously a CEL XValidation rule but
 // the nested iteration over the RestrictedAPIGroup type exceeded the CEL cost budget.
-func validateRestrictedAPIsVersions(obj *RoleDefinition) error {
+func validateRestrictedAPIsVersions(obj *authorizationv1alpha1.RoleDefinition) error {
 	for i, group := range obj.Spec.RestrictedAPIs {
 		for j, gv := range group.Versions {
 			if !strings.HasPrefix(gv.Version, "v") || len(gv.Version) > maxVersionLength {
@@ -78,12 +80,12 @@ func listErrorToAdmission(resource string, err error) error {
 // validateNoDuplicateRestrictedAPIs rejects duplicate API group names in RestrictedAPIs.
 // Duplicate entries are ambiguous because only the first match is used during
 // filtering — subsequent entries for the same group name are silently ignored.
-func validateNoDuplicateRestrictedAPIs(obj *RoleDefinition) error {
+func validateNoDuplicateRestrictedAPIs(obj *authorizationv1alpha1.RoleDefinition) error {
 	seen := make(map[string]int, len(obj.Spec.RestrictedAPIs))
 	for i, group := range obj.Spec.RestrictedAPIs {
 		if prev, ok := seen[group.Name]; ok {
 			return apierrors.NewInvalid(
-				schema.GroupKind{Group: GroupVersion.Group, Kind: "RoleDefinition"},
+				schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: "RoleDefinition"},
 				obj.Name,
 				field.ErrorList{field.Duplicate(
 					field.NewPath("spec", "restrictedApis").Index(i).Child("name"),
@@ -97,8 +99,8 @@ func validateNoDuplicateRestrictedAPIs(obj *RoleDefinition) error {
 }
 
 // ValidateCreate implements admission.Validator for RoleDefinition.
-func (v *RoleDefinitionValidator) ValidateCreate(ctx context.Context, obj *RoleDefinition) (admission.Warnings, error) {
-	ctx, cancel := context.WithTimeout(ctx, WebhookCacheTimeout)
+func (v *RoleDefinitionValidator) ValidateCreate(ctx context.Context, obj *authorizationv1alpha1.RoleDefinition) (admission.Warnings, error) {
+	ctx, cancel := context.WithTimeout(ctx, authorizationv1alpha1.WebhookCacheTimeout)
 	defer cancel()
 
 	logger := log.FromContext(ctx).WithName("roledefinition-webhook")
@@ -108,7 +110,7 @@ func (v *RoleDefinitionValidator) ValidateCreate(ctx context.Context, obj *RoleD
 		return nil, err
 	}
 
-	warnings := ConstrainedImpersonationWarnings(obj.Spec.ConstrainedImpersonation, "spec.constrainedImpersonation")
+	warnings := authorizationv1alpha1.ConstrainedImpersonationWarnings(obj.Spec.ConstrainedImpersonation, "spec.constrainedImpersonation")
 
 	existingRD, err := v.findRoleDefinitionTargetConflict(ctx, obj)
 	if err != nil {
@@ -119,7 +121,7 @@ func (v *RoleDefinitionValidator) ValidateCreate(ctx context.Context, obj *RoleD
 		logger.Info("validation failed: duplicate targetName",
 			"name", obj.Name, "targetName", obj.Spec.TargetName, "conflictsWith", existingRD.Name)
 		return nil, apierrors.NewInvalid(
-			schema.GroupKind{Group: GroupVersion.Group, Kind: "RoleDefinition"},
+			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: "RoleDefinition"},
 			obj.Name,
 			field.ErrorList{field.Duplicate(field.NewPath("spec", "targetName"),
 				fmt.Sprintf("%s (already used by RoleDefinition %q)", obj.Spec.TargetName, existingRD.Name))})
@@ -133,7 +135,7 @@ func (v *RoleDefinitionValidator) ValidateCreate(ctx context.Context, obj *RoleD
 	}
 	if existingRRD != nil {
 		return nil, apierrors.NewInvalid(
-			schema.GroupKind{Group: GroupVersion.Group, Kind: "RoleDefinition"},
+			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: "RoleDefinition"},
 			obj.Name,
 			field.ErrorList{field.Duplicate(field.NewPath("spec", "targetName"),
 				fmt.Sprintf("%s (already used by RestrictedRoleDefinition %q)", obj.Spec.TargetName, existingRRD.Name))})
@@ -143,8 +145,8 @@ func (v *RoleDefinitionValidator) ValidateCreate(ctx context.Context, obj *RoleD
 }
 
 // ValidateUpdate implements admission.Validator for RoleDefinition.
-func (v *RoleDefinitionValidator) ValidateUpdate(ctx context.Context, oldObj, newObj *RoleDefinition) (admission.Warnings, error) {
-	ctx, cancel := context.WithTimeout(ctx, WebhookCacheTimeout)
+func (v *RoleDefinitionValidator) ValidateUpdate(ctx context.Context, oldObj, newObj *authorizationv1alpha1.RoleDefinition) (admission.Warnings, error) {
+	ctx, cancel := context.WithTimeout(ctx, authorizationv1alpha1.WebhookCacheTimeout)
 	defer cancel()
 
 	logger := log.FromContext(ctx).WithName("roledefinition-webhook")
@@ -165,14 +167,14 @@ func (v *RoleDefinitionValidator) ValidateUpdate(ctx context.Context, oldObj, ne
 	}
 	if len(allErrs) > 0 {
 		return nil, apierrors.NewInvalid(
-			schema.GroupKind{Group: GroupVersion.Group, Kind: "RoleDefinition"},
+			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: "RoleDefinition"},
 			newObj.Name, allErrs)
 	}
 
 	// Always check forbidden aggregation labels, even on metadata-only
 	// updates (which don't bump generation), to prevent adding a forbidden
 	// label via kubectl label or similar tools.
-	if newObj.Spec.TargetRole == DefinitionClusterRole {
+	if newObj.Spec.TargetRole == authorizationv1alpha1.DefinitionClusterRole {
 		if err := rejectForbiddenAggregationLabels(newObj); err != nil {
 			return nil, err
 		}
@@ -185,7 +187,7 @@ func (v *RoleDefinitionValidator) ValidateUpdate(ctx context.Context, oldObj, ne
 		return nil, err
 	}
 
-	warnings := ConstrainedImpersonationWarnings(newObj.Spec.ConstrainedImpersonation, "spec.constrainedImpersonation")
+	warnings := authorizationv1alpha1.ConstrainedImpersonationWarnings(newObj.Spec.ConstrainedImpersonation, "spec.constrainedImpersonation")
 
 	existingRD, err := v.findRoleDefinitionTargetConflict(ctx, newObj)
 	if err != nil {
@@ -196,7 +198,7 @@ func (v *RoleDefinitionValidator) ValidateUpdate(ctx context.Context, oldObj, ne
 		logger.Info("validation failed: duplicate targetName",
 			"name", newObj.Name, "targetName", newObj.Spec.TargetName, "conflictsWith", existingRD.Name)
 		return nil, apierrors.NewInvalid(
-			schema.GroupKind{Group: GroupVersion.Group, Kind: "RoleDefinition"},
+			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: "RoleDefinition"},
 			newObj.Name,
 			field.ErrorList{field.Duplicate(field.NewPath("spec", "targetName"),
 				fmt.Sprintf("%s (already used by RoleDefinition %q)", newObj.Spec.TargetName, existingRD.Name))})
@@ -210,7 +212,7 @@ func (v *RoleDefinitionValidator) ValidateUpdate(ctx context.Context, oldObj, ne
 	}
 	if existingRRD != nil {
 		return nil, apierrors.NewInvalid(
-			schema.GroupKind{Group: GroupVersion.Group, Kind: "RoleDefinition"},
+			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: "RoleDefinition"},
 			newObj.Name,
 			field.ErrorList{field.Duplicate(field.NewPath("spec", "targetName"),
 				fmt.Sprintf("%s (already used by RestrictedRoleDefinition %q)", newObj.Spec.TargetName, existingRRD.Name))})
@@ -222,12 +224,12 @@ func (v *RoleDefinitionValidator) ValidateUpdate(ctx context.Context, oldObj, ne
 //nolint:nilnil // A nil object with nil error means no conflicting targetName was found.
 func (v *RoleDefinitionValidator) findRoleDefinitionTargetConflict(
 	ctx context.Context,
-	obj *RoleDefinition,
-) (*RoleDefinition, error) {
+	obj *authorizationv1alpha1.RoleDefinition,
+) (*authorizationv1alpha1.RoleDefinition, error) {
 	reader := v.reader()
 	continueToken := ""
 	for {
-		rdList := &RoleDefinitionList{}
+		rdList := &authorizationv1alpha1.RoleDefinitionList{}
 		nextContinueToken, err := listAdmissionPage(ctx, reader, rdList, continueToken)
 		if err != nil {
 			return nil, err
@@ -250,12 +252,12 @@ func (v *RoleDefinitionValidator) findRoleDefinitionTargetConflict(
 //nolint:nilnil // A nil object with nil error means no conflicting targetName was found.
 func (v *RoleDefinitionValidator) findRestrictedRoleDefinitionTargetConflict(
 	ctx context.Context,
-	obj *RoleDefinition,
-) (*RestrictedRoleDefinition, error) {
+	obj *authorizationv1alpha1.RoleDefinition,
+) (*authorizationv1alpha1.RestrictedRoleDefinition, error) {
 	reader := v.reader()
 	continueToken := ""
 	for {
-		rrdList := &RestrictedRoleDefinitionList{}
+		rrdList := &authorizationv1alpha1.RestrictedRoleDefinitionList{}
 		nextContinueToken, err := listAdmissionPage(ctx, reader, rrdList, continueToken)
 		if err != nil {
 			return nil, err
@@ -275,16 +277,16 @@ func (v *RoleDefinitionValidator) findRestrictedRoleDefinitionTargetConflict(
 }
 
 // ValidateDelete implements admission.Validator for RoleDefinition.
-func (v *RoleDefinitionValidator) ValidateDelete(ctx context.Context, obj *RoleDefinition) (admission.Warnings, error) {
+func (v *RoleDefinitionValidator) ValidateDelete(ctx context.Context, obj *authorizationv1alpha1.RoleDefinition) (admission.Warnings, error) {
 	logger := log.FromContext(ctx).WithName("roledefinition-webhook")
 	logger.V(1).Info("validating delete", "name", obj.Name)
 	return nil, nil
 }
 
 // validateRoleDefinitionSpec validates the RoleDefinition spec fields.
-func validateRoleDefinitionSpec(obj *RoleDefinition) error {
+func validateRoleDefinitionSpec(obj *authorizationv1alpha1.RoleDefinition) error {
 	if err := validateRoleTargetFields(
-		schema.GroupKind{Group: GroupVersion.Group, Kind: "RoleDefinition"},
+		schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: "RoleDefinition"},
 		obj.Name,
 		obj.Spec.TargetRole,
 		obj.Spec.TargetName,
@@ -295,13 +297,13 @@ func validateRoleDefinitionSpec(obj *RoleDefinition) error {
 
 	// breakglassAllowed is only meaningful for ClusterRoles — Roles are
 	// namespace-scoped and not eligible for breakglass escalation.
-	if obj.Spec.BreakglassAllowed && obj.Spec.TargetRole == DefinitionNamespacedRole {
+	if obj.Spec.BreakglassAllowed && obj.Spec.TargetRole == authorizationv1alpha1.DefinitionNamespacedRole {
 		return apierrors.NewBadRequest("breakglassAllowed may only be set when targetRole is 'ClusterRole'")
 	}
 
 	// metricsAccessAllowed adds a non-resource URL rule, which is only valid
 	// on ClusterRoles.
-	if obj.Spec.MetricsAccessAllowed && obj.Spec.TargetRole == DefinitionNamespacedRole {
+	if obj.Spec.MetricsAccessAllowed && obj.Spec.TargetRole == authorizationv1alpha1.DefinitionNamespacedRole {
 		return apierrors.NewBadRequest("metricsAccessAllowed may only be set when targetRole is 'ClusterRole'")
 	}
 
@@ -324,7 +326,7 @@ func validateRoleDefinitionSpec(obj *RoleDefinition) error {
 	}
 
 	// Aggregation fields are only valid for ClusterRole targets
-	if obj.Spec.TargetRole != DefinitionClusterRole {
+	if obj.Spec.TargetRole != authorizationv1alpha1.DefinitionClusterRole {
 		if len(obj.Spec.AggregationLabels) > 0 {
 			return apierrors.NewBadRequest("aggregationLabels can only be used when targetRole is 'ClusterRole'")
 		}
@@ -335,7 +337,7 @@ func validateRoleDefinitionSpec(obj *RoleDefinition) error {
 
 	// Reject aggregation labels that target built-in ClusterRoles to prevent
 	// privilege escalation via ClusterRole aggregation.
-	if obj.Spec.TargetRole == DefinitionClusterRole {
+	if obj.Spec.TargetRole == authorizationv1alpha1.DefinitionClusterRole {
 		if err := rejectForbiddenAggregationLabels(obj); err != nil {
 			return err
 		}
@@ -354,13 +356,13 @@ func validateRoleDefinitionSpec(obj *RoleDefinition) error {
 	if obj.Spec.ConstrainedImpersonation != nil && obj.Spec.AggregateFrom != nil {
 		return apierrors.NewBadRequest("constrainedImpersonation is mutually exclusive with aggregateFrom")
 	}
-	if errs := ValidateConstrainedImpersonationSpec(
+	if errs := authorizationv1alpha1.ValidateConstrainedImpersonationSpec(
 		obj.Spec.ConstrainedImpersonation,
-		obj.Spec.TargetRole == DefinitionClusterRole,
+		obj.Spec.TargetRole == authorizationv1alpha1.DefinitionClusterRole,
 		field.NewPath("spec", "constrainedImpersonation"),
 	); len(errs) > 0 {
 		return apierrors.NewInvalid(
-			schema.GroupKind{Group: GroupVersion.Group, Kind: "RoleDefinition"}, obj.Name, errs)
+			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: "RoleDefinition"}, obj.Name, errs)
 	}
 
 	return nil
@@ -377,17 +379,17 @@ func validateRoleTargetFields(
 	switch {
 	case targetRole == "":
 		allErrs = append(allErrs, field.Required(field.NewPath("spec", "targetRole"), "targetRole is required"))
-	case targetRole != DefinitionClusterRole && targetRole != DefinitionNamespacedRole:
-		allErrs = append(allErrs, field.NotSupported(field.NewPath("spec", "targetRole"), targetRole, []string{DefinitionClusterRole, DefinitionNamespacedRole}))
-	case targetRole == DefinitionNamespacedRole && targetNamespace == "":
+	case targetRole != authorizationv1alpha1.DefinitionClusterRole && targetRole != authorizationv1alpha1.DefinitionNamespacedRole:
+		allErrs = append(allErrs, field.NotSupported(field.NewPath("spec", "targetRole"), targetRole, []string{authorizationv1alpha1.DefinitionClusterRole, authorizationv1alpha1.DefinitionNamespacedRole}))
+	case targetRole == authorizationv1alpha1.DefinitionNamespacedRole && targetNamespace == "":
 		allErrs = append(allErrs, field.Required(field.NewPath("spec", "targetNamespace"), "targetNamespace is required when targetRole is 'Role'"))
-	case targetRole == DefinitionClusterRole && targetNamespace != "":
+	case targetRole == authorizationv1alpha1.DefinitionClusterRole && targetNamespace != "":
 		allErrs = append(allErrs, field.Forbidden(field.NewPath("spec", "targetNamespace"), "targetNamespace must be empty when targetRole is 'ClusterRole'"))
 	}
 	if targetName == "" {
 		allErrs = append(allErrs, field.Required(field.NewPath("spec", "targetName"), "targetName is required"))
 	}
-	if targetNamespace != "" && targetRole != DefinitionClusterRole {
+	if targetNamespace != "" && targetRole != authorizationv1alpha1.DefinitionClusterRole {
 		for _, msg := range utilvalidation.IsDNS1123Label(targetNamespace) {
 			allErrs = append(allErrs, field.Invalid(field.NewPath("spec", "targetNamespace"), targetNamespace, msg))
 		}
@@ -408,11 +410,11 @@ const (
 // rejectForbiddenAggregationLabels checks spec.aggregationLabels for Kubernetes
 // RBAC aggregation keys. RoleDefinition must not feed generated rules into
 // built-in or externally managed aggregating roles.
-func rejectForbiddenAggregationLabels(obj *RoleDefinition) error {
+func rejectForbiddenAggregationLabels(obj *authorizationv1alpha1.RoleDefinition) error {
 	for key := range obj.Spec.AggregationLabels {
 		if strings.HasPrefix(key, kubernetesRBACAggregationLabelPrefix) {
 			return apierrors.NewForbidden(
-				schema.GroupResource{Group: GroupVersion.Group, Resource: "roledefinitions"},
+				schema.GroupResource{Group: authorizationv1alpha1.GroupVersion.Group, Resource: "roledefinitions"},
 				obj.Name,
 				field.Forbidden(
 					field.NewPath("spec", "aggregationLabels").Key(key),
@@ -424,11 +426,11 @@ func rejectForbiddenAggregationLabels(obj *RoleDefinition) error {
 	return nil
 }
 
-func rejectForbiddenMetadataAggregationLabels(obj *RoleDefinition) error {
+func rejectForbiddenMetadataAggregationLabels(obj *authorizationv1alpha1.RoleDefinition) error {
 	for key := range obj.Labels {
 		if strings.HasPrefix(key, kubernetesRBACAggregationLabelPrefix) {
 			return apierrors.NewForbidden(
-				schema.GroupResource{Group: GroupVersion.Group, Resource: "roledefinitions"},
+				schema.GroupResource{Group: authorizationv1alpha1.GroupVersion.Group, Resource: "roledefinitions"},
 				obj.Name,
 				field.Forbidden(
 					field.NewPath("metadata", "labels").Key(key),
@@ -441,8 +443,8 @@ func rejectForbiddenMetadataAggregationLabels(obj *RoleDefinition) error {
 }
 
 // ValidateRoleDefinitionAggregateFrom validates the AggregateFrom field constraints.
-func ValidateRoleDefinitionAggregateFrom(obj *RoleDefinition) error {
-	if obj.Spec.TargetRole != DefinitionClusterRole {
+func ValidateRoleDefinitionAggregateFrom(obj *authorizationv1alpha1.RoleDefinition) error {
+	if obj.Spec.TargetRole != authorizationv1alpha1.DefinitionClusterRole {
 		return apierrors.NewBadRequest("aggregateFrom can only be used when targetRole is 'ClusterRole'")
 	}
 	if len(obj.Spec.RestrictedAPIs) > 0 || len(obj.Spec.RestrictedResources) > 0 || len(obj.Spec.RestrictedVerbs) > 0 {
@@ -461,7 +463,7 @@ func ValidateRoleDefinitionAggregateFrom(obj *RoleDefinition) error {
 	for i, selector := range obj.Spec.AggregateFrom.ClusterRoleSelectors {
 		if len(selector.MatchLabels) == 0 && len(selector.MatchExpressions) == 0 {
 			return apierrors.NewForbidden(
-				schema.GroupResource{Group: GroupVersion.Group, Resource: "roledefinitions"},
+				schema.GroupResource{Group: authorizationv1alpha1.GroupVersion.Group, Resource: "roledefinitions"},
 				obj.Name,
 				field.Forbidden(
 					field.NewPath("spec", "aggregateFrom", "clusterRoleSelectors").Index(i),
@@ -476,11 +478,11 @@ func ValidateRoleDefinitionAggregateFrom(obj *RoleDefinition) error {
 	return nil
 }
 
-func validateAggregateFromSelector(obj *RoleDefinition, index int, selector metav1.LabelSelector) error {
+func validateAggregateFromSelector(obj *authorizationv1alpha1.RoleDefinition, index int, selector metav1.LabelSelector) error {
 	selectorPath := field.NewPath("spec", "aggregateFrom", "clusterRoleSelectors").Index(index)
 	if len(selector.MatchExpressions) > 0 {
 		return apierrors.NewForbidden(
-			schema.GroupResource{Group: GroupVersion.Group, Resource: "roledefinitions"},
+			schema.GroupResource{Group: authorizationv1alpha1.GroupVersion.Group, Resource: "roledefinitions"},
 			obj.Name,
 			field.Forbidden(
 				selectorPath.Child("matchExpressions"),
@@ -490,7 +492,7 @@ func validateAggregateFromSelector(obj *RoleDefinition, index int, selector meta
 	}
 	if selector.MatchLabels[aggregateFromFragmentLabelKey] != aggregateFromFragmentLabelValue {
 		return apierrors.NewForbidden(
-			schema.GroupResource{Group: GroupVersion.Group, Resource: "roledefinitions"},
+			schema.GroupResource{Group: authorizationv1alpha1.GroupVersion.Group, Resource: "roledefinitions"},
 			obj.Name,
 			field.Forbidden(
 				selectorPath.Child("matchLabels").Key(aggregateFromFragmentLabelKey),
@@ -500,7 +502,7 @@ func validateAggregateFromSelector(obj *RoleDefinition, index int, selector meta
 	}
 	if selector.MatchLabels[aggregateFromScopeLabelKey] == "" {
 		return apierrors.NewForbidden(
-			schema.GroupResource{Group: GroupVersion.Group, Resource: "roledefinitions"},
+			schema.GroupResource{Group: authorizationv1alpha1.GroupVersion.Group, Resource: "roledefinitions"},
 			obj.Name,
 			field.Forbidden(
 				selectorPath.Child("matchLabels").Key(aggregateFromScopeLabelKey),
@@ -511,7 +513,7 @@ func validateAggregateFromSelector(obj *RoleDefinition, index int, selector meta
 	for key := range selector.MatchLabels {
 		if key != aggregateFromFragmentLabelKey && key != aggregateFromScopeLabelKey {
 			return apierrors.NewForbidden(
-				schema.GroupResource{Group: GroupVersion.Group, Resource: "roledefinitions"},
+				schema.GroupResource{Group: authorizationv1alpha1.GroupVersion.Group, Resource: "roledefinitions"},
 				obj.Name,
 				field.Forbidden(
 					selectorPath.Child("matchLabels").Key(key),

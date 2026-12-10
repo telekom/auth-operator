@@ -26,6 +26,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
+	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 	"github.com/telekom/auth-operator/test/envtestutil"
 	// +kubebuilder:scaffold:imports
 )
@@ -52,11 +53,11 @@ var _ = BeforeSuite(func() {
 
 	By("bootstrapping test environment")
 	testEnv = &envtest.Environment{
-		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "..", "config", "crd", "bases")},
+		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "..", "..", "config", "crd", "bases")},
 		ErrorIfCRDPathMissing: true,
 
 		WebhookInstallOptions: envtest.WebhookInstallOptions{
-			Paths: []string{filepath.Join("..", "..", "..", "config", "webhook")},
+			Paths: []string{filepath.Join("..", "..", "..", "..", "config", "webhook")},
 		},
 	}
 
@@ -66,7 +67,7 @@ var _ = BeforeSuite(func() {
 		// Get the directory of this test file to build an absolute path
 		_, thisFile, _, ok := runtime.Caller(0)
 		Expect(ok).To(BeTrue(), "failed to determine caller information for BinaryAssetsDirectory")
-		repoRoot := filepath.Join(filepath.Dir(thisFile), "..", "..", "..")
+		repoRoot := filepath.Join(filepath.Dir(thisFile), "..", "..", "..", "..")
 		// Ensure we have an absolute path (runtime.Caller may return relative paths in some build modes)
 		absRepoRoot, absErr := filepath.Abs(repoRoot)
 		Expect(absErr).NotTo(HaveOccurred(), "failed to determine absolute repo root for BinaryAssetsDirectory")
@@ -87,7 +88,7 @@ var _ = BeforeSuite(func() {
 	Expect(cfg).NotTo(BeNil())
 
 	scheme := apimachineryruntime.NewScheme()
-	err = AddToScheme(scheme)
+	err = authorizationv1alpha1.AddToScheme(scheme)
 	Expect(err).NotTo(HaveOccurred())
 
 	err = admissionv1.AddToScheme(scheme)
@@ -117,29 +118,29 @@ var _ = BeforeSuite(func() {
 	})
 	Expect(err).NotTo(HaveOccurred())
 
-	err = (&RoleDefinition{}).SetupWebhookWithManager(mgr)
+	err = SetupRoleDefinitionWebhookWithManager(mgr)
 	Expect(err).NotTo(HaveOccurred())
 
-	err = (&BindDefinition{}).SetupWebhookWithManager(mgr)
+	err = SetupBindDefinitionWebhookWithManager(mgr)
 	Expect(err).NotTo(HaveOccurred())
 
-	err = (&WebhookAuthorizer{}).SetupWebhookWithManager(mgr)
+	err = SetupWebhookAuthorizerWebhookWithManager(mgr)
 	Expect(err).NotTo(HaveOccurred())
 
-	err = (&RBACPolicy{}).SetupWebhookWithManager(mgr)
+	err = SetupRBACPolicyWebhookWithManager(mgr)
 	Expect(err).NotTo(HaveOccurred())
 
-	err = (&RestrictedBindDefinition{}).SetupWebhookWithManager(mgr)
+	err = SetupRestrictedBindDefinitionWebhookWithManager(mgr)
 	Expect(err).NotTo(HaveOccurred())
 
-	err = (&RestrictedRoleDefinition{}).SetupWebhookWithManager(mgr)
+	err = SetupRestrictedRoleDefinitionWebhookWithManager(mgr)
 	Expect(err).NotTo(HaveOccurred())
 
 	// Register field indexes retained by this envtest manager setup.
 	// Inlined here to avoid import cycle with pkg/indexer.
-	err = mgr.GetFieldIndexer().IndexField(ctx, &RoleDefinition{}, TargetNameField,
+	err = mgr.GetFieldIndexer().IndexField(ctx, &authorizationv1alpha1.RoleDefinition{}, authorizationv1alpha1.TargetNameField,
 		func(obj client.Object) []string {
-			rd, ok := obj.(*RoleDefinition)
+			rd, ok := obj.(*authorizationv1alpha1.RoleDefinition)
 			if !ok || rd.Spec.TargetName == "" {
 				return nil
 			}
@@ -147,9 +148,9 @@ var _ = BeforeSuite(func() {
 		})
 	Expect(err).NotTo(HaveOccurred())
 
-	err = mgr.GetFieldIndexer().IndexField(ctx, &RoleDefinition{}, TargetRoleField,
+	err = mgr.GetFieldIndexer().IndexField(ctx, &authorizationv1alpha1.RoleDefinition{}, authorizationv1alpha1.TargetRoleField,
 		func(obj client.Object) []string {
-			rd, ok := obj.(*RoleDefinition)
+			rd, ok := obj.(*authorizationv1alpha1.RoleDefinition)
 			if !ok || rd.Spec.TargetRole == "" {
 				return nil
 			}
@@ -157,9 +158,9 @@ var _ = BeforeSuite(func() {
 		})
 	Expect(err).NotTo(HaveOccurred())
 
-	err = mgr.GetFieldIndexer().IndexField(ctx, &RoleDefinition{}, TargetNamespaceField,
+	err = mgr.GetFieldIndexer().IndexField(ctx, &authorizationv1alpha1.RoleDefinition{}, authorizationv1alpha1.TargetNamespaceField,
 		func(obj client.Object) []string {
-			rd, ok := obj.(*RoleDefinition)
+			rd, ok := obj.(*authorizationv1alpha1.RoleDefinition)
 			if !ok || rd.Spec.TargetNamespace == "" {
 				return nil
 			}
@@ -167,9 +168,9 @@ var _ = BeforeSuite(func() {
 		})
 	Expect(err).NotTo(HaveOccurred())
 
-	err = mgr.GetFieldIndexer().IndexField(ctx, &BindDefinition{}, TargetNameField,
+	err = mgr.GetFieldIndexer().IndexField(ctx, &authorizationv1alpha1.BindDefinition{}, authorizationv1alpha1.TargetNameField,
 		func(obj client.Object) []string {
-			bd, ok := obj.(*BindDefinition)
+			bd, ok := obj.(*authorizationv1alpha1.BindDefinition)
 			if !ok || bd.Spec.TargetName == "" {
 				return nil
 			}
@@ -177,9 +178,9 @@ var _ = BeforeSuite(func() {
 		})
 	Expect(err).NotTo(HaveOccurred())
 
-	err = mgr.GetFieldIndexer().IndexField(ctx, &RestrictedBindDefinition{}, TargetNameField,
+	err = mgr.GetFieldIndexer().IndexField(ctx, &authorizationv1alpha1.RestrictedBindDefinition{}, authorizationv1alpha1.TargetNameField,
 		func(obj client.Object) []string {
-			rbd, ok := obj.(*RestrictedBindDefinition)
+			rbd, ok := obj.(*authorizationv1alpha1.RestrictedBindDefinition)
 			if !ok || rbd.Spec.TargetName == "" {
 				return nil
 			}
@@ -187,9 +188,9 @@ var _ = BeforeSuite(func() {
 		})
 	Expect(err).NotTo(HaveOccurred())
 
-	err = mgr.GetFieldIndexer().IndexField(ctx, &RestrictedRoleDefinition{}, TargetNameField,
+	err = mgr.GetFieldIndexer().IndexField(ctx, &authorizationv1alpha1.RestrictedRoleDefinition{}, authorizationv1alpha1.TargetNameField,
 		func(obj client.Object) []string {
-			rrd, ok := obj.(*RestrictedRoleDefinition)
+			rrd, ok := obj.(*authorizationv1alpha1.RestrictedRoleDefinition)
 			if !ok || rrd.Spec.TargetName == "" {
 				return nil
 			}
@@ -197,9 +198,9 @@ var _ = BeforeSuite(func() {
 		})
 	Expect(err).NotTo(HaveOccurred())
 
-	err = mgr.GetFieldIndexer().IndexField(ctx, &RestrictedRoleDefinition{}, TargetRoleField,
+	err = mgr.GetFieldIndexer().IndexField(ctx, &authorizationv1alpha1.RestrictedRoleDefinition{}, authorizationv1alpha1.TargetRoleField,
 		func(obj client.Object) []string {
-			rrd, ok := obj.(*RestrictedRoleDefinition)
+			rrd, ok := obj.(*authorizationv1alpha1.RestrictedRoleDefinition)
 			if !ok || rrd.Spec.TargetRole == "" {
 				return nil
 			}
@@ -207,9 +208,9 @@ var _ = BeforeSuite(func() {
 		})
 	Expect(err).NotTo(HaveOccurred())
 
-	err = mgr.GetFieldIndexer().IndexField(ctx, &RestrictedRoleDefinition{}, TargetNamespaceField,
+	err = mgr.GetFieldIndexer().IndexField(ctx, &authorizationv1alpha1.RestrictedRoleDefinition{}, authorizationv1alpha1.TargetNamespaceField,
 		func(obj client.Object) []string {
-			rrd, ok := obj.(*RestrictedRoleDefinition)
+			rrd, ok := obj.(*authorizationv1alpha1.RestrictedRoleDefinition)
 			if !ok || rrd.Spec.TargetNamespace == "" {
 				return nil
 			}
@@ -217,9 +218,9 @@ var _ = BeforeSuite(func() {
 		})
 	Expect(err).NotTo(HaveOccurred())
 
-	err = mgr.GetFieldIndexer().IndexField(ctx, &RestrictedBindDefinition{}, PolicyRefField,
+	err = mgr.GetFieldIndexer().IndexField(ctx, &authorizationv1alpha1.RestrictedBindDefinition{}, authorizationv1alpha1.PolicyRefField,
 		func(obj client.Object) []string {
-			rbd, ok := obj.(*RestrictedBindDefinition)
+			rbd, ok := obj.(*authorizationv1alpha1.RestrictedBindDefinition)
 			if !ok || rbd.Spec.PolicyRef.Name == "" {
 				return nil
 			}
@@ -227,9 +228,9 @@ var _ = BeforeSuite(func() {
 		})
 	Expect(err).NotTo(HaveOccurred())
 
-	err = mgr.GetFieldIndexer().IndexField(ctx, &RestrictedRoleDefinition{}, PolicyRefField,
+	err = mgr.GetFieldIndexer().IndexField(ctx, &authorizationv1alpha1.RestrictedRoleDefinition{}, authorizationv1alpha1.PolicyRefField,
 		func(obj client.Object) []string {
-			rrd, ok := obj.(*RestrictedRoleDefinition)
+			rrd, ok := obj.(*authorizationv1alpha1.RestrictedRoleDefinition)
 			if !ok || rrd.Spec.PolicyRef.Name == "" {
 				return nil
 			}
@@ -237,9 +238,9 @@ var _ = BeforeSuite(func() {
 		})
 	Expect(err).NotTo(HaveOccurred())
 
-	err = mgr.GetFieldIndexer().IndexField(ctx, &RBACPolicy{}, HasDefaultAssignmentField,
+	err = mgr.GetFieldIndexer().IndexField(ctx, &authorizationv1alpha1.RBACPolicy{}, authorizationv1alpha1.HasDefaultAssignmentField,
 		func(obj client.Object) []string {
-			policy, ok := obj.(*RBACPolicy)
+			policy, ok := obj.(*authorizationv1alpha1.RBACPolicy)
 			if !ok {
 				return nil
 			}

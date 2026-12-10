@@ -23,6 +23,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
+	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 	"github.com/telekom/auth-operator/pkg/helpers"
 )
 
@@ -60,36 +61,36 @@ func newAdmissionIndexedClient(t *testing.T, scheme *runtime.Scheme, objs ...cli
 	return fake.NewClientBuilder().
 		WithScheme(scheme).
 		WithObjects(objs...).
-		WithIndex(&RestrictedBindDefinition{}, TargetNameField, func(obj client.Object) []string {
-			return []string{obj.(*RestrictedBindDefinition).Spec.TargetName}
+		WithIndex(&authorizationv1alpha1.RestrictedBindDefinition{}, authorizationv1alpha1.TargetNameField, func(obj client.Object) []string {
+			return []string{obj.(*authorizationv1alpha1.RestrictedBindDefinition).Spec.TargetName}
 		}).
-		WithIndex(&BindDefinition{}, TargetNameField, func(obj client.Object) []string {
-			return []string{obj.(*BindDefinition).Spec.TargetName}
+		WithIndex(&authorizationv1alpha1.BindDefinition{}, authorizationv1alpha1.TargetNameField, func(obj client.Object) []string {
+			return []string{obj.(*authorizationv1alpha1.BindDefinition).Spec.TargetName}
 		}).
-		WithIndex(&RestrictedRoleDefinition{}, TargetNameField, func(obj client.Object) []string {
-			return []string{obj.(*RestrictedRoleDefinition).Spec.TargetName}
+		WithIndex(&authorizationv1alpha1.RestrictedRoleDefinition{}, authorizationv1alpha1.TargetNameField, func(obj client.Object) []string {
+			return []string{obj.(*authorizationv1alpha1.RestrictedRoleDefinition).Spec.TargetName}
 		}).
-		WithIndex(&RestrictedRoleDefinition{}, TargetRoleField, func(obj client.Object) []string {
-			return []string{obj.(*RestrictedRoleDefinition).Spec.TargetRole}
+		WithIndex(&authorizationv1alpha1.RestrictedRoleDefinition{}, authorizationv1alpha1.TargetRoleField, func(obj client.Object) []string {
+			return []string{obj.(*authorizationv1alpha1.RestrictedRoleDefinition).Spec.TargetRole}
 		}).
-		WithIndex(&RestrictedRoleDefinition{}, TargetNamespaceField, func(obj client.Object) []string {
-			return []string{obj.(*RestrictedRoleDefinition).Spec.TargetNamespace}
+		WithIndex(&authorizationv1alpha1.RestrictedRoleDefinition{}, authorizationv1alpha1.TargetNamespaceField, func(obj client.Object) []string {
+			return []string{obj.(*authorizationv1alpha1.RestrictedRoleDefinition).Spec.TargetNamespace}
 		}).
-		WithIndex(&RoleDefinition{}, TargetNameField, func(obj client.Object) []string {
-			return []string{obj.(*RoleDefinition).Spec.TargetName}
+		WithIndex(&authorizationv1alpha1.RoleDefinition{}, authorizationv1alpha1.TargetNameField, func(obj client.Object) []string {
+			return []string{obj.(*authorizationv1alpha1.RoleDefinition).Spec.TargetName}
 		}).
-		WithIndex(&RoleDefinition{}, TargetRoleField, func(obj client.Object) []string {
-			return []string{obj.(*RoleDefinition).Spec.TargetRole}
+		WithIndex(&authorizationv1alpha1.RoleDefinition{}, authorizationv1alpha1.TargetRoleField, func(obj client.Object) []string {
+			return []string{obj.(*authorizationv1alpha1.RoleDefinition).Spec.TargetRole}
 		}).
-		WithIndex(&RoleDefinition{}, TargetNamespaceField, func(obj client.Object) []string {
-			return []string{obj.(*RoleDefinition).Spec.TargetNamespace}
+		WithIndex(&authorizationv1alpha1.RoleDefinition{}, authorizationv1alpha1.TargetNamespaceField, func(obj client.Object) []string {
+			return []string{obj.(*authorizationv1alpha1.RoleDefinition).Spec.TargetNamespace}
 		}).
-		WithIndex(&RBACPolicy{}, HasDefaultAssignmentField, rbacPolicyDefaultAssignmentIndexFunc).
+		WithIndex(&authorizationv1alpha1.RBACPolicy{}, authorizationv1alpha1.HasDefaultAssignmentField, rbacPolicyDefaultAssignmentIndexFunc).
 		Build()
 }
 
 func rbacPolicyDefaultAssignmentIndexFunc(obj client.Object) []string {
-	policy, ok := obj.(*RBACPolicy)
+	policy, ok := obj.(*authorizationv1alpha1.RBACPolicy)
 	if !ok {
 		return nil
 	}
@@ -101,21 +102,21 @@ func rbacPolicyDefaultAssignmentIndexFunc(obj client.Object) []string {
 
 func TestRestrictedValidatorsUseReaderForDefaultPolicyAssignment(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := AddToScheme(scheme); err != nil {
+	if err := authorizationv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("add scheme: %v", err)
 	}
 
-	selectedPolicy := &RBACPolicy{
+	selectedPolicy := &authorizationv1alpha1.RBACPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: "selected-policy"},
-		Spec: RBACPolicySpec{
-			AppliesTo: PolicyScope{Namespaces: []string{"default"}},
+		Spec: authorizationv1alpha1.RBACPolicySpec{
+			AppliesTo: authorizationv1alpha1.PolicyScope{Namespaces: []string{"default"}},
 		},
 	}
-	assignedPolicy := &RBACPolicy{
+	assignedPolicy := &authorizationv1alpha1.RBACPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: "assigned-policy"},
-		Spec: RBACPolicySpec{
-			AppliesTo: PolicyScope{Namespaces: []string{"default"}},
-			DefaultAssignment: &DefaultPolicyAssignment{
+		Spec: authorizationv1alpha1.RBACPolicySpec{
+			AppliesTo: authorizationv1alpha1.PolicyScope{Namespaces: []string{"default"}},
+			DefaultAssignment: &authorizationv1alpha1.DefaultPolicyAssignment{
 				Groups: []string{"oidc:team-a-admins"},
 			},
 		},
@@ -125,31 +126,31 @@ func TestRestrictedValidatorsUseReaderForDefaultPolicyAssignment(t *testing.T) {
 		return fake.NewClientBuilder().
 			WithScheme(scheme).
 			WithObjects(objs...).
-			WithIndex(&RestrictedBindDefinition{}, TargetNameField, func(obj client.Object) []string {
-				return []string{obj.(*RestrictedBindDefinition).Spec.TargetName}
+			WithIndex(&authorizationv1alpha1.RestrictedBindDefinition{}, authorizationv1alpha1.TargetNameField, func(obj client.Object) []string {
+				return []string{obj.(*authorizationv1alpha1.RestrictedBindDefinition).Spec.TargetName}
 			}).
-			WithIndex(&BindDefinition{}, TargetNameField, func(obj client.Object) []string {
-				return []string{obj.(*BindDefinition).Spec.TargetName}
+			WithIndex(&authorizationv1alpha1.BindDefinition{}, authorizationv1alpha1.TargetNameField, func(obj client.Object) []string {
+				return []string{obj.(*authorizationv1alpha1.BindDefinition).Spec.TargetName}
 			}).
-			WithIndex(&RestrictedRoleDefinition{}, TargetNameField, func(obj client.Object) []string {
-				return []string{obj.(*RestrictedRoleDefinition).Spec.TargetName}
+			WithIndex(&authorizationv1alpha1.RestrictedRoleDefinition{}, authorizationv1alpha1.TargetNameField, func(obj client.Object) []string {
+				return []string{obj.(*authorizationv1alpha1.RestrictedRoleDefinition).Spec.TargetName}
 			}).
-			WithIndex(&RestrictedRoleDefinition{}, TargetRoleField, func(obj client.Object) []string {
-				return []string{obj.(*RestrictedRoleDefinition).Spec.TargetRole}
+			WithIndex(&authorizationv1alpha1.RestrictedRoleDefinition{}, authorizationv1alpha1.TargetRoleField, func(obj client.Object) []string {
+				return []string{obj.(*authorizationv1alpha1.RestrictedRoleDefinition).Spec.TargetRole}
 			}).
-			WithIndex(&RestrictedRoleDefinition{}, TargetNamespaceField, func(obj client.Object) []string {
-				return []string{obj.(*RestrictedRoleDefinition).Spec.TargetNamespace}
+			WithIndex(&authorizationv1alpha1.RestrictedRoleDefinition{}, authorizationv1alpha1.TargetNamespaceField, func(obj client.Object) []string {
+				return []string{obj.(*authorizationv1alpha1.RestrictedRoleDefinition).Spec.TargetNamespace}
 			}).
-			WithIndex(&RoleDefinition{}, TargetNameField, func(obj client.Object) []string {
-				return []string{obj.(*RoleDefinition).Spec.TargetName}
+			WithIndex(&authorizationv1alpha1.RoleDefinition{}, authorizationv1alpha1.TargetNameField, func(obj client.Object) []string {
+				return []string{obj.(*authorizationv1alpha1.RoleDefinition).Spec.TargetName}
 			}).
-			WithIndex(&RoleDefinition{}, TargetRoleField, func(obj client.Object) []string {
-				return []string{obj.(*RoleDefinition).Spec.TargetRole}
+			WithIndex(&authorizationv1alpha1.RoleDefinition{}, authorizationv1alpha1.TargetRoleField, func(obj client.Object) []string {
+				return []string{obj.(*authorizationv1alpha1.RoleDefinition).Spec.TargetRole}
 			}).
-			WithIndex(&RoleDefinition{}, TargetNamespaceField, func(obj client.Object) []string {
-				return []string{obj.(*RoleDefinition).Spec.TargetNamespace}
+			WithIndex(&authorizationv1alpha1.RoleDefinition{}, authorizationv1alpha1.TargetNamespaceField, func(obj client.Object) []string {
+				return []string{obj.(*authorizationv1alpha1.RoleDefinition).Spec.TargetNamespace}
 			}).
-			WithIndex(&RBACPolicy{}, HasDefaultAssignmentField, rbacPolicyDefaultAssignmentIndexFunc).
+			WithIndex(&authorizationv1alpha1.RBACPolicy{}, authorizationv1alpha1.HasDefaultAssignmentField, rbacPolicyDefaultAssignmentIndexFunc).
 			Build()
 	}
 
@@ -167,15 +168,15 @@ func TestRestrictedValidatorsUseReaderForDefaultPolicyAssignment(t *testing.T) {
 
 	t.Run("RestrictedBindDefinition", func(t *testing.T) {
 		validator := &RestrictedBindDefinitionValidator{Client: cachedClient, Reader: apiReader}
-		rbd := &RestrictedBindDefinition{
+		rbd := &authorizationv1alpha1.RestrictedBindDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "reader-rbd"},
-			Spec: RestrictedBindDefinitionSpec{
-				PolicyRef:  RBACPolicyReference{Name: selectedPolicy.Name},
+			Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+				PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: selectedPolicy.Name},
 				TargetName: "reader-rbd",
 				Subjects: []rbacv1.Subject{
 					{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: "alice"},
 				},
-				ClusterRoleBindings: &ClusterBinding{ClusterRoleRefs: []string{"view"}},
+				ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{ClusterRoleRefs: []string{"view"}},
 			},
 		}
 		if _, err := validator.ValidateCreate(ctxGroup, rbd); err == nil {
@@ -206,11 +207,11 @@ func TestRestrictedValidatorsUseReaderForDefaultPolicyAssignment(t *testing.T) {
 
 	t.Run("RestrictedRoleDefinition", func(t *testing.T) {
 		validator := &RestrictedRoleDefinitionValidator{Client: cachedClient, Reader: apiReader}
-		rrd := &RestrictedRoleDefinition{
+		rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "reader-rrd"},
-			Spec: RestrictedRoleDefinitionSpec{
-				PolicyRef:       RBACPolicyReference{Name: selectedPolicy.Name},
-				TargetRole:      DefinitionClusterRole,
+			Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+				PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: selectedPolicy.Name},
+				TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 				TargetName:      "reader-rrd",
 				ScopeNamespaced: false,
 			},
@@ -225,16 +226,16 @@ func TestRestrictedValidatorsUseReaderForDefaultPolicyAssignment(t *testing.T) {
 
 func TestUnrestrictedValidatorsUseReaderForAdmissionCriticalLookups(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := AddToScheme(scheme); err != nil {
+	if err := authorizationv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("add scheme: %v", err)
 	}
 
 	cachedClient := newAdmissionIndexedClient(t, scheme)
 
 	t.Run("BindDefinition sees live RestrictedBindDefinition target collision", func(t *testing.T) {
-		existing := &RestrictedBindDefinition{
+		existing := &authorizationv1alpha1.RestrictedBindDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "restricted-binding"},
-			Spec: RestrictedBindDefinitionSpec{
+			Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
 				TargetName: "shared-binding-target",
 			},
 		}
@@ -244,21 +245,21 @@ func TestUnrestrictedValidatorsUseReaderForAdmissionCriticalLookups(t *testing.T
 				existing,
 			),
 		}
-		bd := &BindDefinition{
+		bd := &authorizationv1alpha1.BindDefinition{
 			ObjectMeta: metav1.ObjectMeta{
 				Name: "plain-binding",
 				Annotations: map[string]string{
-					MissingRolePolicyAnnotation: string(MissingRolePolicyIgnore),
+					authorizationv1alpha1.MissingRolePolicyAnnotation: string(authorizationv1alpha1.MissingRolePolicyIgnore),
 				},
 			},
-			Spec: BindDefinitionSpec{
+			Spec: authorizationv1alpha1.BindDefinitionSpec{
 				TargetName: "shared-binding-target",
 				Subjects: []rbacv1.Subject{{
 					Kind:     rbacv1.UserKind,
 					APIGroup: rbacv1.GroupName,
 					Name:     "alice",
 				}},
-				ClusterRoleBindings: ClusterBinding{
+				ClusterRoleBindings: authorizationv1alpha1.ClusterBinding{
 					ClusterRoleRefs: []string{"view"},
 				},
 			},
@@ -272,11 +273,11 @@ func TestUnrestrictedValidatorsUseReaderForAdmissionCriticalLookups(t *testing.T
 	})
 
 	t.Run("RoleDefinition sees live RestrictedRoleDefinition target collision", func(t *testing.T) {
-		existing := &RestrictedRoleDefinition{
+		existing := &authorizationv1alpha1.RestrictedRoleDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "restricted-role"},
-			Spec: RestrictedRoleDefinitionSpec{
+			Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
 				TargetName: "shared-role-target",
-				TargetRole: DefinitionClusterRole,
+				TargetRole: authorizationv1alpha1.DefinitionClusterRole,
 			},
 		}
 		validator := &RoleDefinitionValidator{
@@ -285,11 +286,11 @@ func TestUnrestrictedValidatorsUseReaderForAdmissionCriticalLookups(t *testing.T
 				existing,
 			),
 		}
-		rd := &RoleDefinition{
+		rd := &authorizationv1alpha1.RoleDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "plain-role"},
-			Spec: RoleDefinitionSpec{
+			Spec: authorizationv1alpha1.RoleDefinitionSpec{
 				TargetName: "shared-role-target",
-				TargetRole: DefinitionClusterRole,
+				TargetRole: authorizationv1alpha1.DefinitionClusterRole,
 			},
 		}
 
@@ -303,14 +304,14 @@ func TestUnrestrictedValidatorsUseReaderForAdmissionCriticalLookups(t *testing.T
 
 func TestRestrictedValidatorsUseReaderForAdmissionCriticalLookups(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := AddToScheme(scheme); err != nil {
+	if err := authorizationv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("add scheme: %v", err)
 	}
 
-	policy := &RBACPolicy{
+	policy := &authorizationv1alpha1.RBACPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: "reader-policy"},
-		Spec: RBACPolicySpec{
-			AppliesTo: PolicyScope{Namespaces: []string{"default"}},
+		Spec: authorizationv1alpha1.RBACPolicySpec{
+			AppliesTo: authorizationv1alpha1.PolicyScope{Namespaces: []string{"default"}},
 		},
 	}
 	newClient := func(objs ...client.Object) client.Client {
@@ -323,15 +324,15 @@ func TestRestrictedValidatorsUseReaderForAdmissionCriticalLookups(t *testing.T) 
 			Client: cachedClient,
 			Reader: newClient(policy.DeepCopy()),
 		}
-		rbd := &RestrictedBindDefinition{
+		rbd := &authorizationv1alpha1.RestrictedBindDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "reader-policy-rbd"},
-			Spec: RestrictedBindDefinitionSpec{
-				PolicyRef:  RBACPolicyReference{Name: policy.Name},
+			Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+				PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
 				TargetName: "reader-policy-rbd",
 				Subjects: []rbacv1.Subject{
 					{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "team-a"},
 				},
-				ClusterRoleBindings: &ClusterBinding{ClusterRoleRefs: []string{"view"}},
+				ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{ClusterRoleRefs: []string{"view"}},
 			},
 		}
 		if _, err := validator.ValidateCreate(context.Background(), rbd); err != nil {
@@ -340,15 +341,15 @@ func TestRestrictedValidatorsUseReaderForAdmissionCriticalLookups(t *testing.T) 
 	})
 
 	t.Run("RestrictedBindDefinition duplicate target uses reader", func(t *testing.T) {
-		existing := &RestrictedBindDefinition{
+		existing := &authorizationv1alpha1.RestrictedBindDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "existing-rbd"},
-			Spec: RestrictedBindDefinitionSpec{
-				PolicyRef:  RBACPolicyReference{Name: policy.Name},
+			Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+				PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
 				TargetName: "shared-rbd-target",
 				Subjects: []rbacv1.Subject{
 					{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "team-a"},
 				},
-				ClusterRoleBindings: &ClusterBinding{ClusterRoleRefs: []string{"view"}},
+				ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{ClusterRoleRefs: []string{"view"}},
 			},
 		}
 		validator := &RestrictedBindDefinitionValidator{
@@ -365,11 +366,11 @@ func TestRestrictedValidatorsUseReaderForAdmissionCriticalLookups(t *testing.T) 
 	})
 
 	t.Run("RestrictedRoleDefinition duplicate target uses reader", func(t *testing.T) {
-		existing := &RestrictedRoleDefinition{
+		existing := &authorizationv1alpha1.RestrictedRoleDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "existing-rrd"},
-			Spec: RestrictedRoleDefinitionSpec{
-				PolicyRef:       RBACPolicyReference{Name: policy.Name},
-				TargetRole:      DefinitionClusterRole,
+			Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+				PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
+				TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 				TargetName:      "shared-rrd-target",
 				ScopeNamespaced: false,
 			},
@@ -392,16 +393,16 @@ func TestRestrictedValidatorsUseReaderForAdmissionCriticalLookups(t *testing.T) 
 			Client: cachedClient,
 			Reader: newClient(policy.DeepCopy()),
 		}
-		rrd := &RestrictedRoleDefinition{
+		rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
 			ObjectMeta: metav1.ObjectMeta{
 				Name: "aggregate-rrd",
 				Labels: map[string]string{
 					rbacv1.GroupName + "/aggregate-to-admin": "true",
 				},
 			},
-			Spec: RestrictedRoleDefinitionSpec{
-				PolicyRef:       RBACPolicyReference{Name: policy.Name},
-				TargetRole:      DefinitionClusterRole,
+			Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+				PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
+				TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 				TargetName:      "aggregate-rrd",
 				ScopeNamespaced: false,
 			},
@@ -418,11 +419,11 @@ func TestRestrictedValidatorsUseReaderForAdmissionCriticalLookups(t *testing.T) 
 			Client: cachedClient,
 			Reader: newClient(policy.DeepCopy()),
 		}
-		oldRRD := &RestrictedRoleDefinition{
+		oldRRD := &authorizationv1alpha1.RestrictedRoleDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "aggregate-update-rrd"},
-			Spec: RestrictedRoleDefinitionSpec{
-				PolicyRef:       RBACPolicyReference{Name: policy.Name},
-				TargetRole:      DefinitionClusterRole,
+			Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+				PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: policy.Name},
+				TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 				TargetName:      "aggregate-update-rrd",
 				ScopeNamespaced: false,
 			},
@@ -441,24 +442,24 @@ func TestRestrictedValidatorsUseReaderForAdmissionCriticalLookups(t *testing.T) 
 
 func TestRestrictedValidatorsEnforceDefaultPolicyAssignmentOnUpdate(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := AddToScheme(scheme); err != nil {
+	if err := authorizationv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("add scheme: %v", err)
 	}
 
-	assignedPolicy := &RBACPolicy{
+	assignedPolicy := &authorizationv1alpha1.RBACPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: "assigned-policy"},
-		Spec: RBACPolicySpec{
-			AppliesTo: PolicyScope{Namespaces: []string{"default"}},
-			DefaultAssignment: &DefaultPolicyAssignment{
+		Spec: authorizationv1alpha1.RBACPolicySpec{
+			AppliesTo: authorizationv1alpha1.PolicyScope{Namespaces: []string{"default"}},
+			DefaultAssignment: &authorizationv1alpha1.DefaultPolicyAssignment{
 				Groups: []string{"oidc:team-a-admins"},
 			},
 		},
 	}
-	otherAssignedPolicy := &RBACPolicy{
+	otherAssignedPolicy := &authorizationv1alpha1.RBACPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: "other-assigned-policy"},
-		Spec: RBACPolicySpec{
-			AppliesTo: PolicyScope{Namespaces: []string{"default"}},
-			DefaultAssignment: &DefaultPolicyAssignment{
+		Spec: authorizationv1alpha1.RBACPolicySpec{
+			AppliesTo: authorizationv1alpha1.PolicyScope{Namespaces: []string{"default"}},
+			DefaultAssignment: &authorizationv1alpha1.DefaultPolicyAssignment{
 				Groups: []string{"oidc:team-b-admins"},
 			},
 		},
@@ -477,15 +478,15 @@ func TestRestrictedValidatorsEnforceDefaultPolicyAssignmentOnUpdate(t *testing.T
 	}
 
 	t.Run("RestrictedBindDefinition rejects update for unassigned selected policy", func(t *testing.T) {
-		oldRBD := &RestrictedBindDefinition{
+		oldRBD := &authorizationv1alpha1.RestrictedBindDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "default-policy-update-rbd-reject"},
-			Spec: RestrictedBindDefinitionSpec{
-				PolicyRef:  RBACPolicyReference{Name: otherAssignedPolicy.Name},
+			Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+				PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: otherAssignedPolicy.Name},
 				TargetName: "default-policy-update-rbd-reject",
 				Subjects: []rbacv1.Subject{
 					{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "team-b"},
 				},
-				ClusterRoleBindings: &ClusterBinding{ClusterRoleRefs: []string{"view"}},
+				ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{ClusterRoleRefs: []string{"view"}},
 			},
 		}
 		newRBD := oldRBD.DeepCopy()
@@ -503,15 +504,15 @@ func TestRestrictedValidatorsEnforceDefaultPolicyAssignmentOnUpdate(t *testing.T
 	})
 
 	t.Run("RestrictedBindDefinition allows update for assigned selected policy", func(t *testing.T) {
-		oldRBD := &RestrictedBindDefinition{
+		oldRBD := &authorizationv1alpha1.RestrictedBindDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "default-policy-update-rbd-allow"},
-			Spec: RestrictedBindDefinitionSpec{
-				PolicyRef:  RBACPolicyReference{Name: assignedPolicy.Name},
+			Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+				PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: assignedPolicy.Name},
 				TargetName: "default-policy-update-rbd-allow",
 				Subjects: []rbacv1.Subject{
 					{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "team-a"},
 				},
-				ClusterRoleBindings: &ClusterBinding{ClusterRoleRefs: []string{"view"}},
+				ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{ClusterRoleRefs: []string{"view"}},
 			},
 		}
 		newRBD := oldRBD.DeepCopy()
@@ -527,15 +528,15 @@ func TestRestrictedValidatorsEnforceDefaultPolicyAssignmentOnUpdate(t *testing.T
 	})
 
 	t.Run("RestrictedBindDefinition rejects metadata update for unassigned selected policy", func(t *testing.T) {
-		oldRBD := &RestrictedBindDefinition{
+		oldRBD := &authorizationv1alpha1.RestrictedBindDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "default-policy-update-rbd-unchanged"},
-			Spec: RestrictedBindDefinitionSpec{
-				PolicyRef:  RBACPolicyReference{Name: otherAssignedPolicy.Name},
+			Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+				PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: otherAssignedPolicy.Name},
 				TargetName: "default-policy-update-rbd-unchanged",
 				Subjects: []rbacv1.Subject{
 					{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "team-b"},
 				},
-				ClusterRoleBindings: &ClusterBinding{ClusterRoleRefs: []string{"view"}},
+				ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{ClusterRoleRefs: []string{"view"}},
 			},
 		}
 		newRBD := oldRBD.DeepCopy()
@@ -551,20 +552,20 @@ func TestRestrictedValidatorsEnforceDefaultPolicyAssignmentOnUpdate(t *testing.T
 	})
 
 	t.Run("RestrictedBindDefinition rejects semantic no-op spec and metadata update for unassigned selected policy", func(t *testing.T) {
-		oldRBD := &RestrictedBindDefinition{
+		oldRBD := &authorizationv1alpha1.RestrictedBindDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "default-policy-update-rbd-semantic"},
-			Spec: RestrictedBindDefinitionSpec{
-				PolicyRef:  RBACPolicyReference{Name: otherAssignedPolicy.Name},
+			Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+				PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: otherAssignedPolicy.Name},
 				TargetName: "default-policy-update-rbd-semantic",
 				Subjects: []rbacv1.Subject{
 					{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "team-b"},
 				},
-				ClusterRoleBindings: &ClusterBinding{ClusterRoleRefs: []string{"view"}},
+				ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{ClusterRoleRefs: []string{"view"}},
 			},
 		}
 		newRBD := oldRBD.DeepCopy()
 		newRBD.Labels = map[string]string{"controller": "touched"}
-		newRBD.Spec.RoleBindings = []NamespaceBinding{}
+		newRBD.Spec.RoleBindings = []authorizationv1alpha1.NamespaceBinding{}
 		if reflect.DeepEqual(oldRBD.Spec, newRBD.Spec) {
 			t.Fatal("test setup requires reflect-visible spec drift")
 		}
@@ -582,11 +583,11 @@ func TestRestrictedValidatorsEnforceDefaultPolicyAssignmentOnUpdate(t *testing.T
 	})
 
 	t.Run("RestrictedRoleDefinition rejects update for unassigned selected policy", func(t *testing.T) {
-		oldRRD := &RestrictedRoleDefinition{
+		oldRRD := &authorizationv1alpha1.RestrictedRoleDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "default-policy-update-rrd-reject"},
-			Spec: RestrictedRoleDefinitionSpec{
-				PolicyRef:       RBACPolicyReference{Name: otherAssignedPolicy.Name},
-				TargetRole:      DefinitionClusterRole,
+			Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+				PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: otherAssignedPolicy.Name},
+				TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 				TargetName:      "default-policy-update-rrd-reject",
 				ScopeNamespaced: false,
 			},
@@ -604,11 +605,11 @@ func TestRestrictedValidatorsEnforceDefaultPolicyAssignmentOnUpdate(t *testing.T
 	})
 
 	t.Run("RestrictedRoleDefinition allows update for assigned selected policy", func(t *testing.T) {
-		oldRRD := &RestrictedRoleDefinition{
+		oldRRD := &authorizationv1alpha1.RestrictedRoleDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "default-policy-update-rrd-allow"},
-			Spec: RestrictedRoleDefinitionSpec{
-				PolicyRef:       RBACPolicyReference{Name: assignedPolicy.Name},
-				TargetRole:      DefinitionClusterRole,
+			Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+				PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: assignedPolicy.Name},
+				TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 				TargetName:      "default-policy-update-rrd-allow",
 				ScopeNamespaced: false,
 			},
@@ -624,11 +625,11 @@ func TestRestrictedValidatorsEnforceDefaultPolicyAssignmentOnUpdate(t *testing.T
 	})
 
 	t.Run("RestrictedRoleDefinition rejects metadata update for unassigned selected policy", func(t *testing.T) {
-		oldRRD := &RestrictedRoleDefinition{
+		oldRRD := &authorizationv1alpha1.RestrictedRoleDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "default-policy-update-rrd-unchanged"},
-			Spec: RestrictedRoleDefinitionSpec{
-				PolicyRef:       RBACPolicyReference{Name: otherAssignedPolicy.Name},
-				TargetRole:      DefinitionClusterRole,
+			Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+				PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: otherAssignedPolicy.Name},
+				TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 				TargetName:      "default-policy-update-rrd-unchanged",
 				ScopeNamespaced: false,
 			},
@@ -646,11 +647,11 @@ func TestRestrictedValidatorsEnforceDefaultPolicyAssignmentOnUpdate(t *testing.T
 	})
 
 	t.Run("RestrictedRoleDefinition rejects semantic no-op spec and metadata update for unassigned selected policy", func(t *testing.T) {
-		oldRRD := &RestrictedRoleDefinition{
+		oldRRD := &authorizationv1alpha1.RestrictedRoleDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "default-policy-update-rrd-semantic"},
-			Spec: RestrictedRoleDefinitionSpec{
-				PolicyRef:       RBACPolicyReference{Name: otherAssignedPolicy.Name},
-				TargetRole:      DefinitionClusterRole,
+			Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+				PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: otherAssignedPolicy.Name},
+				TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 				TargetName:      "default-policy-update-rrd-semantic",
 				ScopeNamespaced: false,
 			},
@@ -686,19 +687,19 @@ func TestRestrictedValidatorsSkipDefaultPolicyAssignmentForSpecUnchangedUpdates(
 
 	t.Run("RestrictedBindDefinition finalizer update", func(t *testing.T) {
 		validator := &RestrictedBindDefinitionValidator{}
-		oldRBD := &RestrictedBindDefinition{
+		oldRBD := &authorizationv1alpha1.RestrictedBindDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "metadata-rbd"},
-			Spec: RestrictedBindDefinitionSpec{
-				PolicyRef:  RBACPolicyReference{Name: "default-policy"},
+			Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+				PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: "default-policy"},
 				TargetName: "metadata-rbd",
 				Subjects: []rbacv1.Subject{
 					{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: "alice"},
 				},
-				ClusterRoleBindings: &ClusterBinding{ClusterRoleRefs: []string{"view"}},
+				ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{ClusterRoleRefs: []string{"view"}},
 			},
 		}
 		newRBD := oldRBD.DeepCopy()
-		newRBD.Finalizers = []string{RestrictedBindDefinitionFinalizer}
+		newRBD.Finalizers = []string{authorizationv1alpha1.RestrictedBindDefinitionFinalizer}
 
 		if _, err := validator.ValidateUpdate(ctxOperator, oldRBD, newRBD); err != nil {
 			t.Fatalf("expected spec-unchanged finalizer update to bypass requester default-policy checks, got: %v", err)
@@ -707,16 +708,16 @@ func TestRestrictedValidatorsSkipDefaultPolicyAssignmentForSpecUnchangedUpdates(
 
 	t.Run("RestrictedRoleDefinition finalizer update", func(t *testing.T) {
 		validator := &RestrictedRoleDefinitionValidator{}
-		oldRRD := &RestrictedRoleDefinition{
+		oldRRD := &authorizationv1alpha1.RestrictedRoleDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "metadata-rrd"},
-			Spec: RestrictedRoleDefinitionSpec{
-				PolicyRef:  RBACPolicyReference{Name: "default-policy"},
-				TargetRole: DefinitionClusterRole,
+			Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+				PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: "default-policy"},
+				TargetRole: authorizationv1alpha1.DefinitionClusterRole,
 				TargetName: "metadata-rrd",
 			},
 		}
 		newRRD := oldRRD.DeepCopy()
-		newRRD.Finalizers = []string{RestrictedRoleDefinitionFinalizer}
+		newRRD.Finalizers = []string{authorizationv1alpha1.RestrictedRoleDefinitionFinalizer}
 
 		if _, err := validator.ValidateUpdate(ctxOperator, oldRRD, newRRD); err != nil {
 			t.Fatalf("expected spec-unchanged finalizer update to bypass requester default-policy checks, got: %v", err)
@@ -763,14 +764,14 @@ func TestAuthOperatorControllerServiceAccountRequiresOperatorNamespace(t *testin
 
 func TestRestrictedValidatorsEnforceDefaultPolicyAssignmentForUserFinalizerUpdates(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := AddToScheme(scheme); err != nil {
+	if err := authorizationv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("add scheme: %v", err)
 	}
 
-	defaultPolicy := &RBACPolicy{
+	defaultPolicy := &authorizationv1alpha1.RBACPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: "default-policy"},
-		Spec: RBACPolicySpec{
-			DefaultAssignment: &DefaultPolicyAssignment{
+		Spec: authorizationv1alpha1.RBACPolicySpec{
+			DefaultAssignment: &authorizationv1alpha1.DefaultPolicyAssignment{
 				Groups: []string{"oidc:platform-admins"},
 			},
 		},
@@ -789,19 +790,19 @@ func TestRestrictedValidatorsEnforceDefaultPolicyAssignmentForUserFinalizerUpdat
 	})
 
 	t.Run("RestrictedBindDefinition finalizer update", func(t *testing.T) {
-		oldRBD := &RestrictedBindDefinition{
+		oldRBD := &authorizationv1alpha1.RestrictedBindDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "metadata-rbd-user"},
-			Spec: RestrictedBindDefinitionSpec{
-				PolicyRef:  RBACPolicyReference{Name: defaultPolicy.Name},
+			Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+				PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: defaultPolicy.Name},
 				TargetName: "metadata-rbd-user",
 				Subjects: []rbacv1.Subject{
 					{Kind: rbacv1.UserKind, APIGroup: rbacv1.GroupName, Name: "alice"},
 				},
-				ClusterRoleBindings: &ClusterBinding{ClusterRoleRefs: []string{"view"}},
+				ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{ClusterRoleRefs: []string{"view"}},
 			},
 		}
 		newRBD := oldRBD.DeepCopy()
-		newRBD.Finalizers = []string{RestrictedBindDefinitionFinalizer}
+		newRBD.Finalizers = []string{authorizationv1alpha1.RestrictedBindDefinitionFinalizer}
 		validator := &RestrictedBindDefinitionValidator{Client: reader, Reader: reader}
 
 		if _, err := validator.ValidateUpdate(ctxUnassigned, oldRBD, newRBD); err == nil {
@@ -812,16 +813,16 @@ func TestRestrictedValidatorsEnforceDefaultPolicyAssignmentForUserFinalizerUpdat
 	})
 
 	t.Run("RestrictedRoleDefinition finalizer update", func(t *testing.T) {
-		oldRRD := &RestrictedRoleDefinition{
+		oldRRD := &authorizationv1alpha1.RestrictedRoleDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "metadata-rrd-user"},
-			Spec: RestrictedRoleDefinitionSpec{
-				PolicyRef:  RBACPolicyReference{Name: defaultPolicy.Name},
-				TargetRole: DefinitionClusterRole,
+			Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+				PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: defaultPolicy.Name},
+				TargetRole: authorizationv1alpha1.DefinitionClusterRole,
 				TargetName: "metadata-rrd-user",
 			},
 		}
 		newRRD := oldRRD.DeepCopy()
-		newRRD.Finalizers = []string{RestrictedRoleDefinitionFinalizer}
+		newRRD.Finalizers = []string{authorizationv1alpha1.RestrictedRoleDefinitionFinalizer}
 		validator := &RestrictedRoleDefinitionValidator{Client: reader, Reader: reader}
 
 		if _, err := validator.ValidateUpdate(ctxUnassigned, oldRRD, newRRD); err == nil {
@@ -833,9 +834,9 @@ func TestRestrictedValidatorsEnforceDefaultPolicyAssignmentForUserFinalizerUpdat
 }
 
 func TestRequesterMatchesDefaultAssignment(t *testing.T) {
-	da := &DefaultPolicyAssignment{
+	da := &authorizationv1alpha1.DefaultPolicyAssignment{
 		Groups: []string{"oidc:platform-operators"},
-		ServiceAccounts: []SARef{
+		ServiceAccounts: []authorizationv1alpha1.SARef{
 			{Name: "rbac-applier", Namespace: "team-a"},
 		},
 	}
@@ -855,22 +856,22 @@ func TestRequesterMatchesDefaultAssignment(t *testing.T) {
 
 type defaultPolicyTrackingReader struct {
 	t           *testing.T
-	policies    []RBACPolicy
+	policies    []authorizationv1alpha1.RBACPolicy
 	usedIndexed bool
 }
 
 func (r *defaultPolicyTrackingReader) Get(context.Context, client.ObjectKey, client.Object, ...client.GetOption) error {
-	return apierrors.NewNotFound(schema.GroupResource{Group: GroupVersion.Group, Resource: "rbacpolicies"}, "")
+	return apierrors.NewNotFound(schema.GroupResource{Group: authorizationv1alpha1.GroupVersion.Group, Resource: "rbacpolicies"}, "")
 }
 
 func (r *defaultPolicyTrackingReader) List(_ context.Context, list client.ObjectList, opts ...client.ListOption) error {
 	listOpts := (&client.ListOptions{}).ApplyOptions(opts)
-	if listOpts.FieldSelector == nil || listOpts.FieldSelector.String() != HasDefaultAssignmentField+"=true" {
+	if listOpts.FieldSelector == nil || listOpts.FieldSelector.String() != authorizationv1alpha1.HasDefaultAssignmentField+"=true" {
 		r.t.Fatalf("expected indexed defaultAssignment list, got field selector %v", listOpts.FieldSelector)
 	}
 	r.usedIndexed = true
 
-	policyList, ok := list.(*RBACPolicyList)
+	policyList, ok := list.(*authorizationv1alpha1.RBACPolicyList)
 	if !ok {
 		r.t.Fatalf("expected RBACPolicyList, got %T", list)
 	}
@@ -885,21 +886,21 @@ func (r *defaultPolicyTrackingReader) List(_ context.Context, list client.Object
 func TestResolveDefaultPoliciesForRequesterUsesDefaultAssignmentIndex(t *testing.T) {
 	reader := &defaultPolicyTrackingReader{
 		t: t,
-		policies: []RBACPolicy{
+		policies: []authorizationv1alpha1.RBACPolicy{
 			{
 				ObjectMeta: metav1.ObjectMeta{Name: "ignored-without-default-assignment"},
-				Spec:       RBACPolicySpec{AppliesTo: PolicyScope{Namespaces: []string{"default"}}},
+				Spec:       authorizationv1alpha1.RBACPolicySpec{AppliesTo: authorizationv1alpha1.PolicyScope{Namespaces: []string{"default"}}},
 			},
 			{
 				ObjectMeta: metav1.ObjectMeta{Name: "team-b"},
-				Spec: RBACPolicySpec{
-					DefaultAssignment: &DefaultPolicyAssignment{Groups: []string{"oidc:team-b"}},
+				Spec: authorizationv1alpha1.RBACPolicySpec{
+					DefaultAssignment: &authorizationv1alpha1.DefaultPolicyAssignment{Groups: []string{"oidc:team-b"}},
 				},
 			},
 			{
 				ObjectMeta: metav1.ObjectMeta{Name: "team-a"},
-				Spec: RBACPolicySpec{
-					DefaultAssignment: &DefaultPolicyAssignment{Groups: []string{"oidc:team-a"}},
+				Spec: authorizationv1alpha1.RBACPolicySpec{
+					DefaultAssignment: &authorizationv1alpha1.DefaultPolicyAssignment{Groups: []string{"oidc:team-a"}},
 				},
 			},
 		},
@@ -919,27 +920,27 @@ func TestResolveDefaultPoliciesForRequesterUsesDefaultAssignmentIndex(t *testing
 
 func TestResolveDefaultPoliciesForRequesterFallsBackWithoutDefaultAssignmentIndex(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := AddToScheme(scheme); err != nil {
+	if err := authorizationv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("add scheme: %v", err)
 	}
 
 	fakeClient := fake.NewClientBuilder().
 		WithScheme(scheme).
 		WithObjects(
-			&RBACPolicy{
+			&authorizationv1alpha1.RBACPolicy{
 				ObjectMeta: metav1.ObjectMeta{Name: "without-default-assignment"},
-				Spec:       RBACPolicySpec{AppliesTo: PolicyScope{Namespaces: []string{"default"}}},
+				Spec:       authorizationv1alpha1.RBACPolicySpec{AppliesTo: authorizationv1alpha1.PolicyScope{Namespaces: []string{"default"}}},
 			},
-			&RBACPolicy{
+			&authorizationv1alpha1.RBACPolicy{
 				ObjectMeta: metav1.ObjectMeta{Name: "team-b"},
-				Spec: RBACPolicySpec{
-					DefaultAssignment: &DefaultPolicyAssignment{Groups: []string{"oidc:team-b"}},
+				Spec: authorizationv1alpha1.RBACPolicySpec{
+					DefaultAssignment: &authorizationv1alpha1.DefaultPolicyAssignment{Groups: []string{"oidc:team-b"}},
 				},
 			},
-			&RBACPolicy{
+			&authorizationv1alpha1.RBACPolicy{
 				ObjectMeta: metav1.ObjectMeta{Name: "team-a"},
-				Spec: RBACPolicySpec{
-					DefaultAssignment: &DefaultPolicyAssignment{Groups: []string{"oidc:team-a"}},
+				Spec: authorizationv1alpha1.RBACPolicySpec{
+					DefaultAssignment: &authorizationv1alpha1.DefaultPolicyAssignment{Groups: []string{"oidc:team-a"}},
 				},
 			},
 		).
@@ -956,21 +957,21 @@ func TestResolveDefaultPoliciesForRequesterFallsBackWithoutDefaultAssignmentInde
 
 func TestListPoliciesWithDefaultAssignmentFiltersDuringPagination(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := AddToScheme(scheme); err != nil {
+	if err := authorizationv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("add scheme: %v", err)
 	}
 
 	fakeClient := fake.NewClientBuilder().
 		WithScheme(scheme).
 		WithObjects(
-			&RBACPolicy{
+			&authorizationv1alpha1.RBACPolicy{
 				ObjectMeta: metav1.ObjectMeta{Name: "without-default-assignment"},
-				Spec:       RBACPolicySpec{AppliesTo: PolicyScope{Namespaces: []string{"default"}}},
+				Spec:       authorizationv1alpha1.RBACPolicySpec{AppliesTo: authorizationv1alpha1.PolicyScope{Namespaces: []string{"default"}}},
 			},
-			&RBACPolicy{
+			&authorizationv1alpha1.RBACPolicy{
 				ObjectMeta: metav1.ObjectMeta{Name: "with-default-assignment"},
-				Spec: RBACPolicySpec{
-					DefaultAssignment: &DefaultPolicyAssignment{Groups: []string{"oidc:team-a"}},
+				Spec: authorizationv1alpha1.RBACPolicySpec{
+					DefaultAssignment: &authorizationv1alpha1.DefaultPolicyAssignment{Groups: []string{"oidc:team-a"}},
 				},
 			},
 		).
@@ -992,8 +993,8 @@ func TestDefaultPolicyMissingFieldIndexError(t *testing.T) {
 		want bool
 	}{
 		{name: "nil", want: false},
-		{name: "fake client missing index", err: fmt.Errorf("no index with name %q", HasDefaultAssignmentField), want: true},
-		{name: "api server unsupported field label", err: fmt.Errorf("field label not supported: %s", HasDefaultAssignmentField), want: true},
+		{name: "fake client missing index", err: fmt.Errorf("no index with name %q", authorizationv1alpha1.HasDefaultAssignmentField), want: true},
+		{name: "api server unsupported field label", err: fmt.Errorf("field label not supported: %s", authorizationv1alpha1.HasDefaultAssignmentField), want: true},
 		{name: "other error", err: fmt.Errorf("connection refused"), want: false},
 	}
 
@@ -1008,24 +1009,24 @@ func TestDefaultPolicyMissingFieldIndexError(t *testing.T) {
 
 func TestRestrictedValidatorsAllowDeleteRegardlessOfDefaultPolicyAssignment(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := AddToScheme(scheme); err != nil {
+	if err := authorizationv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("add scheme: %v", err)
 	}
 
-	assignedPolicy := &RBACPolicy{
+	assignedPolicy := &authorizationv1alpha1.RBACPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: "delete-assigned-policy"},
-		Spec: RBACPolicySpec{
-			AppliesTo: PolicyScope{Namespaces: []string{"default"}},
-			DefaultAssignment: &DefaultPolicyAssignment{
+		Spec: authorizationv1alpha1.RBACPolicySpec{
+			AppliesTo: authorizationv1alpha1.PolicyScope{Namespaces: []string{"default"}},
+			DefaultAssignment: &authorizationv1alpha1.DefaultPolicyAssignment{
 				Groups: []string{"oidc:team-a-admins"},
 			},
 		},
 	}
-	otherAssignedPolicy := &RBACPolicy{
+	otherAssignedPolicy := &authorizationv1alpha1.RBACPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: "delete-other-assigned-policy"},
-		Spec: RBACPolicySpec{
-			AppliesTo: PolicyScope{Namespaces: []string{"default"}},
-			DefaultAssignment: &DefaultPolicyAssignment{
+		Spec: authorizationv1alpha1.RBACPolicySpec{
+			AppliesTo: authorizationv1alpha1.PolicyScope{Namespaces: []string{"default"}},
+			DefaultAssignment: &authorizationv1alpha1.DefaultPolicyAssignment{
 				Groups: []string{"oidc:team-b-admins"},
 			},
 		},
@@ -1046,15 +1047,15 @@ func TestRestrictedValidatorsAllowDeleteRegardlessOfDefaultPolicyAssignment(t *t
 
 	t.Run("RestrictedBindDefinition allows delete for unassigned selected policy", func(t *testing.T) {
 		validator := &RestrictedBindDefinitionValidator{Client: reader, Reader: reader}
-		rbd := &RestrictedBindDefinition{
+		rbd := &authorizationv1alpha1.RestrictedBindDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "delete-rbd-reject"},
-			Spec: RestrictedBindDefinitionSpec{
-				PolicyRef:  RBACPolicyReference{Name: otherAssignedPolicy.Name},
+			Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+				PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: otherAssignedPolicy.Name},
 				TargetName: "delete-rbd-reject",
 				Subjects: []rbacv1.Subject{
 					{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "team-b"},
 				},
-				ClusterRoleBindings: &ClusterBinding{ClusterRoleRefs: []string{"view"}},
+				ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{ClusterRoleRefs: []string{"view"}},
 			},
 		}
 		if _, err := validator.ValidateDelete(ctxGroup, rbd); err != nil {
@@ -1064,15 +1065,15 @@ func TestRestrictedValidatorsAllowDeleteRegardlessOfDefaultPolicyAssignment(t *t
 
 	t.Run("RestrictedBindDefinition allows delete for assigned selected policy", func(t *testing.T) {
 		validator := &RestrictedBindDefinitionValidator{Client: reader, Reader: reader}
-		rbd := &RestrictedBindDefinition{
+		rbd := &authorizationv1alpha1.RestrictedBindDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "delete-rbd-allow"},
-			Spec: RestrictedBindDefinitionSpec{
-				PolicyRef:  RBACPolicyReference{Name: assignedPolicy.Name},
+			Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+				PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: assignedPolicy.Name},
 				TargetName: "delete-rbd-allow",
 				Subjects: []rbacv1.Subject{
 					{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "team-a"},
 				},
-				ClusterRoleBindings: &ClusterBinding{ClusterRoleRefs: []string{"view"}},
+				ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{ClusterRoleRefs: []string{"view"}},
 			},
 		}
 		if _, err := validator.ValidateDelete(ctxGroup, rbd); err != nil {
@@ -1082,11 +1083,11 @@ func TestRestrictedValidatorsAllowDeleteRegardlessOfDefaultPolicyAssignment(t *t
 
 	t.Run("RestrictedRoleDefinition allows delete for unassigned selected policy", func(t *testing.T) {
 		validator := &RestrictedRoleDefinitionValidator{Client: reader, Reader: reader}
-		rrd := &RestrictedRoleDefinition{
+		rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "delete-rrd-reject"},
-			Spec: RestrictedRoleDefinitionSpec{
-				PolicyRef:       RBACPolicyReference{Name: otherAssignedPolicy.Name},
-				TargetRole:      DefinitionClusterRole,
+			Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+				PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: otherAssignedPolicy.Name},
+				TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 				TargetName:      "delete-rrd-reject",
 				ScopeNamespaced: false,
 			},
@@ -1098,11 +1099,11 @@ func TestRestrictedValidatorsAllowDeleteRegardlessOfDefaultPolicyAssignment(t *t
 
 	t.Run("RestrictedRoleDefinition allows delete for assigned selected policy", func(t *testing.T) {
 		validator := &RestrictedRoleDefinitionValidator{Client: reader, Reader: reader}
-		rrd := &RestrictedRoleDefinition{
+		rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: "delete-rrd-allow"},
-			Spec: RestrictedRoleDefinitionSpec{
-				PolicyRef:       RBACPolicyReference{Name: assignedPolicy.Name},
-				TargetRole:      DefinitionClusterRole,
+			Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+				PolicyRef:       authorizationv1alpha1.RBACPolicyReference{Name: assignedPolicy.Name},
+				TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
 				TargetName:      "delete-rrd-allow",
 				ScopeNamespaced: false,
 			},
@@ -1115,41 +1116,41 @@ func TestRestrictedValidatorsAllowDeleteRegardlessOfDefaultPolicyAssignment(t *t
 
 func TestValidateDefaultPolicyForRequester(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := AddToScheme(scheme); err != nil {
+	if err := authorizationv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("add scheme: %v", err)
 	}
 
 	client := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
-		&RBACPolicy{
+		&authorizationv1alpha1.RBACPolicy{
 			ObjectMeta: metav1.ObjectMeta{Name: "policy-a"},
-			Spec: RBACPolicySpec{
-				AppliesTo: PolicyScope{Namespaces: []string{"default"}},
-				DefaultAssignment: &DefaultPolicyAssignment{
+			Spec: authorizationv1alpha1.RBACPolicySpec{
+				AppliesTo: authorizationv1alpha1.PolicyScope{Namespaces: []string{"default"}},
+				DefaultAssignment: &authorizationv1alpha1.DefaultPolicyAssignment{
 					Groups: []string{"oidc:team-a-admins"},
 				},
 			},
 		},
-		&RBACPolicy{
+		&authorizationv1alpha1.RBACPolicy{
 			ObjectMeta: metav1.ObjectMeta{Name: "policy-b"},
-			Spec: RBACPolicySpec{
-				AppliesTo: PolicyScope{Namespaces: []string{"default"}},
-				DefaultAssignment: &DefaultPolicyAssignment{
-					ServiceAccounts: []SARef{{Name: "rbac-applier", Namespace: "team-a"}},
+			Spec: authorizationv1alpha1.RBACPolicySpec{
+				AppliesTo: authorizationv1alpha1.PolicyScope{Namespaces: []string{"default"}},
+				DefaultAssignment: &authorizationv1alpha1.DefaultPolicyAssignment{
+					ServiceAccounts: []authorizationv1alpha1.SARef{{Name: "rbac-applier", Namespace: "team-a"}},
 				},
 			},
 		},
-		&RBACPolicy{
+		&authorizationv1alpha1.RBACPolicy{
 			ObjectMeta: metav1.ObjectMeta{Name: "policy-c"},
-			Spec: RBACPolicySpec{
-				AppliesTo: PolicyScope{Namespaces: []string{"default"}},
-				DefaultAssignment: &DefaultPolicyAssignment{
+			Spec: authorizationv1alpha1.RBACPolicySpec{
+				AppliesTo: authorizationv1alpha1.PolicyScope{Namespaces: []string{"default"}},
+				DefaultAssignment: &authorizationv1alpha1.DefaultPolicyAssignment{
 					Groups: []string{"oidc:team-a-admins"},
 				},
 			},
 		},
 	).Build()
 
-	gk := schema.GroupKind{Group: GroupVersion.Group, Kind: RestrictedRoleDefinitionKind}
+	gk := schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedRoleDefinitionKind}
 
 	ctxGroup := admission.NewContextWithRequest(context.Background(), admission.Request{
 		AdmissionRequest: admissionv1.AdmissionRequest{
@@ -1216,7 +1217,7 @@ func TestValidateDefaultPolicyForRequester(t *testing.T) {
 
 func TestSelectedPolicyAssignmentReturnsNotFound(t *testing.T) {
 	scheme := runtime.NewScheme()
-	if err := AddToScheme(scheme); err != nil {
+	if err := authorizationv1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("add scheme: %v", err)
 	}
 
