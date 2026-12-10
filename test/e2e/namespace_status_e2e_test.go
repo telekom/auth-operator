@@ -427,7 +427,7 @@ spec:
 		Eventually(reasonOf(roleNS), "1m", pollingInterval).Should(Equal(notRequired))
 	})
 
-	It("reports Reconciled for an aggregated ClusterRole only once its rules grant access", func() {
+	It("reports Reconciled for an aggregated ClusterRole only once it contains its fragment rules", func() {
 		const (
 			aggBD     = "nsstatus-e2e-agg"
 			aggRole   = "nsstatus-e2e-aggregated"
@@ -467,8 +467,10 @@ rules:
 `, aggRole, fragment, aggLabel))
 		Eventually(reasonOf(aggNS), reconcileTimeout, pollingInterval).Should(Equal(reconciled))
 		// No retry: Reconciled must not be reported before kube-controller-manager copied the fragment rules.
-		output, _ := run("auth", "can-i", "create", "configmaps", "-n", aggNS, "--as="+aggBD+"-user")
-		Expect(strings.TrimSpace(output)).To(Equal("yes"))
+		Expect(field("get", "clusterrole", aggRole, "-o", "jsonpath={.rules[*].resources}")()).To(ContainSubstring("configmaps"))
+		// The API server authorizes from its own RBAC cache, which may lag behind for a moment.
+		Eventually(field("auth", "can-i", "create", "configmaps", "-n", aggNS, "--as="+aggBD+"-user"), reconcileTimeout, pollingInterval).
+			Should(Equal("yes"))
 	})
 
 	It("reports Failed while two definitions generate the same RoleBinding name with different roles", func() {

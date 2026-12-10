@@ -209,8 +209,8 @@ func TestNamespaceStatusReadsDefinitionsWithoutModifyingThem(t *testing.T) {
 	r.rbacPolicyToNamespaces(ctx, nsStatusTestPolicy())
 
 	g.Expect(guard.readTypes()).To(ContainElements(
-		"*v1alpha1.BindDefinitionList", "*v1alpha1.RestrictedBindDefinitionList"))
-	g.Expect(guard.readTypes()).To(HaveLen(5), "reconcile and both mappers list definitions without deep copies")
+		"*v1alpha1.BindDefinitionList", "*v1alpha1.RestrictedBindDefinitionList", "*v1.ClusterRoleList"))
+	g.Expect(guard.readTypes()).To(HaveLen(6), "reconcile and both mappers list definitions and ClusterRoles without deep copies")
 	g.Expect(guard.modified()).To(BeEmpty())
 }
 
@@ -1053,10 +1053,15 @@ func TestClusterRoleReadinessChangedPredicate(t *testing.T) {
 	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: aggregated, ObjectNew: aggregatedFilled})).To(BeTrue())
 	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: aggregatedFilled, ObjectNew: aggregated})).To(BeTrue())
 	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: aggregatedFilled, ObjectNew: aggregatedFilled})).To(BeFalse())
-	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: plain, ObjectNew: plainWithRules})).To(BeFalse())
+	// An aggregation rule with an empty selector also aggregates unlabelled ClusterRoles.
+	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: plain, ObjectNew: plainWithRules})).To(BeTrue())
 	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: fragment, ObjectNew: fragmentWithRules})).To(BeTrue())
 	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: fragmentWithRules, ObjectNew: fragmentRelabeled})).To(BeTrue())
 	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: fragmentWithRules, ObjectNew: fragmentMoreRules})).To(BeFalse())
+	// An empty aggregate whose selector now matches rule-bearing fragments grants nothing until it is filled.
+	reselected := aggregated.DeepCopy()
+	reselected.AggregationRule.ClusterRoleSelectors = []metav1.LabelSelector{{MatchLabels: fragment.Labels}}
+	g.Expect(pred.Update(event.UpdateEvent{ObjectOld: aggregated, ObjectNew: reselected})).To(BeTrue())
 	g.Expect(pred.Generic(event.GenericEvent{Object: plain})).To(BeFalse())
 }
 

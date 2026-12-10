@@ -14,6 +14,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -195,7 +196,8 @@ func roleExistenceChangedPredicate() predicate.Predicate {
 }
 
 // clusterRoleReadinessChangedPredicate also passes aggregated ClusterRoles and possible fragments receiving their first
-// rules or losing all of them, and label changes that move a fragment into or out of an aggregation.
+// rules or losing all of them, label changes that move a fragment into or out of an aggregation, and selector changes
+// that make an empty aggregate select rule-bearing fragments.
 func clusterRoleReadinessChangedPredicate() predicate.Predicate {
 	funcs := roleExistenceChangedPredicate().(predicate.Funcs)
 	funcs.UpdateFunc = func(e event.UpdateEvent) bool {
@@ -204,10 +206,12 @@ func clusterRoleReadinessChangedPredicate() predicate.Predicate {
 		if !okOld || !okNew {
 			return false
 		}
-		if !maps.Equal(oldRole.Labels, newRole.Labels) {
+		if !maps.Equal(oldRole.Labels, newRole.Labels) ||
+			!equality.Semantic.DeepEqual(oldRole.AggregationRule, newRole.AggregationRule) {
 			return true
 		}
-		return (newRole.AggregationRule != nil || len(newRole.Labels) > 0) && (len(oldRole.Rules) == 0) != (len(newRole.Rules) == 0)
+		// Any ClusterRole can be a fragment: an aggregation rule with an empty selector selects unlabelled ones too.
+		return (len(oldRole.Rules) == 0) != (len(newRole.Rules) == 0)
 	}
 	return funcs
 }
@@ -264,11 +268,9 @@ func (r *NamespaceStatusReconciler) clusterRoleToNamespaces(ctx context.Context,
 }
 
 // clusterRoleAndAggregates returns the ClusterRole's name and the names of aggregated ClusterRoles selecting its labels.
+// Unlabelled ClusterRoles are looked up too, because an empty selector matches them.
 func (r *NamespaceStatusReconciler) clusterRoleAndAggregates(ctx context.Context, obj client.Object) ([]string, error) {
 	names := []string{obj.GetName()}
-	if len(obj.GetLabels()) == 0 {
-		return names, nil
-	}
 	clusterRoles := &rbacv1.ClusterRoleList{}
 	if err := r.client.List(ctx, clusterRoles, readOnlyList); err != nil {
 		return nil, fmt.Errorf("list ClusterRoles: %w", err)

@@ -340,8 +340,9 @@ generation, or the referenced Role/ClusterRole does not exist yet; it resolves
 on its own. An aggregated ClusterRole (for example from a RoleDefinition with
 `aggregateFrom`) also counts as missing while it has no rules but its fragments
 do, until Kubernetes has copied them. Creating or deleting a referenced Role or
-ClusterRole, an aggregated ClusterRole receiving or losing its rules, a
-fragment of it appearing, gaining its first rules or changing its labels, and
+ClusterRole, an aggregated ClusterRole receiving or losing its rules or
+changing its aggregation rule, a fragment of it appearing, gaining its first
+rules or changing its labels, and
 changing or deleting an RBACPolicy re-evaluate the affected namespaces
 immediately.
 Pending namespaces are also rechecked after 10 s, doubling for every minute
