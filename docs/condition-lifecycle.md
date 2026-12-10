@@ -81,6 +81,7 @@ encountered a persistent error; **absent** when healthy.
 | Status | Reason | Meaning |
 |--------|--------|---------|
 | `True` | `Error` | A reconciliation error occurred |
+| `True` | `MissingRoleRefs` | BindDefinition only: `missing-role-policy: error` blocks reconciliation until the referenced roles exist |
 | *(deleted)* | — | Reconciliation succeeded or progressing |
 
 **Lifecycle**: Set via `MarkStalled()` on unrecoverable errors. Deleted when
@@ -225,8 +226,9 @@ Reports whether all referenced ClusterRoles and Roles exist in the cluster.
 **Behavior**: When `False` and the `missing-role-policy` annotation is `warn`
 (the default), the operator still creates bindings but marks the resource as
 not fully healthy. This allows partial progress while surfacing the missing
-dependency. When the policy is set to `error`, reconciliation is blocked and
-no bindings are created until the missing roles are resolved. When the policy
+dependency. When the policy is set to `error`, reconciliation is blocked,
+no bindings are created until the missing roles are resolved, and a
+BindDefinition reports `Stalled` with reason `MissingRoleRefs`. When the policy
 is set to `ignore`, validation is skipped entirely and the condition is set
 to `Unknown`.
 
@@ -284,6 +286,118 @@ RoleBinding Terminator controller, not on the BindDefinition itself.
 
 **Purpose**: Prevents namespace deletion from removing RoleBindings before
 the operator has cleaned up dependent resources.
+
+---
+
+## Namespace — RoleBinding Readiness Condition
+
+The NamespaceStatus controller sets this condition on **Namespaces** that carry
+the `t-caas.telekom.com/owner` label. Removing the label removes the condition;
+other namespace conditions are kept. Terminating namespaces keep their last
+value. Disable it with `--namespacestatus-concurrency=0`.
+
+The condition covers the RoleBindings that definitions select for the
+namespace's current labels. It does not validate the ownership label shape
+(see [namespace ownership](api-reference/namespace-ownership.md)): without
+namespace admission, a namespace with `owner: tenant` but no `tenant` label
+reports only the bindings its labels select and updates once the label is added.
+
+RestrictedBindDefinitions count whenever the RBACPolicy and
+RestrictedBindDefinition APIs are served, even if their controllers are
+disabled. If those CRDs are installed after the controller started, it exits
+within about two minutes so that the restarted pod watches them.
+
+### AuthOperatorRoleBindingsReady
+
+| Status | Reason | Message |
+|--------|--------|---------|
+| `False` | `AuthOperatorRoleBindingsFailed` | *\<n\>* definition(s) selecting this namespace failed to reconcile |
+| `False` | `AuthOperatorRoleBindingsPending` | Waiting for *\<missing\>* of *\<required\>* required RoleBindings |
+| `True` | `AuthOperatorRoleBindingsNotRequired` | No RoleBindings are required for this namespace |
+| `True` | `AuthOperatorRoleBindingsReconciled` | All required RoleBindings exist |
+
+Reasons are evaluated in the order above. **Failed** means an owning
+BindDefinition or RestrictedBindDefinition is `Stalled`, a
+RestrictedBindDefinition reports policy violations, or two definitions generate
+the same RoleBinding name with different roles (for example target `team-edit`
+with role `view` and target `team` with role `edit-view`); it needs human
+action. Stalls and policy violations only count once the definition has
+observed its current generation; until then its RoleBindings are Pending, so
+correcting a failed definition does not fail a gate again. Recorded policy
+violations also only count while the current RBACPolicy still rejects the
+definition, so relaxing the policy does not fail a gate before the definition
+re-evaluates it. A
+RestrictedBindDefinition only counts for namespaces inside its
+RBACPolicy's `appliesTo` scope, and not at all while that policy is missing or
+being deleted, so a tenant cannot block another tenant's namespace. A
+BindDefinition that is `Stalled` with reason `MissingRoleRefs`
+(`missing-role-policy: error` while referenced roles do not exist yet) counts
+as **Pending**, since the roles can still be created. **Pending** means a
+required RoleBinding is missing, has the wrong roleRef or owner, lacks one of
+the definition's subjects (including ServiceAccounts a RestrictedBindDefinition
+skipped because they do not exist), its owner has not observed its latest
+generation, or the referenced Role/ClusterRole does not exist yet; it resolves
+on its own. An aggregated ClusterRole (for example from a RoleDefinition with
+`aggregateFrom`) also counts as missing while it has no rules but its fragments
+do, until Kubernetes has copied them. Creating or deleting a referenced Role or
+ClusterRole, an aggregated ClusterRole receiving or losing its rules, a
+fragment of it appearing, gaining its first rules or changing its labels, and
+changing or deleting an RBACPolicy re-evaluate the affected namespaces
+immediately.
+Pending namespaces are also rechecked after 10 s, doubling for every minute
+they stay pending, up to 5 minutes.
+Settled namespaces are rechecked every 10 minutes, which also restores a
+condition that was edited by hand.
+
+Messages contain counts only, because tenants choose the names of
+RestrictedBindDefinitions and their RoleBindings. Each change of the condition
+is recorded as an event regarding the namespace (`Warning` for Failed) and
+logged by the controller as `namespace RoleBindings condition changed` with the
+missing RoleBindings and failing definitions (at most 5 each). Namespaces are
+cluster-scoped, so these events are stored in the `default` namespace, not in
+the namespace itself:
+
+```bash
+kubectl events -n default --for namespace/<name>
+```
+
+**Purpose**: Lets GitOps tools wait until tenant permissions exist before
+applying namespaced resources, e.g. a Flux Kustomization `healthCheckExprs`
+entry on `v1/Namespace` that a dependent Kustomization `dependsOn`.
+
+**RBAC propagation**: The condition confirms the RBAC objects auth-operator
+observed, not that every API server already authorizes with them. Each API
+server authorizes from its own RBAC cache, so a dependent apply can still get a
+short-lived `Forbidden` right after the condition becomes `True`. Consumers
+must retry; Flux retries a failed Kustomization after its `retryInterval`.
+
+**Label changes on existing namespaces**: A new namespace has no condition
+until it is evaluated, so a gate waits for it. When the labels of an existing
+namespace change, its previous condition stays visible until the controller
+re-evaluates it, usually within a second. Namespace conditions have no
+`observedGeneration`, and label changes do not change `metadata.generation`, so
+a gate cannot tell whether the condition already reflects the new labels.
+Create namespaces with their final ownership labels, or let a dependent apply
+retry, when a label change grants new permissions.
+
+**Relation to `authorizeBeforeBinding`**: The
+[authorization bridge](operator-guide.md#authorization-before-binding) closes
+the same gap inside a single apply, but it needs an API-server authorization
+webhook, covers only opted-in BindDefinition entries and no
+RestrictedBindDefinitions. This condition needs no API-server configuration
+and covers every selecting definition, at the cost of a separate, dependent
+apply step. Bridged entries still produce RoleBindings, so they are counted
+here as usual.
+
+**Disabling or rolling back**: Once the controller no longer runs, nothing
+updates or removes the condition, so a stale `True` would still pass a gate.
+After setting `--namespacestatus-concurrency=0` or rolling back to a release
+without this controller, remove it from all namespaces:
+
+```bash
+DRY_RUN=true hack/remove-namespace-rolebindings-condition.sh  # list affected namespaces
+hack/remove-namespace-rolebindings-condition.sh
+```
 
 ---
 

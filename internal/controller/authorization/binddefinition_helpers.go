@@ -158,10 +158,21 @@ func (r *BindDefinitionReconciler) markStalled(
 	bindDefinition *authorizationv1alpha1.BindDefinition,
 	err error,
 ) {
+	r.markStalledWithReason(ctx, bindDefinition,
+		authorizationv1alpha1.StalledReasonError, authorizationv1alpha1.StalledMessageError, err)
+}
+
+// markStalledWithReason lets the namespace status controller tell recoverable stalls from failures.
+func (r *BindDefinitionReconciler) markStalledWithReason(
+	ctx context.Context,
+	bindDefinition *authorizationv1alpha1.BindDefinition,
+	reason authorizationv1alpha1.AuthZConditionReason,
+	message authorizationv1alpha1.AuthZConditionMessage,
+	err error,
+) {
 	logger := log.FromContext(ctx)
 	logger.V(1).Info("marking BindDefinition as stalled", "bindDefinitionName", bindDefinition.Name, "error", err)
-	conditions.MarkStalled(bindDefinition, bindDefinition.Generation,
-		authorizationv1alpha1.StalledReasonError, authorizationv1alpha1.StalledMessageError, "check operator logs for details")
+	conditions.MarkStalled(bindDefinition, bindDefinition.Generation, reason, message, "check operator logs for details")
 	bindDefinition.Status.ObservedGeneration = bindDefinition.Generation
 	bindDefinition.Status.BindReconciled = false
 	if updateErr := ssa.ApplyBindDefinitionStatus(ctx, r.client, bindDefinition); updateErr != nil {

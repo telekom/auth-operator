@@ -8,8 +8,10 @@ Copyright © 2026 Deutsche Telekom AG.
 package cmd
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"flag"
 	"os"
 	"path/filepath"
@@ -18,6 +20,12 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	fakediscovery "k8s.io/client-go/discovery/fake"
+	clienttesting "k8s.io/client-go/testing"
+
+	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 )
 
 func TestSensitivePattern(t *testing.T) {
@@ -130,6 +138,8 @@ func TestControllerCmdFlagValidation(t *testing.T) {
 		{"restrictedbinddefinition negative", map[string]int{"--restrictedbinddefinition-concurrency": -1}, true},
 		{"restrictedroledefinition positive", map[string]int{"--restrictedroledefinition-concurrency": 5}, false},
 		{"restrictedroledefinition negative", map[string]int{"--restrictedroledefinition-concurrency": -1}, true},
+		{"namespacestatus zero (disabled)", map[string]int{"--namespacestatus-concurrency": 0}, false},
+		{"namespacestatus negative", map[string]int{"--namespacestatus-concurrency": -1}, true},
 		{"all six flags positive", map[string]int{
 			"--binddefinition-concurrency":           5,
 			"--roledefinition-concurrency":           5,
@@ -366,6 +376,7 @@ func TestControllerCmdFlags(t *testing.T) {
 		"rbacpolicy-concurrency",
 		"restrictedbinddefinition-concurrency",
 		"restrictedroledefinition-concurrency",
+		"namespacestatus-concurrency",
 		"cache-sync-timeout",
 		"graceful-shutdown-timeout",
 		"wait-for-crds",
@@ -476,6 +487,7 @@ func TestFlagDefaults(t *testing.T) {
 		{"controller", "rbacpolicy-concurrency", "5"},
 		{"controller", "restrictedbinddefinition-concurrency", "5"},
 		{"controller", "restrictedroledefinition-concurrency", "5"},
+		{"controller", "namespacestatus-concurrency", "1"},
 		{"controller", "leader-elect", "true"},
 		{"controller", "wait-for-crds", "true"},
 		{"controller", "cache-sync-timeout", "2m0s"},
@@ -578,4 +590,65 @@ func TestWebhookTLSOpts(t *testing.T) {
 			t.Errorf("cipher suite %s is not ECDHE with AES-GCM or ChaCha20-Poly1305", name)
 		}
 	}
+}
+
+func fakeDiscoveryWith(groupVersionPresent bool, kinds ...string) *fakediscovery.FakeDiscovery {
+	fake := &fakediscovery.FakeDiscovery{Fake: &clienttesting.Fake{}}
+	if groupVersionPresent {
+		list := &metav1.APIResourceList{GroupVersion: authorizationv1alpha1.GroupVersion.String()}
+		for _, kind := range kinds {
+			list.APIResources = append(list.APIResources, metav1.APIResource{Kind: kind})
+		}
+		fake.Resources = []*metav1.APIResourceList{list}
+	}
+	return fake
+}
+
+func TestRestrictedBindingAPIsInstalled(t *testing.T) {
+	failing := fakeDiscoveryWith(true)
+	failing.PrependReactor("*", "*", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("discovery unavailable")
+	})
+
+	tests := []struct {
+		name      string
+		discovery *fakediscovery.FakeDiscovery
+		want      bool
+		wantErr   bool
+	}{
+		// The restricted controllers may be disabled while the CRDs are installed.
+		{name: "both CRDs installed", discovery: fakeDiscoveryWith(true, "BindDefinition", "RBACPolicy", "RestrictedBindDefinition"), want: true},
+		{name: "RestrictedBindDefinition CRD missing", discovery: fakeDiscoveryWith(true, "BindDefinition", "RBACPolicy")},
+		{name: "API group not served", discovery: fakeDiscoveryWith(false)},
+		{name: "discovery error", discovery: failing, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := restrictedBindingAPIsInstalled(tt.discovery)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Fatalf("installed = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRestartWhenRestrictedAPIsAppear(t *testing.T) {
+	t.Run("restarts once the APIs are served", func(t *testing.T) {
+		installed := fakeDiscoveryWith(true, "RBACPolicy", "RestrictedBindDefinition")
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := restartWhenRestrictedAPIsAppear(installed, time.Millisecond)(ctx); !errors.Is(err, errRestrictedAPIsAppeared) {
+			t.Fatalf("err = %v, want %v", err, errRestrictedAPIsAppeared)
+		}
+	})
+	t.Run("keeps running while the APIs are missing", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		if err := restartWhenRestrictedAPIsAppear(fakeDiscoveryWith(false), time.Millisecond)(ctx); err != nil {
+			t.Fatalf("err = %v, want nil after the context ends", err)
+		}
+	})
 }

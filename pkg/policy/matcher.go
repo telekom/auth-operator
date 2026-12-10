@@ -14,7 +14,7 @@ import (
 
 const allNamespacesScope = "*"
 
-// namespaceInScope returns true if namespace is within the policy's AppliesTo scope.
+// NamespaceInScope returns true if namespace is within the policy's AppliesTo scope.
 // Static namespace entries and NamespaceSelector are combined with OR semantics.
 // A selector can only match when a LabelGetter is available and the target
 // namespace labels can be resolved. Empty scope fails closed.
@@ -23,7 +23,7 @@ const allNamespacesScope = "*"
 // is combined with concrete namespaces or a selector, it only enables
 // cluster-scoped resources; concrete namespaces and selectors continue to bound
 // namespaced targets.
-func namespaceInScope(ctx context.Context, scope authorizationv1alpha1.PolicyScope, namespace string, lg LabelGetter) bool {
+func NamespaceInScope(ctx context.Context, scope authorizationv1alpha1.PolicyScope, namespace string, lg LabelGetter) bool {
 	if len(scope.Namespaces) == 0 && scope.NamespaceSelector == nil {
 		return false
 	}

@@ -43,12 +43,16 @@ const (
 const (
 	// StalledReasonError indicates an error occurred during reconciliation.
 	StalledReasonError AuthZConditionReason = "Error"
+	// StalledReasonMissingRoleRefs indicates missing-role-policy=error blocks reconciliation until the roles exist.
+	StalledReasonMissingRoleRefs AuthZConditionReason = "MissingRoleRefs"
 )
 
 // Stalled condition messages.
 const (
 	// StalledMessageError is the message format when an error occurred.
 	StalledMessageError AuthZConditionMessage = "Error during reconciliation: %s"
+	// StalledMessageMissingRoleRefs is the message when missing-role-policy=error blocks reconciliation.
+	StalledMessageMissingRoleRefs AuthZConditionMessage = "Referenced roles are missing and missing-role-policy is error: %s"
 )
 
 // Finalizer-related condition constants.
@@ -74,6 +78,28 @@ const (
 	NamespaceTerminationAllowedReason AuthZConditionReason = "AuthOperatorResourcesCleanedUp"
 	// NamespaceTerminationAllowedMessage is the message when termination is allowed.
 	NamespaceTerminationAllowedMessage AuthZConditionMessage = "All role bindings created by auth-operator have been cleaned up"
+)
+
+// Namespace status related condition constants.
+const (
+	// RoleBindingsReadyCondition indicates whether all RoleBindings required in the namespace exist.
+	RoleBindingsReadyCondition AuthZConditionType = "AuthOperatorRoleBindingsReady"
+	// RoleBindingsFailedReason is used when an owning definition cannot reconcile without intervention.
+	RoleBindingsFailedReason AuthZConditionReason = "AuthOperatorRoleBindingsFailed"
+	// RoleBindingsFailedMessage is the message format with the number of definitions that failed.
+	RoleBindingsFailedMessage AuthZConditionMessage = "%d definition(s) selecting this namespace failed to reconcile"
+	// RoleBindingsPendingReason is used while required RoleBindings or their roles do not exist yet.
+	RoleBindingsPendingReason AuthZConditionReason = "AuthOperatorRoleBindingsPending"
+	// RoleBindingsPendingMessage is the message format with the number of awaited and required RoleBindings.
+	RoleBindingsPendingMessage AuthZConditionMessage = "Waiting for %d of %d required RoleBindings"
+	// RoleBindingsNotRequiredReason is used when no definition selects the namespace.
+	RoleBindingsNotRequiredReason AuthZConditionReason = "AuthOperatorRoleBindingsNotRequired"
+	// RoleBindingsNotRequiredMessage is the message when no definition selects the namespace.
+	RoleBindingsNotRequiredMessage AuthZConditionMessage = "No RoleBindings are required for this namespace"
+	// RoleBindingsReconciledReason is used when all required RoleBindings exist.
+	RoleBindingsReconciledReason AuthZConditionReason = "AuthOperatorRoleBindingsReconciled"
+	// RoleBindingsReconciledMessage is the message when all required RoleBindings exist.
+	RoleBindingsReconciledMessage AuthZConditionMessage = "All required RoleBindings exist"
 )
 
 // Owner reference related condition constants.

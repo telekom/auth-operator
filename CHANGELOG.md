@@ -41,9 +41,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [Logging Reference](docs/logging-reference.md): every log message by binary,
   component and level, the authorization decision fields, personal data and
   verbosity guidance, kept in sync with the code by `go test ./hack/logref`.
+- The controller reports an `AuthOperatorRoleBindingsReady` condition on
+  Namespaces labelled `t-caas.telekom.com/owner`. It is `True` once every
+  RoleBinding that BindDefinitions and RestrictedBindDefinitions require in the
+  namespace exists with the expected owner, roleRef and subjects and the
+  referenced Role/ClusterRole exists, aggregated ClusterRoles with the rules of
+  their fragments (`AuthOperatorRoleBindingsReconciled`), or
+  when no definition selects the namespace
+  (`AuthOperatorRoleBindingsNotRequired`). It is `False` with
+  `AuthOperatorRoleBindingsPending` while bindings, subjects or roles are still
+  missing, and with `AuthOperatorRoleBindingsFailed` when an owning definition
+  is stalled (other than by `missing-role-policy: error`), violates its
+  RBACPolicy, or collides with another definition's RoleBinding name. Messages
+  carry counts only; the controller logs the names. RestrictedBindDefinitions
+  only count inside their RBACPolicy's `appliesTo` scope.
+  Pending namespaces are rechecked with backoff (10 s to 5 minutes), settled
+  ones every 10 minutes, and creating or deleting a referenced role
+  re-evaluates them immediately. GitOps tools can gate
+  namespaced resources on it, for example with a Flux Kustomization
+  `healthCheckExprs` entry for `v1/Namespace` and `dependsOn`. Removing the
+  owner label removes the condition; after disabling the controller or rolling
+  back, `hack/remove-namespace-rolebindings-condition.sh` removes stale
+  conditions. Changes are recorded as events regarding the namespace, stored in
+  the `default` namespace. Reconciles are reported with
+  `controller="NamespaceStatus"` in the reconcile metrics. The new
+  `--namespacestatus-concurrency` flag (Helm:
+  `controller.namespaceStatusConcurrency`, default `1`, `0` disables) controls
+  the reconciler; `helm upgrade --reuse-values` from older releases omits it
+  and keeps the default.
 
 ### Changed
 
+- A BindDefinition blocked by `missing-role-policy: error` reports `Stalled`
+  with reason `MissingRoleRefs` instead of `Error`.
 - `auth-operator` reports command errors (for example a missing kubeconfig)
   as an error log line, `command failed`, instead of cobra's `Error:` text
   and usage.

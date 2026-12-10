@@ -90,6 +90,7 @@ Image reference precedence: `digest` > `tag` > `Chart.AppVersion`
 | `controller.rbacPolicyConcurrency` | Max concurrent RBACPolicy reconciliations (0 to disable) | `5` |
 | `controller.restrictedBindDefinitionConcurrency` | Max concurrent RestrictedBindDefinition reconciliations (0 to disable) | `5` |
 | `controller.restrictedRoleDefinitionConcurrency` | Max concurrent RestrictedRoleDefinition reconciliations (0 to disable) | `5` |
+| `controller.namespaceStatusConcurrency` | Max concurrent reconciliations of the `AuthOperatorRoleBindingsReady` namespace condition (0 to disable) | `1` |
 | `controller.impersonation.enabled` | Create ServiceAccount impersonation RBAC grants for RBACPolicy apply operations | `false` |
 | `controller.impersonation.clusterWide` | Grant serviceaccounts/impersonate cluster-wide when impersonation is enabled | `false` |
 | `controller.impersonation.serviceAccounts` | Namespaced ServiceAccounts the controller may impersonate when clusterWide is false | `[]` |

@@ -185,7 +185,7 @@ func TestNamespaceInScope(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := namespaceInScope(context.Background(), tt.scope, tt.namespace, tt.lg)
+			got := NamespaceInScope(context.Background(), tt.scope, tt.namespace, tt.lg)
 			if got != tt.want {
 				t.Errorf("namespaceInScope() = %v, want %v", got, tt.want)
 			}

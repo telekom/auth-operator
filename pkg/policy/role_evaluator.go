@@ -47,7 +47,7 @@ func EvaluateRoleDefinitionWithLabels(
 
 	// Enforce appliesTo scope: the Role's target namespace must be within the policy's
 	// declared governance scope.
-	if rrd.Spec.TargetNamespace != "" && !namespaceInScope(ctx, policy.Spec.AppliesTo, rrd.Spec.TargetNamespace, labelGetter) {
+	if rrd.Spec.TargetNamespace != "" && !NamespaceInScope(ctx, policy.Spec.AppliesTo, rrd.Spec.TargetNamespace, labelGetter) {
 		violations = append(violations, Violation{
 			Field:   "spec.targetNamespace",
 			Message: fmt.Sprintf("namespace %q is outside the policy's appliesTo scope", rrd.Spec.TargetNamespace),

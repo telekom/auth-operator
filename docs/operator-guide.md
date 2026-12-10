@@ -353,7 +353,11 @@ must match when the Secret request is authorized. Grant namespace creation
 separately and carefully: this bridge does not confer it, and Kubernetes RBAC
 cannot constrain a `create namespaces` grant by `resourceNames`. A
 unordered GitOps execution does not guarantee the
-namespace is visible before the Secret is checked.
+namespace is visible before the Secret is checked. Where the API server cannot
+be configured, or for RestrictedBindDefinitions, gate the dependent apply on
+the namespace's
+[`AuthOperatorRoleBindingsReady` condition](condition-lifecycle.md#authoperatorrolebindingsready)
+instead.
 
 The API server needs an `AuthorizationConfiguration` (Kubernetes 1.32+;
 earlier versions require checking version-specific support) with **Node,
@@ -569,6 +573,7 @@ must end.
 | `--rbacpolicy-concurrency` | Max concurrent RBACPolicy reconciliations | `5` |
 | `--restrictedbinddefinition-concurrency` | Max concurrent RestrictedBindDefinition reconciliations | `5` |
 | `--restrictedroledefinition-concurrency` | Max concurrent RestrictedRoleDefinition reconciliations | `5` |
+| `--namespacestatus-concurrency` | Max concurrent reconciliations of the `AuthOperatorRoleBindingsReady` condition on namespaces with the owner label (0 to disable) | `1` |
 | `--cache-sync-timeout` | Timeout for waiting for CRDs to become available | `2m0s` |
 | `--graceful-shutdown-timeout` | Timeout for graceful shutdown of the manager | `30s` |
 | `--wait-for-crds` | Wait for required CRDs before starting controllers | `true` |
