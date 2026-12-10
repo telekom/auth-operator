@@ -18,20 +18,19 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: output-delta-comment-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
-  cancel-in-progress: true
-
 jobs:
-  comment:
-    name: Post Output Delta Comment
+  # Resolves the PR outside the publishing concurrency group, so a run for an
+  # older head is dropped here and never cancels the current-head publisher.
+  resolve:
+    name: Resolve Pull Request
     if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     permissions:
-      actions: read
-      issues: write
-      pull-requests: write
+      pull-requests: read
+    outputs:
+      post: ${{ steps.pr.outputs.post }}
+      number: ${{ steps.pr.outputs.number }}
     steps:
       - name: Resolve pull request
         id: pr
@@ -81,13 +80,27 @@ jobs:
             echo "number=${pr_number}"
           } >> "$GITHUB_OUTPUT"
 
+  comment:
+    name: Post Output Delta Comment
+    needs: resolve
+    if: needs.resolve.outputs.post == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      issues: write
+      pull-requests: write
+    # A newer current-head run supersedes an in-progress publisher.
+    concurrency:
+      group: output-delta-comment-${{ needs.resolve.outputs.number }}
+      cancel-in-progress: true
+    steps:
       - name: Check output-delta applicability
         id: applicability
-        if: steps.pr.outputs.post == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          PR_NUMBER: ${{ needs.resolve.outputs.number }}
         run: |
           set -euo pipefail
           api_error="$(mktemp)"
@@ -96,7 +109,7 @@ jobs:
           if ! changed_files="$(gh api --paginate \
             -H "Accept: application/vnd.github+json" \
             "repos/${GH_REPO}/pulls/${PR_NUMBER}/files" \
-            --jq '.[].filename' 2>"$api_error")"; then
+            --jq '.[] | .filename, (.previous_filename // empty)' 2>"$api_error")"; then
             cat "$api_error" >&2
             echo "::warning::Could not list PR files; assuming Output Delta is applicable so a fallback comment can still be posted."
             echo "is_applicable=true" >> "$GITHUB_OUTPUT"
@@ -133,7 +146,6 @@ jobs:
           echo "is_applicable=${is_applicable}" >> "$GITHUB_OUTPUT"
 
       - name: Download comment data
-        if: steps.pr.outputs.post == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -631,13 +643,18 @@ jobs:
           write_comment_body
 
       - name: Create or update PR comment
-        if: steps.pr.outputs.post == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          PR_NUMBER: ${{ needs.resolve.outputs.number }}
         run: |
           set -euo pipefail
+          current_head="$(gh api "repos/${GH_REPO}/pulls/${PR_NUMBER}" --jq '.head.sha')"
+          if [ "$current_head" != "$HEAD_SHA" ]; then
+            echo "::notice::PR #${PR_NUMBER} head moved to ${current_head}; leaving the comment to the current-head run."
+            exit 0
+          fi
           body_file=/tmp/output-delta-comment/body.md
           marker="<!-- auth-operator-output-delta-comment -->"
           if ! grep -Fq "$marker" "$body_file"; then
