@@ -183,6 +183,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix a race in the benchmark lifecycle static checks: the signal test read the
   build child PID before the Docker shim had written it. Failing static checks
   now name the failing line.
+- Output Delta Comment runs on `workflow_run` after Output Delta completes,
+  instead of on `pull_request_target`, which GitHub blocks by default since
+  2026-12-02 and which made the workflow fail with `startup_failure` on every
+  PR. It runs from main without PR code, looks the PR up through the GitHub
+  API and reads only allow-listed values and at most 1 MiB of diff from the
+  artifacts. Output Delta now starts on every PR so the comment is still
+  posted when no output-delta input changed; its jobs skip in that case.
 
 ## [0.5.0-rc.21] — Pre-release
 
