@@ -44,7 +44,7 @@ jobs:
         with:
           # Referenced by SHA, the action would install the latest CLI release;
           # keep this in sync with the version above.
-          version: v0.0.0 # TEMPORARY: force a failure to verify the gate
+          version: v0.4.0
           fail-on-error: true
 
       - name: Report failure without blocking
