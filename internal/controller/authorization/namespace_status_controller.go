@@ -715,8 +715,8 @@ func (r *NamespaceStatusReconciler) applyConditionIfChanged(ctx context.Context,
 		return false, nil
 	}
 	conditions.Set(nsSetter, cond)
-	if wrote && last.(writtenCondition).status != desired.status {
-		// Set kept the transition time of the stale cached condition, but the status changes now.
+	if wrote && last.(writtenCondition) != desired {
+		// Set kept the transition time of the stale cached condition, but the condition changes now.
 		for i := range ns.Status.Conditions {
 			if string(ns.Status.Conditions[i].Type) == cond.Type {
 				ns.Status.Conditions[i].LastTransitionTime = metav1.NewTime(time.Now().UTC().Truncate(time.Second))
@@ -744,6 +744,7 @@ func (r *NamespaceStatusReconciler) removeCondition(ctx context.Context, ns *cor
 	if idx < 0 {
 		if wrote {
 			// The cache may not show the condition written moments ago yet, and that write triggers no further event.
+			// One recheck only: a cache lag above 5 s leaves the condition until the next label or phase change.
 			return reconcile.Result{RequeueAfter: namespaceStatusStaleCacheRecheck}, nil
 		}
 		return reconcile.Result{}, nil

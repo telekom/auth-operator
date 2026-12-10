@@ -1137,6 +1137,20 @@ func TestNamespaceStatusReconcileWritesOverStaleCachedCondition(t *testing.T) {
 	_, err = r.Reconcile(ctx, req)
 	g.Expect(err).NotTo(HaveOccurred())
 	g.Expect(*writes).To(Equal(2), "once cache and last write agree, nothing is written")
+
+	// A last write with the same status but another reason, e.g. Pending after Failed, also changes the condition now.
+	g.Expect(c.Get(ctx, req.NamespacedName, stale)).To(Succeed())
+	stale.Status.Conditions[0].LastTransitionTime = staleSince
+	g.Expect(c.Status().Update(ctx, stale)).To(Succeed())
+	r.written.Store(nsStatusTestNamespace, writtenCondition{
+		status: metav1.ConditionTrue, reason: string(authorizationv1alpha1.RoleBindingsNotRequiredReason), message: "not required",
+	})
+	_, err = r.Reconcile(ctx, req)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(*writes).To(Equal(3))
+	g.Expect(c.Get(ctx, req.NamespacedName, ns)).To(Succeed())
+	g.Expect(namespaceCondition(ns, authorizationv1alpha1.RoleBindingsReadyCondition).LastTransitionTime.After(staleSince.Time)).
+		To(BeTrue(), "a forced write with the same status but another reason also happens now")
 }
 
 func TestNamespaceStatusForgetsWrittenConditions(t *testing.T) {
