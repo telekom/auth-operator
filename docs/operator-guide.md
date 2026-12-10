@@ -357,7 +357,8 @@ namespace is visible before the Secret is checked. Where the API server cannot
 be configured, or for RestrictedBindDefinitions, gate the dependent apply on
 the namespace's
 [`AuthOperatorRoleBindingsReady` condition](condition-lifecycle.md#authoperatorrolebindingsready)
-instead.
+instead, and let the dependent apply retry: API servers can authorize with the
+new RoleBindings a moment after the condition becomes `True`.
 
 The API server needs an `AuthorizationConfiguration` (Kubernetes 1.32+;
 earlier versions require checking version-specific support) with **Node,

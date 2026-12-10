@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	libraryssa "github.com/telekom/t-caas-go-library/pkg/ssa"
@@ -14,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -44,6 +46,8 @@ const (
 	namespaceStatusPendingRequeueBase = 10 * time.Second
 	// namespaceStatusPendingRequeueMax caps the backoff for namespaces that stay pending.
 	namespaceStatusPendingRequeueMax = 5 * time.Minute
+	// namespaceStatusStaleCacheRecheck rechecks a namespace whose condition was just written but is not cached yet.
+	namespaceStatusStaleCacheRecheck = 5 * time.Second
 	// namespaceStatusResyncInterval rechecks settled namespaces; the namespace predicate drops cache resyncs, so this corrects edited conditions.
 	namespaceStatusResyncInterval = 10 * time.Minute
 	// maxNamesInNamespaceStatusLog bounds the names logged for namespaces with many bindings.
@@ -75,6 +79,15 @@ type NamespaceStatusReconciler struct {
 	recorder          events.EventRecorder
 	tracer            trace.Tracer
 	includeRestricted bool
+	// written holds the last condition this process wrote per namespace, because the cache can lag behind it.
+	written sync.Map // namespace name -> writtenCondition
+}
+
+// writtenCondition is the part of the condition that decides whether it must be written.
+type writtenCondition struct {
+	status  metav1.ConditionStatus
+	reason  string
+	message string
 }
 
 // setTracer implements tracerSetter.
@@ -195,7 +208,8 @@ func roleExistenceChangedPredicate() predicate.Predicate {
 }
 
 // clusterRoleReadinessChangedPredicate also passes aggregated ClusterRoles and possible fragments receiving their first
-// rules or losing all of them, and label changes that move a fragment into or out of an aggregation.
+// rules or losing all of them, label changes that move a fragment into or out of an aggregation, and selector changes
+// that make an empty aggregate select rule-bearing fragments.
 func clusterRoleReadinessChangedPredicate() predicate.Predicate {
 	funcs := roleExistenceChangedPredicate().(predicate.Funcs)
 	funcs.UpdateFunc = func(e event.UpdateEvent) bool {
@@ -204,10 +218,12 @@ func clusterRoleReadinessChangedPredicate() predicate.Predicate {
 		if !okOld || !okNew {
 			return false
 		}
-		if !maps.Equal(oldRole.Labels, newRole.Labels) {
+		if !maps.Equal(oldRole.Labels, newRole.Labels) ||
+			!equality.Semantic.DeepEqual(oldRole.AggregationRule, newRole.AggregationRule) {
 			return true
 		}
-		return (newRole.AggregationRule != nil || len(newRole.Labels) > 0) && (len(oldRole.Rules) == 0) != (len(newRole.Rules) == 0)
+		// Any ClusterRole can be a fragment: an aggregation rule with an empty selector selects unlabelled ones too.
+		return (len(oldRole.Rules) == 0) != (len(newRole.Rules) == 0)
 	}
 	return funcs
 }
@@ -264,11 +280,9 @@ func (r *NamespaceStatusReconciler) clusterRoleToNamespaces(ctx context.Context,
 }
 
 // clusterRoleAndAggregates returns the ClusterRole's name and the names of aggregated ClusterRoles selecting its labels.
+// Unlabelled ClusterRoles are looked up too, because an empty selector matches them.
 func (r *NamespaceStatusReconciler) clusterRoleAndAggregates(ctx context.Context, obj client.Object) ([]string, error) {
 	names := []string{obj.GetName()}
-	if len(obj.GetLabels()) == 0 {
-		return names, nil
-	}
 	clusterRoles := &rbacv1.ClusterRoleList{}
 	if err := r.client.List(ctx, clusterRoles, readOnlyList); err != nil {
 		return nil, fmt.Errorf("list ClusterRoles: %w", err)
@@ -398,11 +412,14 @@ func (r *NamespaceStatusReconciler) Reconcile(ctx context.Context, req reconcile
 	ns := &corev1.Namespace{}
 	if err := r.client.Get(ctx, req.NamespacedName, ns); err != nil {
 		outcome = metrics.ResultSkipped
+		if apierrors.IsNotFound(err) {
+			r.written.Delete(req.Name)
+		}
 		return reconcile.Result{}, client.IgnoreNotFound(err)
 	}
 	if _, ok := ns.Labels[authorizationv1alpha1.LabelKeyOwner]; !ok {
 		outcome = metrics.ResultSkipped
-		return reconcile.Result{}, r.removeCondition(ctx, ns)
+		return r.removeCondition(ctx, ns)
 	}
 	if conditions.IsNamespaceTerminating(ns) {
 		outcome = metrics.ResultSkipped
@@ -688,11 +705,24 @@ func (r *NamespaceStatusReconciler) aggregationCaughtUp(ctx context.Context, clu
 
 func (r *NamespaceStatusReconciler) applyConditionIfChanged(ctx context.Context, ns *corev1.Namespace, cond *metav1.Condition) (bool, error) {
 	nsSetter := conditions.NewNamespaceWrapper(ns)
+	desired := writtenCondition{status: cond.Status, reason: cond.Reason, message: cond.Message}
+	// The cache can still show the condition from before this process's last write, e.g. Reconciled while Pending
+	// was written moments ago; skip only when the cache and the last write both match.
+	last, wrote := r.written.Load(ns.Name)
 	if current := conditions.Get(nsSetter, authorizationv1alpha1.RoleBindingsReadyCondition); current != nil &&
-		current.Status == cond.Status && current.Reason == cond.Reason && current.Message == cond.Message {
+		(writtenCondition{status: current.Status, reason: current.Reason, message: current.Message}) == desired &&
+		(!wrote || last.(writtenCondition) == desired) {
 		return false, nil
 	}
 	conditions.Set(nsSetter, cond)
+	if wrote && last.(writtenCondition) != desired {
+		// Set kept the transition time of the stale cached condition, but the condition changes now.
+		for i := range ns.Status.Conditions {
+			if string(ns.Status.Conditions[i].Type) == cond.Type {
+				ns.Status.Conditions[i].LastTransitionTime = metav1.NewTime(time.Now().UTC().Truncate(time.Second))
+			}
+		}
+	}
 
 	condAC := extractNamespaceCondition(ns, authorizationv1alpha1.RoleBindingsReadyCondition)
 	if condAC == nil {
@@ -702,31 +732,38 @@ func (r *NamespaceStatusReconciler) applyConditionIfChanged(ctx context.Context,
 	if err := libraryssa.ApplyStatus(ctx, r.client, ac, namespaceStatusFieldOwner); err != nil {
 		return false, fmt.Errorf("apply Namespace %s status: %w", ns.Name, err)
 	}
+	r.written.Store(ns.Name, desired)
 	return true, nil
 }
 
 // removeCondition deletes the condition with a JSON patch; an empty SSA apply would keep it while another manager co-owns it.
-func (r *NamespaceStatusReconciler) removeCondition(ctx context.Context, ns *corev1.Namespace) error {
+func (r *NamespaceStatusReconciler) removeCondition(ctx context.Context, ns *corev1.Namespace) (reconcile.Result, error) {
+	_, wrote := r.written.LoadAndDelete(ns.Name)
 	conditionType := string(authorizationv1alpha1.RoleBindingsReadyCondition)
 	idx := slices.IndexFunc(ns.Status.Conditions, func(c corev1.NamespaceCondition) bool { return string(c.Type) == conditionType })
 	if idx < 0 {
-		return nil
+		if wrote {
+			// The cache may not show the condition written moments ago yet, and that write triggers no further event.
+			// One recheck only: a cache lag above 5 s leaves the condition until the next label or phase change.
+			return reconcile.Result{RequeueAfter: namespaceStatusStaleCacheRecheck}, nil
+		}
+		return reconcile.Result{}, nil
 	}
 	patch, err := json.Marshal([]map[string]any{
 		{"op": "test", "path": fmt.Sprintf("/status/conditions/%d/type", idx), "value": conditionType},
 		{"op": "remove", "path": fmt.Sprintf("/status/conditions/%d", idx)},
 	})
 	if err != nil {
-		return fmt.Errorf("build condition removal patch for Namespace %s: %w", ns.Name, err)
+		return reconcile.Result{}, fmt.Errorf("build condition removal patch for Namespace %s: %w", ns.Name, err)
 	}
 	if err := r.client.Status().Patch(ctx, ns, client.RawPatch(types.JSONPatchType, patch)); err != nil {
 		if apierrors.IsNotFound(err) {
-			return nil
+			return reconcile.Result{}, nil
 		}
-		return fmt.Errorf("remove condition from Namespace %s: %w", ns.Name, err)
+		return reconcile.Result{}, fmt.Errorf("remove condition from Namespace %s: %w", ns.Name, err)
 	}
 	log.FromContext(ctx).Info("namespace RoleBindings condition removed", "namespace", ns.Name)
-	return nil
+	return reconcile.Result{}, nil
 }
 
 // buildRoleBindingsReadyCondition evaluates Failed, Pending, NotRequired and Reconciled in that order.
