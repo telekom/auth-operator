@@ -86,11 +86,33 @@ Tag-only kind version variables must stay tag-only (they also feed envtest
 fallbacks); keep existing image digests synchronized without appending digests
 to tag-only values. The kubectl pin still follows Kubernetes releases.
 
+The CRD types in `api/` are the separate Go module
+`github.com/telekom/auth-operator/api`. Dependabot only updates the root module:
+`api/go.mod` declares the minimum versions the types need and is maintained by
+hand. Raise them deliberately, then run `go -C api mod tidy && go mod tidy`; CI
+fails when either module is not tidy.
+
 Security findings are advisory: scanner failures produce warning annotations
 and the trusted default-branch reporter updates one bot comment per current PR
 head. The reporter reads checks through GitHub APIs without executing PR code
 or downloading PR artifacts. Build, tests, lint, REUSE and license audit remain
 blocking; a successful scanner job alone does not mean a clean scan.
+
+### Releases
+
+The root module requires the api module at the version being released; the
+`replace github.com/telekom/auth-operator/api => ./api` directive keeps local
+and CI builds on the checked-out `api/`. Before tagging `vX.Y.Z`, merge a
+change that pins it:
+
+```bash
+go mod edit -require=github.com/telekom/auth-operator/api@vX.Y.Z
+```
+
+After validating the tag, and before publishing anything, the release workflow
+runs `make verify-api-require RELEASE_TAG=vX.Y.Z` and fails when the pin is
+missing. It then creates `api/vX.Y.Z` on the same commit, so Go can resolve the
+api module version; the GitHub release waits for that tag.
 
 ### 1. Find or Create an Issue
 

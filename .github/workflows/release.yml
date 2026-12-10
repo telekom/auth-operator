@@ -62,6 +62,14 @@ jobs:
             exit 1
           fi
 
+      # Consumers of the root module resolve the api module from go.mod's
+      # require line (the replace only applies in this repository), so a
+      # release must pin it to the tag being released. Runs after the tag
+      # provenance guard so only a validated SemVer tag reaches make.
+      - name: Verify api module requirement
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: make verify-api-require RELEASE_TAG="${GITHUB_REF_NAME}"
+
       - name: Determine version
         id: version
         run: |
@@ -156,6 +164,48 @@ jobs:
           retention-days: 1
 
   # ---------------------------------------------------------------------------
+  # API module tag: Go resolves github.com/telekom/auth-operator/api versions
+  # from api/vX.Y.Z tags, so mirror the validated release tag onto the same
+  # commit.
+  # ---------------------------------------------------------------------------
+  api-module-tag:
+    name: Tag API Module
+    needs: [prepare]
+    if: github.repository_owner == 'telekom' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Create api/${{ github.ref_name }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: api/${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # Only a confirmed 404 means the tag is absent; any other API error
+          # fails the job so a missing api tag is visible and can be retried.
+          err="${RUNNER_TEMP}/gh-api.err"
+          if ref=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" 2>"${err}"); then
+            sha=$(jq -r .object.sha <<<"${ref}")
+            if [ "$(jq -r .object.type <<<"${ref}")" = tag ]; then
+              sha=$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${sha}" --jq .object.sha)
+            fi
+            if [ "${sha}" != "${GITHUB_SHA}" ]; then
+              echo "::error::${TAG} already exists at ${sha}, expected ${GITHUB_SHA}"
+              exit 1
+            fi
+            echo "${TAG} already exists"
+            exit 0
+          fi
+          if ! grep -q '(HTTP 404)' "${err}"; then
+            cat "${err}" >&2
+            echo "::error::could not look up ${TAG}"
+            exit 1
+          fi
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/${TAG}" -f sha="${GITHUB_SHA}"
+
+  # ---------------------------------------------------------------------------
   # Test: run unit + integration tests before building release images
   # ---------------------------------------------------------------------------
   test:
@@ -219,6 +269,7 @@ jobs:
 
           mapfile -t packages < <(go list ./... | grep -v /e2e)
           go test -race "${packages[@]}" -coverprofile=coverage.out -covermode=atomic
+          go -C api test -race ./... -coverprofile=coverage.out -covermode=atomic
         env:
           CGO_ENABLED: "1"
 
@@ -590,8 +641,13 @@ jobs:
     name: Create GitHub Release
     # NOTE: Does not depend on `artifactory` intentionally — Artifactory is a
     # best-effort mirror and should not block GitHub Release creation.
-    needs: [prepare, assemble]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    # Also waits for api-module-tag so a release never references an api
+    # module version that failed to publish. Forks skip that job.
+    needs: [prepare, assemble, api-module-tag]
+    if: >-
+      !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+      needs.prepare.result == 'success' && needs.assemble.result == 'success' &&
+      (needs.api-module-tag.result == 'success' || needs.api-module-tag.result == 'skipped')
     permissions:
       contents: write
       attestations: write

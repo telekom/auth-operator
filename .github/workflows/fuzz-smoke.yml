@@ -39,15 +39,18 @@ jobs:
         run: |
           set -euo pipefail
 
-          for pkg in ./api/authorization/v1alpha1 ./internal/webhook/authorization/v1alpha1; do
-            targets=$(go test "${pkg}" -run=^$ -list '^Fuzz' | awk '/^Fuzz/ { print $1 }')
+          # Each entry is <module dir>:<package>; api/ is a separate Go module.
+          for entry in api:./authorization/v1alpha1 .:./internal/webhook/authorization/v1alpha1; do
+            dir="${entry%%:*}"
+            pkg="${entry#*:}"
+            targets=$(go -C "${dir}" test "${pkg}" -run=^$ -list '^Fuzz' | awk '/^Fuzz/ { print $1 }')
             if [ -z "${targets}" ]; then
-              echo "No fuzz targets found in ${pkg}"
+              echo "No fuzz targets found in ${dir}/${pkg}"
               exit 1
             fi
 
             for target in ${targets}; do
-              echo "Running ${pkg} ${target}"
-              go test "${pkg}" -run=^$ -fuzz="^${target}$" -fuzztime=10s -timeout=2m -parallel=2
+              echo "Running ${dir}/${pkg} ${target}"
+              go -C "${dir}" test "${pkg}" -run=^$ -fuzz="^${target}$" -fuzztime=10s -timeout=2m -parallel=2
             done
           done

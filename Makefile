@@ -81,14 +81,18 @@ generate: controller-gen ## Generate code containing DeepCopy, DeepCopyInto, Dee
 .PHONY: fmt
 fmt: ## Run go fmt against code.
 	go fmt ./...
+	go -C api fmt ./...
 
 .PHONY: vet
 vet: ## Run go vet against code.
 	go vet ./...
+	go -C api vet ./...
 
 .PHONY: test
 test: manifests generate fmt vet envtest ## Run tests.
 	CGO_ENABLED=1 KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test -race -covermode=atomic $$(go list ./... | grep -v /e2e) -coverprofile cover.out
+	CGO_ENABLED=1 go -C api test -race -covermode=atomic ./... -coverprofile cover.out
+	tail -n +2 api/cover.out >> cover.out # one profile for both modules
 
 ##@ E2E Testing
 
@@ -348,7 +352,7 @@ test-e2e-constrained-impersonation-disabled: ## Run constrained impersonation e2
 test-envtest-constrained-impersonation-disabled: envtest ## Run the envtest suites with the ConstrainedImpersonation gate disabled.
 	CGO_ENABLED=1 AUTH_OPERATOR_ENVTEST_FEATURE_GATES=ConstrainedImpersonation=false \
 		KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" \
-		go test -race -covermode=atomic ./api/... ./internal/... ./pkg/...
+		go test -race -covermode=atomic ./internal/... ./pkg/...
 
 .PHONY: test-e2e-output
 test-e2e-output: ## Show the e2e test output directory.
@@ -390,18 +394,22 @@ test-e2e-collect-artifacts: ## Collect e2e test artifacts (logs, resources).
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint linter.
 	$(GOLANGCI_LINT) run
+	cd api && $(GOLANGCI_LINT) run
 
 .PHONY: lint-fix
 lint-fix: golangci-lint ## Run golangci-lint linter and perform fixes.
 	$(GOLANGCI_LINT) run --fix
+	cd api && $(GOLANGCI_LINT) run --fix
 
 .PHONY: lint-strict
 lint-strict: golangci-lint ## Run golangci-lint with strict settings (as in CI).
 	$(GOLANGCI_LINT) run --timeout 10m --issues-exit-code 1
+	cd api && $(GOLANGCI_LINT) run --timeout 10m --issues-exit-code 1
 
 .PHONY: vulncheck
 vulncheck: govulncheck ## Run govulncheck to check for known vulnerabilities.
 	$(GOVULNCHECK) ./...
+	cd api && $(GOVULNCHECK) ./...
 	$(GOVULNCHECK) -tags=e2e ./test/e2e ./test/utils
 
 .PHONY: verify
@@ -411,12 +419,31 @@ verify: lint-strict vet test vulncheck ## Run all verification checks (lint, vet
 .PHONY: ci-checks
 ci-checks: verify helm-lint ## Run all CI checks locally before pushing.
 	@echo "Checking go.mod is tidy..."
-	@go mod tidy
-	@git diff --exit-code go.mod go.sum || (echo "ERROR: go.mod/go.sum not tidy" && exit 1)
+	@go mod tidy -diff || (echo "ERROR: go.mod/go.sum not tidy" && exit 1)
+	@go -C api mod tidy -diff || (echo "ERROR: api/go.mod/api/go.sum not tidy" && exit 1)
 	@$(MAKE) verify-generated
 	@echo "Linting YAML files..."
 	@command -v yamllint >/dev/null 2>&1 && yamllint -c .yamllint.yml . || echo "yamllint not installed, skipping"
 	@echo "All CI checks passed!"
+
+.PHONY: verify-api-require
+verify-api-require: ## Fail unless go.mod requires the api module at RELEASE_TAG.
+	@# The tag comes from the environment (make exports command-line variables), not
+	@# from recipe text, and must be SemVer. Only require directives count: awk compares
+	@# exact fields, so exclude/replace/retract entries cannot satisfy the pin.
+	@printf '%s\n' "$$RELEASE_TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$$' || \
+		{ echo "usage: make verify-api-require RELEASE_TAG=vX.Y.Z (a SemVer tag)" >&2; exit 1; }
+	@if ! awk -v m=github.com/telekom/auth-operator/api -v v="$$RELEASE_TAG" ' \
+		{ sub(/\/\/.*/, ""); n = split($$0, f, " ") } \
+		n == 1 && f[1] == ")" { blk = ""; next } \
+		n == 2 && f[2] == "(" { blk = f[1]; next } \
+		blk == "require" && n == 2 && f[1] == m && f[2] == v { ok = 1 } \
+		blk == "" && n == 3 && f[1] == "require" && f[2] == m && f[3] == v { ok = 1 } \
+		END { exit !ok }' go.mod; then \
+		echo "go.mod must require github.com/telekom/auth-operator/api $$RELEASE_TAG: consumers of the root module resolve the api module from that tag." >&2; \
+		echo "Run: go mod edit -require=github.com/telekom/auth-operator/api@$$RELEASE_TAG" >&2; \
+		exit 1; \
+	fi
 
 .PHONY: verify-generated
 verify-generated: ## Verify generated manifests, Helm chart, and API docs are up to date.

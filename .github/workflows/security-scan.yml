@@ -61,6 +61,7 @@ jobs:
         run: |
           status=0
           if ! govulncheck ./...; then status=1; fi
+          if ! (cd api && govulncheck ./...); then status=1; fi
           if ! govulncheck -tags=e2e ./test/e2e ./test/utils; then status=1; fi
           exit "$status"
 
