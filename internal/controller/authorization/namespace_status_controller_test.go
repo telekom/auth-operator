@@ -1103,6 +1103,33 @@ func TestNamespaceStatusReconcileDeletedClusterRoleIsPending(t *testing.T) {
 		To(Equal(string(authorizationv1alpha1.RoleBindingsPendingReason)))
 }
 
+// The cache can still show Reconciled after this process wrote Pending; the next Reconciled must not be skipped.
+func TestNamespaceStatusReconcileWritesOverStaleCachedCondition(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+	ctx := context.Background()
+	req := reconcile.Request{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}}
+
+	c, writes := countingStatusWriteClient(t, nil, nsStatusTestNamespaceObj(true), nsStatusTestBindDefinition(),
+		nsStatusTestRoleBinding(testBindDefinitionControllerOwnerRef("tenant-bd", "bd-uid")), nsStatusTestClusterRole())
+	r := newTestNamespaceStatusReconciler(c, false)
+	_, err := r.Reconcile(ctx, req)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(*writes).To(Equal(1))
+
+	// Pending was written, but the client still returns the Reconciled condition, as a lagging cache does.
+	r.written.Store(nsStatusTestNamespace, writtenCondition{
+		status: metav1.ConditionFalse, reason: string(authorizationv1alpha1.RoleBindingsPendingReason), message: "pending",
+	})
+	_, err = r.Reconcile(ctx, req)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(*writes).To(Equal(2), "Reconciled must be written again over the stale cached condition")
+
+	_, err = r.Reconcile(ctx, req)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(*writes).To(Equal(2), "once cache and last write agree, nothing is written")
+}
+
 func TestNamespaceStatusReconcileNamespacedRoleRef(t *testing.T) {
 	t.Parallel()
 

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	libraryssa "github.com/telekom/t-caas-go-library/pkg/ssa"
@@ -76,6 +77,15 @@ type NamespaceStatusReconciler struct {
 	recorder          events.EventRecorder
 	tracer            trace.Tracer
 	includeRestricted bool
+	// written holds the last condition this process wrote per namespace, because the cache can lag behind it.
+	written sync.Map // namespace name -> writtenCondition
+}
+
+// writtenCondition is the part of the condition that decides whether it must be written.
+type writtenCondition struct {
+	status  metav1.ConditionStatus
+	reason  string
+	message string
 }
 
 // setTracer implements tracerSetter.
@@ -400,6 +410,9 @@ func (r *NamespaceStatusReconciler) Reconcile(ctx context.Context, req reconcile
 	ns := &corev1.Namespace{}
 	if err := r.client.Get(ctx, req.NamespacedName, ns); err != nil {
 		outcome = metrics.ResultSkipped
+		if apierrors.IsNotFound(err) {
+			r.written.Delete(req.Name)
+		}
 		return reconcile.Result{}, client.IgnoreNotFound(err)
 	}
 	if _, ok := ns.Labels[authorizationv1alpha1.LabelKeyOwner]; !ok {
@@ -690,8 +703,13 @@ func (r *NamespaceStatusReconciler) aggregationCaughtUp(ctx context.Context, clu
 
 func (r *NamespaceStatusReconciler) applyConditionIfChanged(ctx context.Context, ns *corev1.Namespace, cond *metav1.Condition) (bool, error) {
 	nsSetter := conditions.NewNamespaceWrapper(ns)
+	desired := writtenCondition{status: cond.Status, reason: cond.Reason, message: cond.Message}
+	// The cache can still show the condition from before this process's last write, e.g. Reconciled while Pending
+	// was written moments ago; skip only when the cache and the last write both match.
+	last, wrote := r.written.Load(ns.Name)
 	if current := conditions.Get(nsSetter, authorizationv1alpha1.RoleBindingsReadyCondition); current != nil &&
-		current.Status == cond.Status && current.Reason == cond.Reason && current.Message == cond.Message {
+		(writtenCondition{status: current.Status, reason: current.Reason, message: current.Message}) == desired &&
+		(!wrote || last.(writtenCondition) == desired) {
 		return false, nil
 	}
 	conditions.Set(nsSetter, cond)
@@ -704,11 +722,13 @@ func (r *NamespaceStatusReconciler) applyConditionIfChanged(ctx context.Context,
 	if err := libraryssa.ApplyStatus(ctx, r.client, ac, namespaceStatusFieldOwner); err != nil {
 		return false, fmt.Errorf("apply Namespace %s status: %w", ns.Name, err)
 	}
+	r.written.Store(ns.Name, desired)
 	return true, nil
 }
 
 // removeCondition deletes the condition with a JSON patch; an empty SSA apply would keep it while another manager co-owns it.
 func (r *NamespaceStatusReconciler) removeCondition(ctx context.Context, ns *corev1.Namespace) error {
+	r.written.Delete(ns.Name)
 	conditionType := string(authorizationv1alpha1.RoleBindingsReadyCondition)
 	idx := slices.IndexFunc(ns.Status.Conditions, func(c corev1.NamespaceCondition) bool { return string(c.Type) == conditionType })
 	if idx < 0 {
