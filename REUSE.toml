@@ -162,3 +162,10 @@ path = ["docs/benchmarks/**/*.md", "docs/benchmarks/data/**/*.csv", "docs/benchm
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Deutsche Telekom AG"
 SPDX-License-Identifier = "CC0-1.0"
+
+# Copied from githubnext/projections v0.4.0 (packages/comparators/api-compatibility)
+[[annotations]]
+path = [".github/projections/api-compatibility.comparator.yaml"]
+precedence = "override"
+SPDX-FileCopyrightText = "GitHub, Inc."
+SPDX-License-Identifier = "MIT"
