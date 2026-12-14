@@ -76,8 +76,8 @@ var _ = Describe("Golden File Comparison Tests", Ordered, Label("golden"), func(
 		Expect(utils.LoadImageToKindClusterWithName(projectImage)).To(Succeed())
 
 		// Install Helm chart
-		imageRepo, imageTag, hasTag := strings.Cut(projectImage, ":")
-		Expect(hasTag).To(BeTrue(), "E2E image must include a tag")
+		imageRepo, imageTag := getImageRepo(), getImageTag()
+		Expect(imageTag).NotTo(BeEmpty(), "E2E image must include a tag")
 		cmd = utils.CommandContext(context.Background(), "helm", "upgrade", "--install", goldenRelease, helmChartPath,
 			"-n", goldenNamespace,
 			"--set", fmt.Sprintf("image.repository=%s", imageRepo),

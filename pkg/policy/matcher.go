@@ -134,6 +134,13 @@ func MatchesResourceName(pattern, resourceName string) bool {
 	return strings.HasPrefix(resourceName, pattern+"/")
 }
 
+// IsConnectSubresource reports whether a resource is a Kubernetes connect
+// subresource, which is excluded regardless of the configured verbs.
+func IsConnectSubresource(resourceName string) bool {
+	_, subresource, hasSubresource := strings.Cut(resourceName, "/")
+	return hasSubresource && slices.Contains([]string{"exec", "attach", "portforward", "proxy"}, subresource)
+}
+
 // APIGroupRestrictionCovers checks whether a restricted resource API group
 // covers a required API group. An empty restricted group means all API groups,
 // matching RestrictedRoleDefinition RestrictedResources semantics.

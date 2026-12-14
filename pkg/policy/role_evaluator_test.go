@@ -344,6 +344,56 @@ func TestEvaluateRoleDefinition_ForbiddenResources_SubresourceAndWildcard(t *tes
 		}
 	})
 
+	t.Run("parent restriction covers forbidden connect subresource regardless of verbs", func(t *testing.T) {
+		policy := &authorizationv1alpha1.RBACPolicy{
+			Spec: authorizationv1alpha1.RBACPolicySpec{
+				RoleLimits: &authorizationv1alpha1.RoleLimits{
+					ForbiddenResources: []string{"nodes/proxy"},
+				},
+			},
+		}
+		rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
+			Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+				TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
+				TargetName:      "test-role",
+				TargetNamespace: "default",
+				RestrictedResources: []metav1.APIResource{
+					{Name: "nodes", Verbs: metav1.Verbs{"update"}},
+				},
+			},
+		}
+
+		violations := EvaluateRoleDefinition(policyWithDefaultRoleLimits(policy), rrd)
+		if len(violations) != 0 {
+			t.Fatalf("expected parent restriction to cover connect subresource, got %v", violations)
+		}
+	})
+
+	t.Run("connect subresource restriction covers full-resource prohibition regardless of verbs", func(t *testing.T) {
+		policy := &authorizationv1alpha1.RBACPolicy{
+			Spec: authorizationv1alpha1.RBACPolicySpec{
+				RoleLimits: &authorizationv1alpha1.RoleLimits{
+					ForbiddenResources: []string{"nodes/proxy"},
+				},
+			},
+		}
+		rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
+			Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+				TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
+				TargetName:      "test-role",
+				TargetNamespace: "default",
+				RestrictedResources: []metav1.APIResource{
+					{Name: "nodes/proxy", Verbs: metav1.Verbs{"get"}},
+				},
+			},
+		}
+
+		violations := EvaluateRoleDefinition(policyWithDefaultRoleLimits(policy), rrd)
+		if len(violations) != 0 {
+			t.Fatalf("expected connect subresource restriction to cover full-resource prohibition, got %v", violations)
+		}
+	})
+
 	t.Run("wildcard resource restriction covers wildcard policy", func(t *testing.T) {
 		policy := &authorizationv1alpha1.RBACPolicy{
 			Spec: authorizationv1alpha1.RBACPolicySpec{
@@ -664,6 +714,16 @@ func TestEvaluateRoleDefinition_ForbiddenResourceVerbs(t *testing.T) {
 				{Resource: "pods/exec", APIGroup: "", Verbs: []string{"create"}},
 			},
 			restrictedRes:  []metav1.APIResource{{Name: "pods"}},
+			wantViolations: 0,
+		},
+		{
+			name: "parent resource covers forbidden connect subresource regardless of verbs",
+			rules: []authorizationv1alpha1.ResourceVerbRule{
+				{Resource: "nodes/proxy", APIGroup: "", Verbs: []string{"get"}},
+			},
+			restrictedRes: []metav1.APIResource{
+				{Name: "nodes", Verbs: metav1.Verbs{"update"}},
+			},
 			wantViolations: 0,
 		},
 		{

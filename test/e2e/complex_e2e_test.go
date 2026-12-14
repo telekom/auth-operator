@@ -70,11 +70,7 @@ var _ = Describe("Complex Feature Combinations", Ordered, Label("complex"), func
 		Expect(err).NotTo(HaveOccurred(), "Failed to load image into kind cluster")
 
 		By("Installing auth-operator via Helm")
-		imageRepo := strings.Split(projectImage, ":")[0]
-		imageTag := strings.Split(projectImage, ":")[1]
-		if imageTag == "" {
-			imageTag = defaultImageTag
-		}
+		imageRepo, imageTag := getImageRepo(), getImageTag()
 
 		cmd = utils.CommandContext(context.Background(), "helm", "upgrade", "--install", complexRelease, helmChartPath,
 			"-n", complexNamespace,

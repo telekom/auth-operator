@@ -225,11 +225,7 @@ var _ = Describe("Constrained Impersonation (KEP-5284)", Ordered, Label("constra
 		Expect(utils.LoadImageToKindClusterWithName(projectImage)).To(Succeed())
 
 		By("Installing auth-operator via Helm")
-		imageRepo := strings.Split(projectImage, ":")[0]
-		imageTag := strings.Split(projectImage, ":")[1]
-		if imageTag == "" {
-			imageTag = defaultImageTag
-		}
+		imageRepo, imageTag := getImageRepo(), getImageTag()
 		helmCmd := utils.CommandContext(context.Background(), "helm", "upgrade", "--install", ciRelease, ciChartPath,
 			"--namespace", ciOperatorNS,
 			"--create-namespace",

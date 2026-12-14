@@ -14,6 +14,7 @@ import (
 	"github.com/telekom/auth-operator/pkg/helpers"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -86,10 +87,6 @@ func (v *RestrictedRoleDefinitionValidator) ValidateUpdate(ctx context.Context, 
 	logger := log.FromContext(ctx).WithName("restrictedroledefinition-webhook")
 	logger.V(1).Info("validating update", "name", newObj.Name)
 
-	if err := validateResourceRestrictionVerbs(RestrictedRoleDefinitionKind, newObj.Name, newObj.Spec.RestrictedResources); err != nil {
-		return nil, err
-	}
-
 	if newObj.Spec.TargetRole == DefinitionClusterRole {
 		if err := rejectProtectedRestrictedRoleLabels(newObj); err != nil {
 			return nil, err
@@ -146,7 +143,7 @@ func (v *RestrictedRoleDefinitionValidator) ValidateUpdate(ctx context.Context, 
 		)
 	}
 
-	if err := v.validateRestrictedRoleDefinitionSpec(ctx, newObj); err != nil {
+	if err := v.validateRestrictedRoleDefinitionSpec(ctx, newObj, oldObj.Spec.RestrictedResources); err != nil {
 		return nil, err
 	}
 
@@ -193,10 +190,10 @@ func (v *RestrictedRoleDefinitionValidator) defaultPolicyReader() client.Reader 
 }
 
 // validateRestrictedRoleDefinitionSpec validates the spec for duplicate targetName.
-func (v *RestrictedRoleDefinitionValidator) validateRestrictedRoleDefinitionSpec(ctx context.Context, obj *RestrictedRoleDefinition) error {
+func (v *RestrictedRoleDefinitionValidator) validateRestrictedRoleDefinitionSpec(ctx context.Context, obj *RestrictedRoleDefinition, previousRestrictedResources ...[]metav1.APIResource) error {
 	logger := log.FromContext(ctx).WithName("restrictedroledefinition-webhook")
 
-	if err := validateResourceRestrictionVerbs(RestrictedRoleDefinitionKind, obj.Name, obj.Spec.RestrictedResources); err != nil {
+	if err := validateResourceRestrictionVerbs(RestrictedRoleDefinitionKind, obj.Name, obj.Spec.RestrictedResources, previousRestrictedResources...); err != nil {
 		return err
 	}
 

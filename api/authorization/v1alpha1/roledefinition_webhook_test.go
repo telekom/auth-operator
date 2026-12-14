@@ -39,6 +39,28 @@ var _ = Describe("RoleDefinition Webhook", func() {
 			Expect(k8sClient.Update(ctx, rd, client.DryRunAll)).To(MatchError(ContainSubstring("must be nonempty and lowercase")))
 		})
 
+		It("Should allow unchanged legacy resource restriction verbs on updates", func() {
+			oldRD := &RoleDefinition{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-legacy-resource-restriction-verb"},
+				Spec: RoleDefinitionSpec{
+					TargetRole: DefinitionClusterRole, TargetName: "test-legacy-resource-restriction-verb",
+					RestrictedResources: []metav1.APIResource{{Name: "nodes", Verbs: metav1.Verbs{"Get"}}},
+				},
+			}
+			newRD := oldRD.DeepCopy()
+			newRD.Labels = map[string]string{"updated": "true"}
+
+			validator := &RoleDefinitionValidator{Client: k8sClient}
+			warnings, err := validator.ValidateUpdate(ctx, oldRD, newRD)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(warnings).To(ContainElement(ContainSubstring("verb matching is case-sensitive")))
+			Expect(warnings).To(ContainElement(ContainSubstring("do not restrict access")))
+
+			newRD.Spec.RestrictedResources[0].Verbs = append(newRD.Spec.RestrictedResources[0].Verbs, "GET")
+			_, err = validator.ValidateUpdate(ctx, oldRD, newRD)
+			Expect(err).To(MatchError(ContainSubstring("must be nonempty and lowercase")))
+		})
+
 		It("Should admit a valid ClusterRole RoleDefinition", func() {
 			rd := &RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{

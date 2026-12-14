@@ -183,7 +183,7 @@ func (v *RoleDefinitionValidator) ValidateUpdate(ctx context.Context, oldObj, ne
 	// Always run spec validation on update because Kubernetes increments
 	// generation after admission webhooks run, so old.Generation and
 	// new.Generation are always equal during the webhook call.
-	if err := validateRoleDefinitionSpec(newObj); err != nil {
+	if err := validateRoleDefinitionSpec(newObj, oldObj.Spec.RestrictedResources); err != nil {
 		return nil, err
 	}
 
@@ -284,11 +284,16 @@ func (v *RoleDefinitionValidator) ValidateDelete(ctx context.Context, obj *RoleD
 	return nil, nil
 }
 
-func validateResourceRestrictionVerbs(kind, name string, resources []metav1.APIResource) error {
+func validateResourceRestrictionVerbs(kind, name string, resources []metav1.APIResource, previousResources ...[]metav1.APIResource) error {
 	var errs field.ErrorList
 	for i, resource := range resources {
 		for j, verb := range resource.Verbs {
-			if verb == "" || strings.ToLower(verb) != verb || strings.ContainsAny(verb, " \t\r\n") {
+			if !isValidResourceRestrictionVerb(verb) {
+				if len(previousResources) > 0 && slices.ContainsFunc(previousResources[0], func(previous metav1.APIResource) bool {
+					return previous.Name == resource.Name && previous.Group == resource.Group && slices.Contains(previous.Verbs, verb)
+				}) {
+					continue
+				}
 				errs = append(errs, field.Invalid(
 					field.NewPath("spec", "restrictedResources").Index(i).Child("verbs").Index(j),
 					verb, "must be nonempty and lowercase without whitespace; custom verbs, '*' and 'all' are supported"))
@@ -301,10 +306,25 @@ func validateResourceRestrictionVerbs(kind, name string, resources []metav1.APIR
 	return nil
 }
 
+func isValidResourceRestrictionVerb(verb string) bool {
+	return verb != "" && strings.ToLower(verb) == verb && !strings.ContainsAny(verb, " \t\r\n")
+}
+
 func resourceRestrictionWarnings(resources []metav1.APIResource) admission.Warnings {
 	var warnings admission.Warnings
 	var warnedRead bool
 	for i, resource := range resources {
+		var invalidVerbs []string
+		for _, verb := range resource.Verbs {
+			if !isValidResourceRestrictionVerb(verb) {
+				invalidVerbs = append(invalidVerbs, verb)
+			}
+		}
+		if len(invalidVerbs) > 0 {
+			warnings = append(warnings, fmt.Sprintf(
+				"spec.restrictedResources[%d].verbs: verb matching is case-sensitive; legacy invalid verbs %q do not match RBAC verbs and do not restrict access", i, invalidVerbs))
+		}
+
 		if len(resource.Verbs) == 0 || slices.Contains(resource.Verbs, "*") || slices.Contains(resource.Verbs, "all") {
 			continue
 		}
@@ -324,8 +344,8 @@ func resourceRestrictionWarnings(resources []metav1.APIResource) admission.Warni
 }
 
 // validateRoleDefinitionSpec validates the RoleDefinition spec fields.
-func validateRoleDefinitionSpec(obj *RoleDefinition) error {
-	if err := validateResourceRestrictionVerbs("RoleDefinition", obj.Name, obj.Spec.RestrictedResources); err != nil {
+func validateRoleDefinitionSpec(obj *RoleDefinition, previousRestrictedResources ...[]metav1.APIResource) error {
+	if err := validateResourceRestrictionVerbs("RoleDefinition", obj.Name, obj.Spec.RestrictedResources, previousRestrictedResources...); err != nil {
 		return err
 	}
 

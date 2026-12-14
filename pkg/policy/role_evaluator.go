@@ -163,7 +163,7 @@ func isAPIGroupFullyRestricted(rrd *authorizationv1alpha1.RestrictedRoleDefiniti
 func isResourceFullyRestricted(rrd *authorizationv1alpha1.RestrictedRoleDefinition, res string) bool {
 	for _, rr := range rrd.Spec.RestrictedResources {
 		if MatchesResourceName(rr.Name, res) && APIGroupRestrictionCovers(rr.Group, "*") &&
-			ResourceRestrictionCoversVerb(rr.Verbs, "*") {
+			(IsConnectSubresource(res) || ResourceRestrictionCoversVerb(rr.Verbs, "*")) {
 			return true
 		}
 	}
@@ -175,7 +175,7 @@ func isResourceFullyRestricted(rrd *authorizationv1alpha1.RestrictedRoleDefiniti
 func isResourceVerbRestrictedForGroup(rrd *authorizationv1alpha1.RestrictedRoleDefinition, resource, apiGroup, verb string) bool {
 	for _, rr := range rrd.Spec.RestrictedResources {
 		if MatchesResourceName(rr.Name, resource) && APIGroupRestrictionCovers(rr.Group, apiGroup) &&
-			ResourceRestrictionCoversVerb(rr.Verbs, verb) {
+			(IsConnectSubresource(resource) || ResourceRestrictionCoversVerb(rr.Verbs, verb)) {
 			return true
 		}
 	}

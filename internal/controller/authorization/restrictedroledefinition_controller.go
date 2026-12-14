@@ -599,8 +599,7 @@ func rrdFilterResource(
 }
 
 func isAPIResourceVerbRestricted(restrictions []metav1.APIResource, apiGroup, resourceName, verb string, emptyGroupMatchesAll bool) bool {
-	_, subresource, hasSubresource := strings.Cut(resourceName, "/")
-	connect := hasSubresource && slices.Contains([]string{"exec", "attach", "portforward", "proxy"}, subresource)
+	connect := policy.IsConnectSubresource(resourceName)
 	return slices.ContainsFunc(restrictions, func(rule metav1.APIResource) bool {
 		groupMatches := policy.MatchesAPIGroup(rule.Group, apiGroup) || (emptyGroupMatchesAll && rule.Group == "")
 		return groupMatches && policy.MatchesResourceName(rule.Name, resourceName) &&
