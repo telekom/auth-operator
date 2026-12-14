@@ -4,34 +4,103 @@
 
 name: Output Delta Comment
 
+# Posts the Output Delta report on the PR once the unprivileged Output Delta
+# pull_request run finishes. workflow_run always runs this file from the
+# default branch with a write token, so it never checks out or executes PR
+# code. The PR number comes from the GitHub API, matched to the head
+# repository, branch and commit GitHub recorded for the triggering run.
+# Artifact contents come from PR code: only allow-listed values and a
+# size-capped diff are read from them.
 on:
-  pull_request_target:
-    branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_run:
+    workflows: [Output Delta]
+    types: [completed]
 
-permissions:
-  actions: read
-  contents: read
-  issues: write
-  pull-requests: write
-
-concurrency:
-  group: output-delta-comment-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+permissions: {}
 
 jobs:
+  # Resolves the PR outside the publishing concurrency group, so a run for an
+  # older head is dropped here and never cancels the current-head publisher.
+  resolve:
+    name: Resolve Pull Request
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      post: ${{ steps.pr.outputs.post }}
+      number: ${{ steps.pr.outputs.number }}
+    steps:
+      - name: Resolve pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_REPO_ID: ${{ github.event.workflow_run.head_repository.id }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$HEAD_REPO_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::Invalid head repository id in workflow_run payload."
+            exit 1
+          fi
+
+          # A head branch has at most one open PR per base branch. Fork PRs
+          # leave workflow_run.pull_requests empty, so query by head instead.
+          pr_json="$(gh api -X GET "repos/${GH_REPO}/pulls" \
+            -f state=open -f base=main -f "head=${HEAD_OWNER}:${HEAD_BRANCH}" -F per_page=100 |
+            jq -c --arg repo "$GH_REPO" --argjson repo_id "$HEAD_REPO_ID" \
+              '[.[] | select(.base.repo.full_name == $repo and .head.repo.id == $repo_id)] | first // empty')"
+          if [ -z "$pr_json" ]; then
+            echo "::notice::No open PR into main from the head of this Output Delta run; nothing to comment on."
+            echo "post=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          pr_number="$(jq -r '.number' <<< "$pr_json")"
+          current_head="$(jq -r '.head.sha' <<< "$pr_json")"
+          if [[ ! "$pr_number" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::GitHub returned an invalid PR number."
+            exit 1
+          fi
+
+          # A run for an older head is superseded: the Output Delta run for the
+          # current head posts the comment when it completes.
+          if [ "$current_head" != "$HEAD_SHA" ]; then
+            echo "::notice::Skipping stale Output Delta run for ${HEAD_SHA}; PR #${pr_number} head is ${current_head}."
+            echo "post=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          {
+            echo "post=true"
+            echo "number=${pr_number}"
+          } >> "$GITHUB_OUTPUT"
+
   comment:
     name: Post Output Delta Comment
+    needs: resolve
+    if: needs.resolve.outputs.post == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      issues: write
+      pull-requests: write
+    # A newer current-head run supersedes an in-progress publisher.
+    concurrency:
+      group: output-delta-comment-${{ needs.resolve.outputs.number }}
+      cancel-in-progress: true
     steps:
-      # This pull_request_target workflow has write permissions so it can
-      # comment on fork PRs. Do not checkout or execute pull-request code here.
       - name: Check output-delta applicability
         id: applicability
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_NUMBER: ${{ needs.resolve.outputs.number }}
         run: |
           set -euo pipefail
           api_error="$(mktemp)"
@@ -40,13 +109,14 @@ jobs:
           if ! changed_files="$(gh api --paginate \
             -H "Accept: application/vnd.github+json" \
             "repos/${GH_REPO}/pulls/${PR_NUMBER}/files" \
-            --jq '.[].filename' 2>"$api_error")"; then
+            --jq '.[] | .filename, (.previous_filename // empty)' 2>"$api_error")"; then
             cat "$api_error" >&2
             echo "::warning::Could not list PR files; assuming Output Delta is applicable so a fallback comment can still be posted."
             echo "is_applicable=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
+          # Keep in sync with the changes job in output-delta.yml.
           is_output_delta_file() {
             case "$1" in
               .dockerignore|Dockerfile|Makefile|go.mod|go.sum|main.go|versions.env)
@@ -75,118 +145,14 @@ jobs:
 
           echo "is_applicable=${is_applicable}" >> "$GITHUB_OUTPUT"
 
-      - name: Wait for matching Output Delta run
-        id: output-delta
-        if: steps.applicability.outputs.is_applicable == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          GITHUB_SERVER_URL: ${{ github.server_url }}
-        run: |
-          set -euo pipefail
-          deadline=$((SECONDS + 5400))
-          workflow_query_url="${GITHUB_SERVER_URL}/${GH_REPO}/actions/workflows/output-delta.yml?query=event%3Apull_request+head_sha%3A${HEAD_SHA}"
-          api_error="$(mktemp)"
-          trap 'rm -f "$api_error"' EXIT
-
-          while true; do
-            if ! run_json="$(gh api \
-              -H "Accept: application/vnd.github+json" \
-              "repos/${GH_REPO}/actions/workflows/output-delta.yml/runs?event=pull_request&head_sha=${HEAD_SHA}&per_page=1" \
-              --jq '.workflow_runs[0] // empty' 2>"$api_error")"; then
-              cat "$api_error" >&2
-              echo "::warning::Could not query Output Delta runs for ${HEAD_SHA}; retrying until timeout."
-              run_json=
-            fi
-            : > "$api_error"
-
-            if [ -n "$run_json" ]; then
-              status="$(jq -r '.status // ""' <<< "$run_json")"
-              conclusion="$(jq -r '.conclusion // ""' <<< "$run_json")"
-              run_id="$(jq -r '.id // ""' <<< "$run_json")"
-              run_url="$(jq -r '.html_url // ""' <<< "$run_json")"
-
-              if [ "$status" = "completed" ]; then
-                {
-                  echo "run_found=true"
-                  echo "run_id=${run_id}"
-                  echo "run_url=${run_url}"
-                  echo "conclusion=${conclusion}"
-                } >> "$GITHUB_OUTPUT"
-                exit 0
-              fi
-
-              echo "::notice::Output Delta run ${run_id} for ${HEAD_SHA} is ${status}; waiting."
-            else
-              echo "::notice::No Output Delta run found yet for ${HEAD_SHA}; waiting."
-            fi
-
-            if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "::warning::Timed out waiting for Output Delta run for ${HEAD_SHA}; posting unknown-status comment."
-              {
-                echo "run_found=false"
-                echo "run_id="
-                echo "run_url=${workflow_query_url}"
-                echo "conclusion=timed_out"
-              } >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-
-            sleep 30
-          done
-
-      - name: Check current PR head
-        id: current
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          api_error="$(mktemp)"
-          trap 'rm -f "$api_error"' EXIT
-
-          if ! current_head="$(gh pr view "$PR_NUMBER" \
-            --repo "$GH_REPO" \
-            --json headRefOid \
-            --jq '.headRefOid' 2>"$api_error")"; then
-            cat "$api_error" >&2
-            echo "::warning::Could not confirm current PR head; posting unknown-status comment."
-            {
-              echo "is_current=unknown"
-              echo "current_head=unknown"
-            } >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if [ "$current_head" != "$HEAD_SHA" ]; then
-            echo "::notice::Posting stale output-delta comment for ${HEAD_SHA}; current PR head is ${current_head}."
-            {
-              echo "is_current=false"
-              echo "current_head=${current_head}"
-            } >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          {
-            echo "is_current=true"
-            echo "current_head=${current_head}"
-          } >> "$GITHUB_OUTPUT"
-
       - name: Download comment data
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           IS_APPLICABLE: ${{ steps.applicability.outputs.is_applicable }}
-          IS_CURRENT: ${{ steps.current.outputs.is_current }}
-          CURRENT_HEAD: ${{ steps.current.outputs.current_head }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          RUN_FOUND: ${{ steps.output-delta.outputs.run_found }}
-          RUN_ID: ${{ steps.output-delta.outputs.run_id }}
-          RUN_URL: ${{ steps.output-delta.outputs.run_url }}
-          WORKFLOW_CONCLUSION: ${{ steps.output-delta.outputs.conclusion }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          WORKFLOW_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
         run: |
           set -euo pipefail
           mkdir -p /tmp/output-delta-comment
@@ -221,6 +187,38 @@ jobs:
                 return 1
                 ;;
             esac
+          }
+
+          # Copies one file out of an artifact of the triggering run. The
+          # artifact comes from PR code: cap the archive and the file size and
+          # extract only that file, so names in the archive are never used.
+          fetch_artifact_file() {
+            local artifact="$1" member="$2" dest="$3" max_bytes="$4"
+            local meta id size zip
+            meta="$(gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}/artifacts?name=${artifact}" \
+              --jq '.artifacts[0] // empty | "\(.id) \(.size_in_bytes)"')" || return 1
+            read -r id size <<< "$meta" || return 1
+            if [[ ! "$id" =~ ^[0-9]+$ || ! "$size" =~ ^[0-9]+$ ]] || [ "$size" -gt "$max_bytes" ]; then
+              return 1
+            fi
+            zip="$(mktemp)"
+            gh api "repos/${GH_REPO}/actions/artifacts/${id}/zip" > "$zip" || return 1
+            mkdir -p "$(dirname "$dest")"
+            python3 -I - "$zip" "$member" "$dest" "$max_bytes" <<'PY'
+          import sys
+          import zipfile
+
+          archive, member, dest, max_bytes = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+          try:
+              with zipfile.ZipFile(archive) as zf, zf.open(member) as src:
+                  data = src.read(max_bytes + 1)
+          except (KeyError, zipfile.BadZipFile) as err:
+              sys.exit(f"cannot read {member}: {err}")
+          if len(data) > max_bytes:
+              sys.exit(f"{member} is larger than {max_bytes} bytes")
+          with open(dest, "wb") as out:
+              out.write(data)
+          PY
           }
 
           read_status_data() {
@@ -302,15 +300,7 @@ jobs:
             }
 
             if [ "$has_diff" != "true" ]; then
-              if [ "$IS_CURRENT" = "false" ]; then
-                write_placeholder_report_comment \
-                  "Output differences were not computed for this stale workflow event." \
-                  "The PR head moved from \`${HEAD_SHA}\` to \`${CURRENT_HEAD}\`; wait for the current-head Output Delta run."
-              elif [ "$IS_CURRENT" = "unknown" ]; then
-                write_placeholder_report_comment \
-                  "Output differences could not be computed because the workflow could not confirm the current PR head." \
-                  "Inspect the workflow logs before merging."
-              elif [ "$IS_APPLICABLE" != "true" ]; then
+              if [ "$IS_APPLICABLE" != "true" ]; then
                 write_placeholder_report_comment \
                   "No output differences were detected for this PR." \
                   "No output-delta input files changed, so the Output Delta comparison workflow was not run."
@@ -326,10 +316,10 @@ jobs:
               return 0
             fi
             if [ ! -s "$diff_file" ]; then
-              echo "::warning::Output-delta diff artifact did not contain full-diff.txt; no inline diff comments generated."
+              echo "::warning::No usable full-diff.txt in the output-delta diff artifact; no inline diff comments generated."
               write_placeholder_report_comment \
                 "Output differences were detected, but the inline full diff could not be generated." \
-                "The downloaded output-delta-diff-output artifact did not contain full-diff.txt."
+                "The output-delta-diff-output artifact is missing, has no full-diff.txt, or exceeds the 1 MiB inline diff limit."
               return 0
             fi
 
@@ -577,25 +567,7 @@ jobs:
             if [ -d /tmp/output-delta-comment/diff-comments ]; then
               diff_comment_count="$(find /tmp/output-delta-comment/diff-comments -type f -name 'part-*.md' | wc -l | tr -d '[:space:]')"
             fi
-            if [ "$IS_CURRENT" = "false" ]; then
-              workflow_conclusion=stale_head
-              baseline_display=skipped
-              candidate_display=skipped
-              diff_display=unknown
-              rbac_diff_display=false
-              status_diff_display=false
-              pr_errors_display=false
-              tag_diff_display=false
-            elif [ "$IS_CURRENT" = "unknown" ]; then
-              workflow_conclusion=current_head_unknown
-              baseline_display=unknown
-              candidate_display=unknown
-              diff_display=unknown
-              rbac_diff_display=false
-              status_diff_display=false
-              pr_errors_display=false
-              tag_diff_display=false
-            elif [ "$IS_APPLICABLE" != "true" ]; then
+            if [ "$IS_APPLICABLE" != "true" ]; then
               workflow_conclusion=skipped
               workflow_run=not_applicable
               baseline_display=skipped
@@ -611,13 +583,7 @@ jobs:
               echo "<!-- auth-operator-output-delta-comment -->"
               echo "## Output Delta"
               echo ""
-              if [ "$IS_CURRENT" = "false" ]; then
-                echo "Output differences were not computed for this workflow event because it is stale."
-                echo "The PR head moved from \`${HEAD_SHA}\` to \`${CURRENT_HEAD}\`; wait for the current-head Output Delta run."
-              elif [ "$IS_CURRENT" = "unknown" ]; then
-                echo "Output differences could not be computed because the workflow could not confirm the current PR head."
-                echo "No diff is available for this run; inspect the workflow logs before merging."
-              elif [ "$IS_APPLICABLE" != "true" ]; then
+              if [ "$IS_APPLICABLE" != "true" ]; then
                 echo "No output differences were detected for this PR."
                 echo "No output-delta input files changed."
                 echo "There is no diff to inspect for this run."
@@ -656,34 +622,20 @@ jobs:
             } > /tmp/output-delta-comment/body.md
           }
 
-          if [ "$IS_CURRENT" = "false" ]; then
-            echo "::notice::Posting stale-head comment."
-          elif [ "$IS_CURRENT" = "unknown" ]; then
-            echo "::warning::Posting current-head-unknown comment."
-          elif [ "$IS_APPLICABLE" != "true" ]; then
+          if [ "$IS_APPLICABLE" != "true" ]; then
             has_diff=false
             echo "::notice::Posting no-diff comment; no inputs changed."
-          elif [ "$RUN_FOUND" = "true" ] && [ -n "$RUN_ID" ]; then
-            if ! gh run download "$RUN_ID" \
-              --repo "$GH_REPO" \
-              --name output-delta-comment-data \
-              --dir /tmp/output-delta-comment; then
-              echo "::warning::Output-delta comment artifact is missing; posting unknown-status comment."
-            fi
           else
-            echo "::warning::No completed Output Delta run was found; posting unknown-status comment."
-          fi
-
-          if [ "$IS_CURRENT" = "true" ] && [ "$IS_APPLICABLE" = "true" ] && ! read_status_data; then
-            echo "::warning::Output-delta comment artifact did not contain status.env; posting unknown-status comment."
-          fi
-
-          if [ "$IS_CURRENT" = "true" ] && [ "$IS_APPLICABLE" = "true" ] && [ "$RUN_FOUND" = "true" ] && [ -n "$RUN_ID" ] && [ "$has_diff" = "true" ]; then
-            if ! gh run download "$RUN_ID" \
-              --repo "$GH_REPO" \
-              --name output-delta-diff-output \
-              --dir /tmp/output-delta-comment/diff-output; then
-              echo "::warning::Output-delta diff artifact is missing; no inline diff comments generated."
+            if ! fetch_artifact_file output-delta-comment-data status.env \
+              /tmp/output-delta-comment/status.env 4096; then
+              echo "::warning::Output-delta comment artifact is missing or invalid; posting unknown-status comment."
+            fi
+            if ! read_status_data; then
+              echo "::warning::Output-delta comment artifact did not contain status.env; posting unknown-status comment."
+            fi
+            if [ "$has_diff" = "true" ] && ! fetch_artifact_file output-delta-diff-output full-diff.txt \
+              /tmp/output-delta-comment/diff-output/full-diff.txt 1048576; then
+              echo "::warning::Output-delta diff artifact is missing, invalid or larger than 1 MiB."
             fi
           fi
 
@@ -694,9 +646,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          PR_NUMBER: ${{ needs.resolve.outputs.number }}
         run: |
           set -euo pipefail
+          current_head="$(gh api "repos/${GH_REPO}/pulls/${PR_NUMBER}" --jq '.head.sha')"
+          if [ "$current_head" != "$HEAD_SHA" ]; then
+            echo "::notice::PR #${PR_NUMBER} head moved to ${current_head}; leaving the comment to the current-head run."
+            exit 0
+          fi
           body_file=/tmp/output-delta-comment/body.md
           marker="<!-- auth-operator-output-delta-comment -->"
           if ! grep -Fq "$marker" "$body_file"; then

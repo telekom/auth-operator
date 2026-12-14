@@ -15,10 +15,12 @@ import (
 	corev1ac "k8s.io/client-go/applyconfigurations/core/v1"
 	metav1ac "k8s.io/client-go/applyconfigurations/meta/v1"
 	rbacv1ac "k8s.io/client-go/applyconfigurations/rbac/v1"
+
+	acssa "github.com/telekom/auth-operator/api/authorization/v1alpha1/applyconfiguration/ssa"
 )
 
 // FieldOwner is the field manager name for the auth-operator.
-const FieldOwner = "auth-operator"
+const FieldOwner = acssa.FieldOwner
 
 // maxFieldManagerLength is the Kubernetes API server limit for fieldManager.
 const maxFieldManagerLength = 128

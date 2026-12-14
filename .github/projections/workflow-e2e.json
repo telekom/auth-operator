@@ -1,0 +1,9 @@
+{
+  "id": "workflow-e2e",
+  "title": "Workflow: E2E",
+  "extractor": "github-actions-jobs",
+  "renderer": "github-actions",
+  "inputs": {
+    "workflowPath": ".github/workflows/e2e.yml"
+  }
+}

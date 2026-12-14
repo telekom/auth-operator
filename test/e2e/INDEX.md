@@ -62,6 +62,8 @@ test/e2e/
 │   ├── e2e_test.go         # [setup] Prerequisites & debug utilities
 │   ├── helm_e2e_test.go    # [helm] Helm chart installation tests
 │   ├── addon_namespace_e2e_test.go # [helm, addon-namespaces] Add-on ownership admission and isolation
+│   ├── namespace_status_e2e_test.go # [helm, namespace-status, flux] AuthOperatorRoleBindingsReady namespace gate, incl. Flux
+│   ├── namespace_status_flux_support_test.go # Flux install and OCI artifact push helpers
 │   ├── authorize_hardening_e2e_test.go # [helm, authorize-hardening] /authorize request checks and webhook TLS
 │   ├── emergency_namespace_scope_e2e_test.go # [helm, emergency-namespace] Emergency namespace tenant scope and cross-tenant opt-out
 │   ├── serviceaccount_namespace_ownership_e2e_test.go # [helm, sa-namespace-ownership] Strict SA namespace ownership and opt-outs
@@ -109,6 +111,8 @@ Each label corresponds to a dedicated Kind cluster:
 | `setup` | `auth-operator-e2e` | Dev | Prerequisites |
 | `helm` | `auth-operator-e2e-helm` | Helm | Chart validation |
 | `addon-namespaces` | `auth-operator-e2e-helm` | Dedicated Helm release | Add-on admission, RBAC isolation, ServiceAccount inheritance, migration and deletion |
+| `namespace-status` | `auth-operator-e2e-helm` | Dedicated Helm release | `AuthOperatorRoleBindingsReady` gate: Pending/Reconciled/NotRequired/Failed, RBACPolicy scope, skipped ServiceAccounts, `MissingRoleRefs`, Roles, aggregated ClusterRoles, selection changes, duplicate RoleBinding names, terminating namespaces, metrics, owner label removal, disabling and cleanup script |
+| `flux` | `auth-operator-e2e-helm` | Dedicated Helm release + Flux | Flux Kustomization `healthCheckExprs` and `dependsOn` gated on `AuthOperatorRoleBindingsReady` |
 | `creator-tracking` | `auth-operator-e2e-creator-tracking` | Helm | Creator and contributor annotations on stable and beta Kubernetes APIs |
 | `dev` | `auth-operator-e2e-dev` | Kustomize | Manifest validation |
 | `complex` | `auth-operator-e2e-complex` | Helm | Multi-CRD scenarios |

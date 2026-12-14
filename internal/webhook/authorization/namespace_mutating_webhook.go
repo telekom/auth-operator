@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
+	webhookv1alpha1 "github.com/telekom/auth-operator/internal/webhook/authorization/v1alpha1"
 	"github.com/telekom/auth-operator/pkg/metrics"
 	admissionv1 "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -403,7 +404,7 @@ func getLabelsFromNamespaceSelector(selector metav1.LabelSelector) map[string]st
 }
 
 func getCompleteTrackedLabelsFromNamespaceSelector(selector metav1.LabelSelector) map[string]string {
-	if !authorizationv1alpha1.AddonNamespaceSelectorIsScoped(&selector) {
+	if !webhookv1alpha1.AddonNamespaceSelectorIsScoped(&selector) {
 		return map[string]string{}
 	}
 	labels := getLabelsFromNamespaceSelector(selector)

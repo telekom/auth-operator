@@ -51,8 +51,8 @@ var components = []struct{ prefix, name, process string }{
 	{"internal/webhook/authorization/webhook_authorizer.go", "Authorization webhook (/authorize)", "webhook"},
 	{"internal/webhook/authorization/binddefinition_bridge.go", "Authorization webhook (/authorize)", "webhook"},
 	{"internal/webhook/authorization/emergency_authorization.go", "Authorization webhook (/authorize)", "webhook"},
+	{"internal/webhook/authorization/v1alpha1/", "CRD validation webhooks", "webhook"},
 	{"internal/webhook/authorization/", "Namespace admission webhooks", "webhook"},
-	{"api/", "CRD validation webhooks", "webhook"},
 	{"pkg/discovery/", "API discovery", "controller"},
 	{"pkg/capabilities/", "Capability detection", "controller"},
 	{"hack/verify-rendered-rbac.go", "Rendered RBAC verification", "verify-rendered-rbac"},
@@ -389,11 +389,12 @@ var notPersonalKeys = strings.Fields(`
 	clusterRoleRef clusterRoleRefCount clusterRoleRefs commit concurrency conflictsWith count crbCount
 	crd currentUID decision deletionTimestamp disableCertRotation duration emergencyNamespaceCrossTenant
 	emergencyNamespaceTenant enableHTTP2 enableLeaderElection endpoint evaluatedCount existingOwnerKind
-	existingOwnerUID externalCount externalSAs extraKey fieldManagers generatedCount generatedSACount
+	existingOwnerUID expectedCount externalCount externalSAs extraKey failedCount fieldManagers generatedCount generatedSACount
 	generatedSAs generation got gracefulShutdownTimeout group groupCount groupVersion gvk gvr
-	health-probe-bind-address index isAggregating isDeleting isServiceAccount itemCount kind label
+	health-probe-bind-address includeRestricted index isAggregating isDeleting isServiceAccount itemCount kind label
 	labelCount latency legacyOwner logFormat matchedField matchedRule matchingNamespaces method
-	metrics-bind-address missingCount missingRoleRefCount missingRoles mode namespaceCount newOwner
+	metrics-bind-address missingCount missingRoleRefCount missingRoles mode namespaceCount
+	namespaceStatusConcurrency newOwner
 	nodeKey observedGeneration oldOwner operation ownerError ownerUID phase policy policyRef port
 	rateLimit rbCount rbIndex rbacPolicy rbacPolicyConcurrency removedLabel requestCount requeueAfter
 	requiredGVKs resource resourceType resourceVersion resourcesChecked resourcesSkipped

@@ -1,0 +1,21 @@
+{
+  "id": "helm-rendered",
+  "title": "Rendered Helm charts",
+  "description": "helm template output of the charts, line by line; reviews what a template change renders.",
+  "extractor": "command-output",
+  "renderer": "text-diff",
+  "inputs": {
+    "commands": [
+      {
+        "id": "chart-default",
+        "label": "helm template auth-operator chart/auth-operator",
+        "command": [
+          "helm",
+          "template",
+          "auth-operator",
+          "chart/auth-operator"
+        ]
+      }
+    ]
+  }
+}

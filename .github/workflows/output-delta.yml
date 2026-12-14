@@ -5,28 +5,11 @@
 name: Output Delta
 
 on:
+  # No path filter: Output Delta Comment runs on completion of this workflow
+  # and must post a comment for every PR. The changes job skips the
+  # comparison when no output-delta input changed.
   pull_request:
     branches: [main]
-    paths:
-      - '.dockerignore'
-      - 'Dockerfile'
-      - 'Makefile'
-      - 'api/**'
-      - 'cmd/**'
-      - 'chart/auth-operator/templates/**'
-      - 'chart/auth-operator/values.schema.json'
-      - 'chart/auth-operator/values.yaml'
-      - 'config/**'
-      - 'hack/**'
-      - 'internal/**'
-      - 'pkg/**'
-      - '.github/actions/**'
-      - '.github/workflows/output-delta.yml'
-      - '.github/workflows/output-delta-comment.yml'
-      - 'go.mod'
-      - 'go.sum'
-      - 'main.go'
-      - 'versions.env'
   workflow_dispatch:
 
 permissions:
@@ -43,10 +26,54 @@ env:
   CANDIDATE_CLUSTER: output-delta-pr
 
 jobs:
+  changes:
+    name: Detect Output Delta Inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      is_applicable: ${{ steps.files.outputs.is_applicable }}
+    steps:
+      - name: Check changed files
+        id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PR_NUMBER}" ]; then
+            echo "is_applicable=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! changed_files="$(gh api --paginate "repos/${GH_REPO}/pulls/${PR_NUMBER}/files" --jq '.[] | .filename, (.previous_filename // empty)')"; then
+            echo "::warning::Could not list PR files; running Output Delta."
+            echo "is_applicable=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Keep in sync with is_output_delta_file in output-delta-comment.yml.
+          is_applicable=false
+          while IFS= read -r file; do
+            case "$file" in
+              .dockerignore|Dockerfile|Makefile|go.mod|go.sum|main.go|versions.env|\
+              api/*|cmd/*|config/*|hack/*|internal/*|pkg/*|\
+              chart/auth-operator/templates/*|chart/auth-operator/values.schema.json|chart/auth-operator/values.yaml|\
+              .github/actions/*|.github/workflows/output-delta.yml|.github/workflows/output-delta-comment.yml)
+                is_applicable=true
+                break
+                ;;
+            esac
+          done <<< "$changed_files"
+          echo "is_applicable=${is_applicable}" >> "$GITHUB_OUTPUT"
+
   # Fail-fast gate for the candidate job, the only one that builds PR code:
   # it starts once the PR passes go vet (~2 minutes).
   preflight:
     name: Preflight (go vet)
+    needs: changes
+    if: needs.changes.outputs.is_applicable == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -63,6 +90,8 @@ jobs:
 
   trusted-baseline:
     name: Trusted Baseline Outputs (${{ matrix.source }})
+    needs: changes
+    if: needs.changes.outputs.is_applicable == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # Not gated on preflight: the baselines build only trusted main and tag
@@ -1229,9 +1258,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs:
+      - changes
       - trusted-baseline
       - candidate-pr
-    if: always()
+    if: always() && needs.changes.outputs.is_applicable == 'true'
     steps:
       - name: Download main output
         if: needs.trusted-baseline.result == 'success'

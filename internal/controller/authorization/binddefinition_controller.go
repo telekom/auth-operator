@@ -642,7 +642,8 @@ func (r *BindDefinitionReconciler) handleMissingRoleRefsError(
 	}
 
 	metrics.DeleteManagedResourceSeries(metrics.ControllerBindDefinition, bindDefinition.Name)
-	r.markStalled(ctx, bindDefinition, err)
+	r.markStalledWithReason(ctx, bindDefinition,
+		authorizationv1alpha1.StalledReasonMissingRoleRefs, authorizationv1alpha1.StalledMessageMissingRoleRefs, err)
 	metrics.ReconcileTotal.WithLabelValues(metrics.ControllerBindDefinition, metrics.ResultDegraded).Inc()
 	return ctrl.Result{RequeueAfter: RoleRefRequeueInterval}, nil
 }

@@ -14,6 +14,7 @@ import (
 	. "github.com/onsi/gomega"
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 	webhooks "github.com/telekom/auth-operator/internal/webhook/authorization"
+	webhookv1alpha1 "github.com/telekom/auth-operator/internal/webhook/authorization/v1alpha1"
 	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -83,7 +84,7 @@ var _ = Describe("Add-on namespace admission", func() {
 		mux := http.NewServeMux()
 		mux.Handle("/validate", &crAdmission.Webhook{Handler: validator})
 		mux.Handle("/mutate", &crAdmission.Webhook{Handler: mutator})
-		mux.Handle("/binddefinition", crAdmission.WithValidator(scheme.Scheme, &authorizationv1alpha1.BindDefinitionValidator{Reader: live}))
+		mux.Handle("/binddefinition", crAdmission.WithValidator(scheme.Scheme, &webhookv1alpha1.BindDefinitionValidator{Reader: live}))
 		server := httptest.NewTLSServer(mux)
 		DeferCleanup(server.Close)
 		url := server.URL + "/validate"

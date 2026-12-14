@@ -57,6 +57,60 @@ KIND_CLUSTER=auth-operator-e2e-addon IMG=auth-operator:e2e-test \
 make kind-delete KIND_CLUSTER_NAME=auth-operator-e2e-addon
 ```
 
+### Namespace RoleBindings readiness gate
+
+`namespace_status_e2e_test.go` runs in the **E2E Helm Tests** CI job through
+the `helm` label filter. It installs a dedicated release with chart defaults
+and covers the `AuthOperatorRoleBindingsReady` condition end to end:
+
+- Pending while the ClusterRole referenced by a selecting BindDefinition is
+  missing, then ready for `kubectl wait --for=condition=AuthOperatorRoleBindingsReady`,
+  after which the bound subject can create a Secret; both transitions are
+  recorded as events in `default`.
+- `AuthOperatorRoleBindingsNotRequired`, and no condition without the owner label.
+- Back to Pending when a referenced ClusterRole is deleted, and Pending (not
+  Failed) while a `missing-role-policy: error` BindDefinition is stalled with
+  `MissingRoleRefs`.
+- RestrictedBindDefinitions: counted only inside their RBACPolicy `appliesTo`
+  scope, Failed (with a `Warning` event) while one in scope violates its policy,
+  and re-evaluated when the policy scope changes. Pending while one skips a
+  ServiceAccount subject that does not exist yet.
+- Namespaced `roleRefs` follow Role creation and deletion; label changes that
+  deselect or reselect the namespace and deleting the selecting definition are
+  re-evaluated.
+- An aggregated ClusterRole counts only once kube-controller-manager copied the
+  fragment rules: the subject has access as soon as the namespace is Reconciled.
+- Two definitions that generate the same RoleBinding name with different roles
+  report Failed until one is deleted.
+- A terminating namespace keeps its last condition while its RoleBindings are
+  deleted.
+- `auth_operator_reconcile_total` reports the `requeue`, `degraded`, `success`
+  and `skipped` results of the `NamespaceStatus` controller.
+- Removing the owner label removes the condition even when another field
+  manager co-owns it, and keeps other conditions.
+- Flux (label `flux`): installs source-, kustomize- and notification-controller from
+  the pinned Flux release (`E2E_FLUX_INSTALL_URL`, verified against
+  `E2E_FLUX_INSTALL_SHA256`) and serves the sources from an in-cluster OCI
+  registry. A Kustomization that creates the namespace with the documented
+  `healthCheckExprs` stays in progress, and a dependent Kustomization that
+  impersonates the tenant ServiceAccount does not apply, until the ClusterRole
+  exists. A namespace selected by a failing RestrictedBindDefinition fails its
+  Kustomization early (`failed early due to stalled resources`), well before
+  the timeout.
+- `controller.namespaceStatusConcurrency=0` stops reporting, and
+  `hack/remove-namespace-rolebindings-condition.sh` (also with `DRY_RUN=true`)
+  removes only the stale condition.
+
+To run only these specs on an isolated Kind cluster:
+
+```bash
+make kind-create kind-load-image KIND_CLUSTER_NAME=auth-operator-e2e-nsstatus
+KIND_CLUSTER=auth-operator-e2e-nsstatus IMG=auth-operator:e2e-test \
+  go test -tags=e2e ./test/e2e -v -ginkgo.v \
+  -ginkgo.label-filter=namespace-status -timeout=20m
+make kind-delete KIND_CLUSTER_NAME=auth-operator-e2e-nsstatus
+```
+
 ```
 test/e2e/
 ├── README.md                    # This file
@@ -65,6 +119,7 @@ test/e2e/
 ├── crd_e2e_test.go             # CRD functionality (dev/kustomize)
 ├── helm_e2e_test.go            # Helm chart installation
 ├── addon_namespace_e2e_test.go # Add-on ownership admission and RBAC isolation
+├── namespace_status_e2e_test.go # AuthOperatorRoleBindingsReady namespace gate
 ├── authorize_hardening_e2e_test.go # /authorize request checks, webhook TLS pinning and opt-outs
 ├── emergency_namespace_scope_e2e_test.go # Emergency namespace tenant scope, cross-tenant opt-out
 ├── serviceaccount_namespace_ownership_e2e_test.go # Strict SA namespace ownership, opt-outs, annotation guard

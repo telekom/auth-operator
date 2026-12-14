@@ -6050,6 +6050,7 @@ func TestReconcile_MissingRolePolicy_Error(t *testing.T) {
 	stalledCond := findCondition(updated.Status.Conditions, string(conditions.StalledConditionType))
 	g.Expect(stalledCond).NotTo(BeNil(), "expected Stalled condition to be set")
 	g.Expect(stalledCond.Status).To(Equal(metav1.ConditionTrue))
+	g.Expect(stalledCond.Reason).To(Equal(string(authorizationv1alpha1.StalledReasonMissingRoleRefs)))
 	g.Expect(stalledCond.Message).To(ContainSubstring("check operator logs for details"))
 
 	// Verify RoleRefsValid condition and missingRoleRefs in status.

@@ -195,10 +195,11 @@ var _ = Describe("ResourceTracker CRD Deletion Handling", func() {
 			Eventually(func() bool {
 				crd := &apiextensionsv1.CustomResourceDefinition{}
 				if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(testCRD), crd); err != nil {
-					return false
+					// The CRD finalizer can finish before the first poll.
+					return apierrors.IsNotFound(err)
 				}
 				return crd.DeletionTimestamp != nil
-			}, "30s", "1s").Should(BeTrue(), "CRD should enter terminating state")
+			}, "30s", "1s").Should(BeTrue(), "CRD should enter terminating state or be gone")
 
 			By("releasing envtest CRD finalizers")
 			Eventually(func() bool {

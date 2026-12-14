@@ -128,6 +128,7 @@ func TestWebhookAuthorizerConditionTypesDoNotCollideWithExisting(t *testing.T) {
 	existing := []AuthZConditionType{
 		FinalizerCondition,
 		NamespaceTerminationBlockedCondition,
+		RoleBindingsReadyCondition,
 		OwnerRefCondition,
 		DeleteCondition,
 		APIDiscoveryCondition,

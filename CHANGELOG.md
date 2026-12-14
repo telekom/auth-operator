@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Publish the CRD Go types as the separate module
+  `github.com/telekom/auth-operator/api`, so consumers of the types no longer
+  inherit the operator's dependencies. The release workflow tags
+  `api/vX.Y.Z` for every release tag `vX.Y.Z`. Consumers that switch to the
+  module must upgrade or drop their requirement on the root module to a
+  version without `api/` to avoid `ambiguous import` errors. The root module
+  is not meant to be imported by other modules; releases need only the tag.
 - Add the webhook flags `--webhook-ca-validity`, `--webhook-cert-validity`,
   `--webhook-cert-renew-before` and `--webhook-cert-check-interval`, and the
   matching Helm values under `webhookServer.certificates`, to set the
@@ -41,9 +48,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [Logging Reference](docs/logging-reference.md): every log message by binary,
   component and level, the authorization decision fields, personal data and
   verbosity guidance, kept in sync with the code by `go test ./hack/logref`.
+- The controller reports an `AuthOperatorRoleBindingsReady` condition on
+  Namespaces labelled `t-caas.telekom.com/owner`. It is `True` once every
+  RoleBinding that BindDefinitions and RestrictedBindDefinitions require in the
+  namespace exists with the expected owner, roleRef and subjects and the
+  referenced Role/ClusterRole exists, aggregated ClusterRoles with the rules of
+  their fragments (`AuthOperatorRoleBindingsReconciled`), or
+  when no definition selects the namespace
+  (`AuthOperatorRoleBindingsNotRequired`). It is `False` with
+  `AuthOperatorRoleBindingsPending` while bindings, subjects or roles are still
+  missing, and with `AuthOperatorRoleBindingsFailed` when an owning definition
+  is stalled (other than by `missing-role-policy: error`), violates its
+  RBACPolicy, or collides with another definition's RoleBinding name. Messages
+  carry counts only; the controller logs the names. RestrictedBindDefinitions
+  only count inside their RBACPolicy's `appliesTo` scope, and their policy
+  violations only while the current RBACPolicy still rejects them. `True`
+  confirms the RBAC objects auth-operator observed; each API server authorizes
+  from its own RBAC cache, so dependent applies must retry a short-lived
+  `Forbidden`.
+  Pending namespaces are rechecked with backoff (10 s to 5 minutes), settled
+  ones every 10 minutes, and creating or deleting a referenced role
+  re-evaluates them immediately. GitOps tools can gate
+  namespaced resources on it, for example with a Flux Kustomization
+  `healthCheckExprs` entry for `v1/Namespace` and `dependsOn`. Removing the
+  owner label removes the condition; after disabling the controller or rolling
+  back, `hack/remove-namespace-rolebindings-condition.sh` removes stale
+  conditions. Changes are recorded as events regarding the namespace, stored in
+  the `default` namespace. Reconciles are reported with
+  `controller="NamespaceStatus"` in the reconcile metrics. The new
+  `--namespacestatus-concurrency` flag (Helm:
+  `controller.namespaceStatusConcurrency`, default `1`, `0` disables) controls
+  the reconciler; `helm upgrade --reuse-values` from older releases omits it
+  and keeps the default.
 
 ### Changed
 
+- A BindDefinition blocked by `missing-role-policy: error` reports `Stalled`
+  with reason `MissingRoleRefs` instead of `Error`.
 - `auth-operator` reports command errors (for example a missing kubeconfig)
   as an error log line, `command failed`, instead of cobra's `Error:` text
   and usage.
@@ -52,6 +93,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `"creator-tracking benchmark failed"`) instead of the bare error text;
   `verify-rendered-rbac` logs a missing argument as `invalid arguments` and
   exits with status 2. Use `--log-format=json` for machine-readable output.
+- **BREAKING (Go API):** the CRD admission webhooks moved from
+  `api/authorization/v1alpha1` to `internal/webhook/authorization/v1alpha1`,
+  so the API package no longer imports operator packages. The
+  `(*T).SetupWebhookWithManager` methods, the `*Validator` types and the
+  validation helpers (`ValidateWebhookAuthorizer`,
+  `ValidateRoleDefinitionAggregateFrom`, `AddonNamespaceSelectorIsScoped`,
+  `ValidateNamespaceAdmissionSelectorLabelGroups`) now live under `internal/`
+  and cannot be imported from outside this module; there is no public
+  replacement. `AuthZConditionType`, `AuthZConditionReason` and
+  `AuthZConditionMessage` are now defined in the API package and
+  `pkg/conditions` aliases them. Webhook paths, manifests and admission
+  behavior are unchanged.
 
 ### Security
 
@@ -200,6 +253,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix a race in the benchmark lifecycle static checks: the signal test read the
   build child PID before the Docker shim had written it. Failing static checks
   now name the failing line.
+- Output Delta Comment runs on `workflow_run` after Output Delta completes,
+  instead of on `pull_request_target`, which GitHub blocks by default since
+  2026-12-02 and which made the workflow fail with `startup_failure` on every
+  PR. It runs from main without PR code, looks the PR up through the GitHub
+  API and reads only allow-listed values and at most 1 MiB of diff from the
+  artifacts. Output Delta now starts on every PR so the comment is still
+  posted when no output-delta input changed; its jobs skip in that case.
 
 ## [0.5.0-rc.21] — Pre-release
 

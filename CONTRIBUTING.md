@@ -86,11 +86,29 @@ Tag-only kind version variables must stay tag-only (they also feed envtest
 fallbacks); keep existing image digests synchronized without appending digests
 to tag-only values. The kubectl pin still follows Kubernetes releases.
 
+The CRD types in `api/` are the separate Go module
+`github.com/telekom/auth-operator/api`. Dependabot only updates the root module:
+`api/go.mod` declares the minimum versions the types need and is maintained by
+hand. Raise them deliberately, then run `go -C api mod tidy && go mod tidy`; CI
+fails when either module is not tidy.
+
 Security findings are advisory: scanner failures produce warning annotations
 and the trusted default-branch reporter updates one bot comment per current PR
 head. The reporter reads checks through GitHub APIs without executing PR code
 or downloading PR artifacts. Build, tests, lint, REUSE and license audit remain
 blocking; a successful scanner job alone does not mean a clean scan.
+
+### Releases
+
+Pushing a SemVer tag `vX.Y.Z` on a commit in `main` is the whole release. The
+release workflow validates the tag, creates `api/vX.Y.Z` on the same commit
+(the version Go resolves for the api module) and publishes; the GitHub release
+waits for the api tag. Nothing has to be committed before tagging.
+
+The root `go.mod` keeps `require github.com/telekom/auth-operator/api v0.0.0`
+with `replace github.com/telekom/auth-operator/api => ./api`, so builds always
+use the checked-out `api/`. The root module is therefore not meant to be
+imported by other modules; external consumers use the api module.
 
 ### 1. Find or Create an Issue
 

@@ -1,0 +1,421 @@
+// SPDX-FileCopyrightText: 2026 Deutsche Telekom AG
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package v1alpha1
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	. "github.com/onsi/gomega"
+	rbacv1 "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
+
+	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
+)
+
+func TestResourceRestrictionAdmission(t *testing.T) {
+	scheme := runtime.NewScheme()
+	NewWithT(t).Expect(authorizationv1alpha1.AddToScheme(scheme)).To(Succeed())
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(&authorizationv1alpha1.RBACPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: "restriction-policy"},
+	}).Build()
+	for _, tt := range []struct {
+		name     string
+		resource string
+		verbs    metav1.Verbs
+		wantErr  bool
+		wantRead bool
+	}{
+		{name: "uppercase", resource: "secrets", verbs: metav1.Verbs{"Get", "LIST"}, wantErr: true},
+		{name: "empty verb", resource: "secrets", verbs: metav1.Verbs{""}, wantErr: true},
+		{name: "whitespace", resource: "secrets", verbs: metav1.Verbs{"get "}, wantErr: true},
+		{name: "custom verb", resource: "widgets", verbs: metav1.Verbs{"use"}},
+		{name: "wildcard", resource: "pods", verbs: metav1.Verbs{"*"}},
+		{name: "legacy all", resource: "pods", verbs: metav1.Verbs{"all"}},
+		{name: "empty list", resource: "pods", verbs: metav1.Verbs{}},
+		{name: "partial read", resource: "configmaps", verbs: metav1.Verbs{"get", "list"}, wantRead: true},
+		{name: "all read verbs", resource: "configmaps", verbs: metav1.Verbs{"get", "list", "watch"}},
+		{name: "partial connect", resource: "pods/exec", verbs: metav1.Verbs{"create"}},
+		{name: "parent", resource: "nodes", verbs: metav1.Verbs{"update"}},
+		{name: "wildcard parent", resource: "*", verbs: metav1.Verbs{"get"}, wantRead: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			restrictions := []metav1.APIResource{{Name: tt.resource, Verbs: tt.verbs}}
+			rd := &authorizationv1alpha1.RoleDefinition{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-restriction"},
+				Spec:       authorizationv1alpha1.RoleDefinitionSpec{TargetRole: authorizationv1alpha1.DefinitionClusterRole, TargetName: "test-restriction", RestrictedResources: restrictions},
+			}
+			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-restricted-restriction"},
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole, TargetName: "test-restricted-restriction",
+					PolicyRef: authorizationv1alpha1.RBACPolicyReference{Name: "restriction-policy"}, RestrictedResources: restrictions,
+				},
+			}
+			rdValidator := &RoleDefinitionValidator{Client: c}
+			rrdValidator := &RestrictedRoleDefinitionValidator{Client: c}
+			oldRD := rd.DeepCopy()
+			oldRD.Spec.RestrictedResources = nil
+			oldRRD := rrd.DeepCopy()
+			oldRRD.Spec.RestrictedResources = nil
+			for _, check := range []func() (admission.Warnings, error){
+				func() (admission.Warnings, error) { return rdValidator.ValidateCreate(context.Background(), rd) },
+				func() (admission.Warnings, error) { return rdValidator.ValidateUpdate(context.Background(), oldRD, rd) },
+				func() (admission.Warnings, error) { return rrdValidator.ValidateCreate(context.Background(), rrd) },
+				func() (admission.Warnings, error) {
+					return rrdValidator.ValidateUpdate(context.Background(), oldRRD, rrd)
+				},
+			} {
+				warnings, err := check()
+				if tt.wantErr {
+					NewWithT(t).Expect(err).To(MatchError(ContainSubstring("spec.restrictedResources[0].verbs[0]")))
+					continue
+				}
+				NewWithT(t).Expect(err).NotTo(HaveOccurred())
+				message := strings.Join(warnings, "\n")
+				NewWithT(t).Expect(strings.Contains(message, "get/list/watch")).To(Equal(tt.wantRead))
+			}
+		})
+	}
+
+	t.Run("warnings remain bounded", func(t *testing.T) {
+		resources := make([]metav1.APIResource, 128)
+		for i := range resources {
+			resources[i] = metav1.APIResource{Name: "pods", Verbs: metav1.Verbs{"get"}}
+		}
+		NewWithT(t).Expect(resourceRestrictionWarnings(resources)).To(HaveLen(1))
+	})
+}
+
+func safeAggregateFromSelectorLabels() map[string]string {
+	return map[string]string{
+		aggregateFromFragmentLabelKey: aggregateFromFragmentLabelValue,
+		aggregateFromScopeLabelKey:    "team",
+	}
+}
+
+// NOTE: This test proves that validateRoleDefinitionSpec() processes fields correctly.
+// It does NOT test that the CRD's OpenAPI schema itself rejects invalid patterns.
+// Schema validation is handled by the Kubernetes API server.
+// A webhook or envtest would be needed to test schema rejections end-to-end.
+func TestValidateRoleDefinitionSpec(t *testing.T) {
+	tests := []struct {
+		name    string
+		rd      *authorizationv1alpha1.RoleDefinition
+		wantErr string
+	}{
+		{
+			name: "valid ClusterRole with no aggregation",
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
+					TargetName: "test-role",
+				},
+			},
+		},
+		{
+			name: "valid ClusterRole with metrics access",
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:           authorizationv1alpha1.DefinitionClusterRole,
+					TargetName:           "test-role",
+					MetricsAccessAllowed: true,
+				},
+			},
+		},
+		{
+			name: "valid ClusterRole with RFC1123 subdomain targetName",
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
+					TargetName: strings.Repeat("a", 63) + "." + strings.Repeat("b", 63),
+				},
+			},
+		},
+		{
+			name: "valid ClusterRole with aggregationLabels",
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
+					TargetName: "test-role",
+					AggregationLabels: map[string]string{
+						"custom.example.com/aggregate-to-monitoring": "true",
+					},
+				},
+			},
+		},
+		{
+			name: "valid ClusterRole with aggregateFrom",
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
+					TargetName: "test-role",
+					AggregateFrom: &rbacv1.AggregationRule{
+						ClusterRoleSelectors: []metav1.LabelSelector{
+							{MatchLabels: safeAggregateFromSelectorLabels()},
+						},
+					},
+				},
+			},
+		},
+		{
+			name: "reject aggregationLabels on Role",
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
+					TargetName:      "test-role",
+					TargetNamespace: "default",
+					AggregationLabels: map[string]string{
+						"rbac.authorization.k8s.io/aggregate-to-view": "true",
+					},
+				},
+			},
+			wantErr: "aggregationLabels can only be used when targetRole is 'ClusterRole'",
+		},
+		{
+			name: "reject metrics access on Role",
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:           authorizationv1alpha1.DefinitionNamespacedRole,
+					TargetName:           "test-role",
+					TargetNamespace:      "default",
+					MetricsAccessAllowed: true,
+				},
+			},
+			wantErr: "metricsAccessAllowed may only be set when targetRole is 'ClusterRole'",
+		},
+		{
+			name: "reject metadata aggregation label on Role",
+			rd: &authorizationv1alpha1.RoleDefinition{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "test-role",
+					Labels: map[string]string{
+						rbacv1.GroupName + "/aggregate-to-view": "true",
+					},
+				},
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
+					TargetName:      "test-role",
+					TargetNamespace: "default",
+				},
+			},
+			wantErr: "metadata labels propagate",
+		},
+		{
+			name: "reject aggregateFrom on Role",
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
+					TargetName:      "test-role",
+					TargetNamespace: "default",
+					AggregateFrom: &rbacv1.AggregationRule{
+						ClusterRoleSelectors: []metav1.LabelSelector{
+							{MatchLabels: safeAggregateFromSelectorLabels()},
+						},
+					},
+				},
+			},
+			wantErr: "aggregateFrom can only be used when targetRole is 'ClusterRole'",
+		},
+		{
+			name: "reject aggregateFrom with restrictedApis",
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
+					TargetName: "test-role",
+					AggregateFrom: &rbacv1.AggregationRule{
+						ClusterRoleSelectors: []metav1.LabelSelector{
+							{MatchLabels: safeAggregateFromSelectorLabels()},
+						},
+					},
+					RestrictedAPIs: []authorizationv1alpha1.RestrictedAPIGroup{{Name: "apps"}},
+				},
+			},
+			wantErr: "aggregateFrom is mutually exclusive",
+		},
+		{
+			name: "reject aggregateFrom with restrictedResources",
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
+					TargetName: "test-role",
+					AggregateFrom: &rbacv1.AggregationRule{
+						ClusterRoleSelectors: []metav1.LabelSelector{
+							{MatchLabels: safeAggregateFromSelectorLabels()},
+						},
+					},
+					RestrictedResources: []metav1.APIResource{{Name: "secrets"}},
+				},
+			},
+			wantErr: "aggregateFrom is mutually exclusive",
+		},
+		{
+			name: "reject aggregateFrom with restrictedVerbs",
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
+					TargetName: "test-role",
+					AggregateFrom: &rbacv1.AggregationRule{
+						ClusterRoleSelectors: []metav1.LabelSelector{
+							{MatchLabels: safeAggregateFromSelectorLabels()},
+						},
+					},
+					RestrictedVerbs: []string{"delete"},
+				},
+			},
+			wantErr: "aggregateFrom is mutually exclusive",
+		},
+		{
+			name: "reject aggregateFrom with metrics access",
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
+					TargetName: "test-role",
+					AggregateFrom: &rbacv1.AggregationRule{
+						ClusterRoleSelectors: []metav1.LabelSelector{
+							{MatchLabels: safeAggregateFromSelectorLabels()},
+						},
+					},
+					MetricsAccessAllowed: true,
+				},
+			},
+			wantErr: "aggregateFrom is mutually exclusive with metricsAccessAllowed",
+		},
+		{
+			name: "reject aggregateFrom with empty selectors",
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
+					TargetName: "test-role",
+					AggregateFrom: &rbacv1.AggregationRule{
+						ClusterRoleSelectors: []metav1.LabelSelector{},
+					},
+				},
+			},
+			wantErr: "must have at least one clusterRoleSelector",
+		},
+		{
+			name: "reject aggregateFrom without fragment label",
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
+					TargetName: "test-role",
+					AggregateFrom: &rbacv1.AggregationRule{
+						ClusterRoleSelectors: []metav1.LabelSelector{
+							{MatchLabels: map[string]string{
+								"t-caas.telekom.com/aggregate-scope": "team",
+							}},
+						},
+					},
+				},
+			},
+			wantErr: "t-caas.telekom.com/rbac-fragment",
+		},
+		{
+			name: "reject aggregateFrom with system label",
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
+					TargetName: "test-role",
+					AggregateFrom: &rbacv1.AggregationRule{
+						ClusterRoleSelectors: []metav1.LabelSelector{
+							{MatchLabels: map[string]string{
+								"t-caas.telekom.com/rbac-fragment":   "true",
+								"t-caas.telekom.com/aggregate-scope": "team",
+								"kubernetes.io/bootstrapping":        "rbac-defaults",
+							}},
+						},
+					},
+				},
+			},
+			wantErr: "aggregateFrom selectors may only use",
+		},
+		{
+			name: "reject aggregateFrom with matchExpressions",
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
+					TargetName: "test-role",
+					AggregateFrom: &rbacv1.AggregationRule{
+						ClusterRoleSelectors: []metav1.LabelSelector{{
+							MatchLabels: safeAggregateFromSelectorLabels(),
+							MatchExpressions: []metav1.LabelSelectorRequirement{{
+								Key:      "t-caas.telekom.com/aggregate-scope",
+								Operator: metav1.LabelSelectorOpExists,
+							}},
+						}},
+					},
+				},
+			},
+			wantErr: "matchExpressions are not allowed",
+		},
+		{
+			name: "reject missing target fields",
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{},
+			},
+			wantErr: "targetRole is required",
+		},
+		{
+			name: "reject invalid targetRole",
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: "InvalidRole",
+					TargetName: "test-role",
+				},
+			},
+			wantErr: "supported values: \"ClusterRole\", \"Role\"",
+		},
+		{
+			name: "reject invalid targetNamespace",
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
+					TargetName:      "test-role",
+					TargetNamespace: "Bad/Name",
+				},
+			},
+			wantErr: "spec.targetNamespace",
+		},
+		{
+			name: "reject Role without targetNamespace",
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionNamespacedRole,
+					TargetName: "test-role",
+				},
+			},
+			wantErr: "targetNamespace is required when targetRole is 'Role'",
+		},
+		{
+			name: "reject ClusterRole with targetNamespace",
+			rd: &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole:      authorizationv1alpha1.DefinitionClusterRole,
+					TargetName:      "test-role",
+					TargetNamespace: "default",
+				},
+			},
+			wantErr: "targetNamespace must be empty when targetRole is 'ClusterRole'",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewWithT(t)
+			err := validateRoleDefinitionSpec(tt.rd)
+			if tt.wantErr == "" {
+				g.Expect(err).NotTo(HaveOccurred())
+			} else {
+				g.Expect(err).To(HaveOccurred())
+				g.Expect(err.Error()).To(ContainSubstring(tt.wantErr))
+			}
+		})
+	}
+}

@@ -56,6 +56,9 @@ controller:
   # Number of concurrent reconcilers for RestrictedRoleDefinition controller (0 to disable).
   # Tune independently from roleDefinitionConcurrency for policy-governed workloads.
   restrictedRoleDefinitionConcurrency: 5
+  # Number of concurrent reconcilers reporting the AuthOperatorRoleBindingsReady condition
+  # on namespaces with the t-caas.telekom.com/owner label (0 to disable).
+  namespaceStatusConcurrency: 1
   # RBAC grants for RBACPolicy apply-time ServiceAccount impersonation.
   # Disabled by default so installations that do not use impersonation do not
   # grant the controller serviceaccounts/impersonate.

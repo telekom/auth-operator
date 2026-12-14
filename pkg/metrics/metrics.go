@@ -400,6 +400,7 @@ const (
 	ControllerRBACPolicy               = "RBACPolicy"
 	ControllerRestrictedBindDefinition = "RestrictedBindDefinition"
 	ControllerRestrictedRoleDefinition = "RestrictedRoleDefinition"
+	ControllerNamespaceStatus          = "NamespaceStatus"
 )
 
 // ResourceType constants.

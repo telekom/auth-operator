@@ -18,7 +18,6 @@ import (
 
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 	ac "github.com/telekom/auth-operator/api/authorization/v1alpha1/applyconfiguration/authorization/v1alpha1"
-	pkgssa "github.com/telekom/auth-operator/pkg/ssa"
 )
 
 var (
@@ -98,39 +97,39 @@ var (
 // PatchApplyRoleDefinitionStatus compares the desired RoleDefinition status
 // against the cached version and skips the API call when nothing changed.
 // Returns PatchApplyResultSkipped when the status is already up-to-date.
-func PatchApplyRoleDefinitionStatus(ctx context.Context, c client.Client, rd *authorizationv1alpha1.RoleDefinition) (pkgssa.PatchApplyResult, error) {
+func PatchApplyRoleDefinitionStatus(ctx context.Context, c client.Client, rd *authorizationv1alpha1.RoleDefinition) (libraryssa.PatchApplyResult, error) {
 	return roleDefinitionStatusApplier.PatchApply(ctx, c, rd)
 }
 
 // PatchApplyBindDefinitionStatus compares the desired BindDefinition status
 // against the cached version and skips the API call when nothing changed.
 // Returns PatchApplyResultSkipped when the status is already up-to-date.
-func PatchApplyBindDefinitionStatus(ctx context.Context, c client.Client, bd *authorizationv1alpha1.BindDefinition) (pkgssa.PatchApplyResult, error) {
+func PatchApplyBindDefinitionStatus(ctx context.Context, c client.Client, bd *authorizationv1alpha1.BindDefinition) (libraryssa.PatchApplyResult, error) {
 	return bindDefinitionStatusApplier.PatchApply(ctx, c, bd)
 }
 
 // PatchApplyWebhookAuthorizerStatus compares the desired WebhookAuthorizer status
 // against the cached version and skips the API call when nothing changed.
 // Returns PatchApplyResultSkipped when the status is already up-to-date.
-func PatchApplyWebhookAuthorizerStatus(ctx context.Context, c client.Client, wa *authorizationv1alpha1.WebhookAuthorizer) (pkgssa.PatchApplyResult, error) {
+func PatchApplyWebhookAuthorizerStatus(ctx context.Context, c client.Client, wa *authorizationv1alpha1.WebhookAuthorizer) (libraryssa.PatchApplyResult, error) {
 	return webhookAuthorizerStatusApplier.PatchApply(ctx, c, wa)
 }
 
 // PatchApplyRBACPolicyStatus compares the desired RBACPolicy status
 // against the cached version and skips the API call when nothing changed.
-func PatchApplyRBACPolicyStatus(ctx context.Context, c client.Client, rp *authorizationv1alpha1.RBACPolicy) (pkgssa.PatchApplyResult, error) {
+func PatchApplyRBACPolicyStatus(ctx context.Context, c client.Client, rp *authorizationv1alpha1.RBACPolicy) (libraryssa.PatchApplyResult, error) {
 	return rbacPolicyStatusApplier.PatchApply(ctx, c, rp)
 }
 
 // PatchApplyRestrictedBindDefinitionStatus compares the desired RestrictedBindDefinition status
 // against the cached version and skips the API call when nothing changed.
-func PatchApplyRestrictedBindDefinitionStatus(ctx context.Context, c client.Client, rbd *authorizationv1alpha1.RestrictedBindDefinition) (pkgssa.PatchApplyResult, error) {
+func PatchApplyRestrictedBindDefinitionStatus(ctx context.Context, c client.Client, rbd *authorizationv1alpha1.RestrictedBindDefinition) (libraryssa.PatchApplyResult, error) {
 	return restrictedBindDefinitionStatusApplier.PatchApply(ctx, c, rbd)
 }
 
 // PatchApplyRestrictedRoleDefinitionStatus compares the desired RestrictedRoleDefinition status
 // against the cached version and skips the API call when nothing changed.
-func PatchApplyRestrictedRoleDefinitionStatus(ctx context.Context, c client.Client, rrd *authorizationv1alpha1.RestrictedRoleDefinition) (pkgssa.PatchApplyResult, error) {
+func PatchApplyRestrictedRoleDefinitionStatus(ctx context.Context, c client.Client, rrd *authorizationv1alpha1.RestrictedRoleDefinition) (libraryssa.PatchApplyResult, error) {
 	return restrictedRoleDefinitionStatusApplier.PatchApply(ctx, c, rrd)
 }
 

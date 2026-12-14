@@ -5,11 +5,14 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	clientgodiscovery "k8s.io/client-go/discovery"
 	"k8s.io/client-go/rest"
@@ -29,6 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 )
 
@@ -40,6 +44,7 @@ var (
 	rbacPolicyConcurrency               int
 	restrictedBindDefinitionConcurrency int
 	restrictedRoleDefinitionConcurrency int
+	namespaceStatusConcurrency          int
 	cacheSyncTimeout                    time.Duration
 	gracefulShutdownTimeout             time.Duration
 	waitForCRDs                         bool
@@ -67,6 +72,7 @@ and their status is kept up to date.`,
 			"--rbacpolicy-concurrency":               rbacPolicyConcurrency,
 			"--restrictedbinddefinition-concurrency": restrictedBindDefinitionConcurrency,
 			"--restrictedroledefinition-concurrency": restrictedRoleDefinitionConcurrency,
+			"--namespacestatus-concurrency":          namespaceStatusConcurrency,
 		}); err != nil {
 			return err
 		}
@@ -83,6 +89,7 @@ and their status is kept up to date.`,
 			"rbacPolicyConcurrency", rbacPolicyConcurrency,
 			"restrictedBindDefinitionConcurrency", restrictedBindDefinitionConcurrency,
 			"restrictedRoleDefinitionConcurrency", restrictedRoleDefinitionConcurrency,
+			"namespaceStatusConcurrency", namespaceStatusConcurrency,
 			"cacheSyncTimeout", cacheSyncTimeout,
 			"gracefulShutdownTimeout", gracefulShutdownTimeout,
 			"namespace", namespace,
@@ -288,6 +295,36 @@ and their status is kept up to date.`,
 			setupLog.Info("RestrictedRoleDefinition reconciler is disabled")
 		}
 
+		if namespaceStatusConcurrency > 0 {
+			discoveryClient, err := clientgodiscovery.NewDiscoveryClientForConfig(cfg)
+			if err != nil {
+				return fmt.Errorf("unable to create discovery client: %w", err)
+			}
+			// Restricted RoleBindings gate namespaces whenever their CRDs exist, even if their controllers run elsewhere.
+			namespaceStatusIncludeRestricted, err := restrictedBindingAPIsInstalled(discoveryClient)
+			if err != nil {
+				return fmt.Errorf("unable to detect RestrictedBindDefinition APIs: %w", err)
+			}
+			if !namespaceStatusIncludeRestricted {
+				if err := mgr.Add(restartWhenRestrictedAPIsAppear(discoveryClient, restrictedAPIRecheckInterval)); err != nil {
+					return fmt.Errorf("unable to add RestrictedBindDefinition API watcher: %w", err)
+				}
+			}
+			setupLog.Info("creating NamespaceStatus reconciler", "concurrency", namespaceStatusConcurrency,
+				"includeRestricted", namespaceStatusIncludeRestricted)
+			namespaceStatusController := authorizationcontroller.NewNamespaceStatusReconciler(
+				mgr.GetClient(),
+				mgr.GetEventRecorder("NamespaceStatusReconciler"),
+				namespaceStatusIncludeRestricted,
+				reconcilerOpts...)
+			if err := namespaceStatusController.SetupWithManager(mgr, namespaceStatusConcurrency); err != nil {
+				return fmt.Errorf("unable to setup controller NamespaceStatus with manager: %w", err)
+			}
+			setupLog.Info("NamespaceStatus reconciler configured successfully")
+		} else {
+			setupLog.Info("NamespaceStatus reconciler is disabled")
+		}
+
 		setupLog.Info("starting manager - waiting for cache sync", "timeout", cacheSyncTimeout)
 		if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
 			return fmt.Errorf("unable to set up health check: %w", err)
@@ -320,6 +357,9 @@ func init() {
 		"Number of concurrent workers for RestrictedBindDefinition reconciler. Default is 5. Use 0 to disable the reconciler.")
 	controllerCmd.Flags().IntVar(&restrictedRoleDefinitionConcurrency, "restrictedroledefinition-concurrency", 5,
 		"Number of concurrent workers for RestrictedRoleDefinition reconciler. Default is 5. Use 0 to disable the reconciler.")
+	controllerCmd.Flags().IntVar(&namespaceStatusConcurrency, "namespacestatus-concurrency", 1,
+		"Number of concurrent workers for the reconciler that reports the AuthOperatorRoleBindingsReady condition on namespaces "+
+			"with the owner label. Default is 1. Use 0 to disable the reconciler.")
 	controllerCmd.Flags().DurationVar(&cacheSyncTimeout, "cache-sync-timeout", 2*time.Minute,
 		"Timeout for waiting for CRDs to become available. "+
 			"Increase this if CRDs take time to become available. Default is 2 minutes.")
@@ -389,6 +429,51 @@ func waitForRequiredCRDs(ctx context.Context, cfg *rest.Config, timeout time.Dur
 
 	setupLog.Info("all required CRDs are established")
 	return nil
+}
+
+// restrictedAPIRecheckInterval is how often NamespaceStatus checks for restricted CRDs installed after startup.
+const restrictedAPIRecheckInterval = 2 * time.Minute
+
+var errRestrictedAPIsAppeared = errors.New("RBACPolicy and RestrictedBindDefinition APIs became available; restarting to watch them")
+
+// restrictedBindingAPIsInstalled reports whether the RBACPolicy and RestrictedBindDefinition CRDs are served.
+func restrictedBindingAPIsInstalled(discoveryClient clientgodiscovery.DiscoveryInterface) (bool, error) {
+	groupVersion := authorizationv1alpha1.GroupVersion.String()
+	resources, err := discoveryClient.ServerResourcesForGroupVersion(groupVersion)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("discover %s: %w", groupVersion, err)
+	}
+	served := func(kind string) bool {
+		return slices.ContainsFunc(resources.APIResources, func(r metav1.APIResource) bool { return r.Kind == kind })
+	}
+	return served("RBACPolicy") && served(authorizationv1alpha1.RestrictedBindDefinitionKind), nil
+}
+
+// restartWhenRestrictedAPIsAppear stops the manager once the restricted APIs are served, so the restarted
+// controller watches them; controller-runtime cannot add watches to a running controller after a CRD appears.
+func restartWhenRestrictedAPIsAppear(discoveryClient clientgodiscovery.DiscoveryInterface, interval time.Duration) manager.RunnableFunc {
+	return func(ctx context.Context) error {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-ticker.C:
+				installed, err := restrictedBindingAPIsInstalled(discoveryClient)
+				if err != nil {
+					setupLog.V(1).Info("RestrictedBindDefinition API check failed", "error", err.Error())
+					continue
+				}
+				if installed {
+					return errRestrictedAPIsAppeared
+				}
+			}
+		}
+	}
 }
 
 // validateConcurrency checks that all concurrency values are non-negative.

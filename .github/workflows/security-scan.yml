@@ -61,6 +61,7 @@ jobs:
         run: |
           status=0
           if ! govulncheck ./...; then status=1; fi
+          if ! (cd api && govulncheck ./...); then status=1; fi
           if ! govulncheck -tags=e2e ./test/e2e ./test/utils; then status=1; fi
           exit "$status"
 
@@ -113,7 +114,7 @@ jobs:
         run: echo '::warning title=Security scan advisory::gosec reported findings or could not complete. See the scan logs.'
 
       - name: Upload gosec results to GitHub Security tab
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         continue-on-error: true
         with:
@@ -152,7 +153,7 @@ jobs:
         run: echo '::warning title=Security scan advisory::Trivy filesystem scan reported findings or could not complete. See the scan logs.'
 
       - name: Upload Trivy scan results to GitHub Security tab
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         if: always()
         continue-on-error: true
         with:
@@ -191,7 +192,7 @@ jobs:
         run: echo '::warning title=Security scan advisory::Trivy image scan reported findings or could not complete. See the scan logs.'
 
       - name: Upload Trivy scan results to GitHub Security tab
-        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         if: always()
         continue-on-error: true
         with:

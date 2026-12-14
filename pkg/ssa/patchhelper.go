@@ -666,7 +666,7 @@ func subjectsMatch(existing []rbacv1.Subject, desired []rbacv1ac.SubjectApplyCon
 	// Build a comparable key for each subject to handle ordering differences.
 	existingKeys := make([]string, len(existing))
 	for i, s := range existing {
-		existingKeys[i] = subjectKey(s.Kind, s.APIGroup, s.Name, s.Namespace)
+		existingKeys[i] = SubjectKey(s.Kind, s.APIGroup, s.Name, s.Namespace)
 	}
 
 	desiredKeys := make([]string, len(desired))
@@ -680,7 +680,8 @@ func subjectsMatch(existing []rbacv1.Subject, desired []rbacv1ac.SubjectApplyCon
 	return slices.Equal(existingKeys, desiredKeys)
 }
 
-func subjectKey(kind, apiGroup, name, namespace string) string {
+// SubjectKey identifies an RBAC subject, defaulting the API group of User and Group like the API server.
+func SubjectKey(kind, apiGroup, name, namespace string) string {
 	if apiGroup == "" && (kind == rbacv1.UserKind || kind == rbacv1.GroupKind) {
 		apiGroup = rbacv1.GroupName
 	}
@@ -701,7 +702,7 @@ func subjectACKey(s *rbacv1ac.SubjectApplyConfiguration) string {
 	if s.Namespace != nil {
 		ns = *s.Namespace
 	}
-	return subjectKey(kind, apiGroup, name, ns)
+	return SubjectKey(kind, apiGroup, name, ns)
 }
 
 // policyRulesMatch compares existing policy rules with desired ones from ApplyConfigurations.
