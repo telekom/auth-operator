@@ -337,6 +337,10 @@ spec:
 `roleLimits.forbiddenVerbs` and `roleLimits.forbiddenResourceVerbs` additionally
 match the generated verb strings directly, so an existing policy can forbid
 `impersonate:*`-style grants without knowing about the typed API.
+Wildcard action resources do not bypass `forbiddenResourceVerbs`: `*` matches
+every forbidden resource, and `*/status` matches a forbidden `pods/status` as
+well as a forbidden `pods`. Only literal parent names implicitly include their
+subresources. A pattern like `*jobs` matches `jobs` but not `jobs/status`.
 
 Violations appear in `status.policyViolations` and set
 `PolicyCompliant=False`.
