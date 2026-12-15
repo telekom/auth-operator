@@ -55,8 +55,7 @@ var _ = Describe("RoleDefinition Webhook", func() {
 			validator := &RoleDefinitionValidator{Client: k8sClient}
 			warnings, err := validator.ValidateUpdate(ctx, oldRD, newRD)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(warnings).To(ContainElement(ContainSubstring("verb matching is case-sensitive")))
-			Expect(warnings).To(ContainElement(ContainSubstring("do not restrict access")))
+			Expect(warnings).To(ContainElement(ContainSubstring("entire matching resource to be excluded")))
 
 			newRD.Spec.RestrictedResources[0].Verbs = append(newRD.Spec.RestrictedResources[0].Verbs, "GET")
 			_, err = validator.ValidateUpdate(ctx, oldRD, newRD)

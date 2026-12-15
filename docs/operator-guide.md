@@ -1749,7 +1749,7 @@ core API group for RoleDefinition, but all groups for RestrictedRoleDefinition;
 use an explicit group or `"*"` where needed.
 
 **Upgrade note:** Earlier releases ignored per-resource `verbs` and excluded the
-entire resource. Existing entries with nonempty `verbs` other than `"*"` or
+entire resource. Existing entries with valid nonempty `verbs` other than `"*"` or
 `"all"` now retain unlisted
 permissions. Before upgrading, replace explicit verb lists with `verbs: ["*"]`
 where full exclusion is intended.
@@ -1762,18 +1762,23 @@ subresources; global verb restrictions alone do not trigger this behavior.
 Connect access from other RBAC grants remains possible. To retain access to a
 connect subresource, remove matching resource restrictions and use other
 restrictions or separate roles as appropriate.
+If discovery reports the wildcard verb `"*"`, it is omitted whenever a matching
+resource, API group, or global verb restriction applies, because retaining it
+would grant the restricted verbs too.
 Similarly, `watch` exposes object contents even when `get` and `list` are
 restricted.
 
 Restricted-role policies require full exclusion for `forbiddenResources`;
 even a list of every currently discovered verb is not a full exclusion of
-future verbs. Existing RestrictedRoleDefinitions using explicit lists for a
+future verbs. Existing RestrictedRoleDefinitions using valid explicit lists for a
 forbidden resource become `PolicyCompliant=False` and their owned RBAC is
 deleted on reconciliation. Replace those lists with `verbs: ["*"]` before
 upgrading. Verb-specific entries can satisfy `forbiddenResourceVerbs` instead.
 
-Admission rejects non-lowercase resource restriction verbs and warns about
-partial read restrictions. Warnings are conservative and do not
+Admission rejects empty, non-lowercase, or whitespace-containing resource
+restriction verbs and warns about partial read restrictions. Legacy entries
+containing invalid verbs exclude the entire matching resource until corrected;
+updates that retain them emit a warning. Warnings are conservative and do not
 replace checking the generated role and all additive RBAC grants. Existing
 objects are not re-admitted on upgrade, so these checks do not replace the
 pre-upgrade audit.

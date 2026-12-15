@@ -23,6 +23,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
+	"github.com/telekom/auth-operator/pkg/policy"
 )
 
 // RoleDefinitionValidator implements admission.Validator for RoleDefinition.
@@ -290,7 +291,7 @@ func validateResourceRestrictionVerbs(kind, name string, resources []metav1.APIR
 	var errs field.ErrorList
 	for i, resource := range resources {
 		for j, verb := range resource.Verbs {
-			if !isValidResourceRestrictionVerb(verb) {
+			if !policy.ValidResourceRestrictionVerb(verb) {
 				if len(previousResources) > 0 && slices.ContainsFunc(previousResources[0], func(previous metav1.APIResource) bool {
 					return previous.Name == resource.Name && previous.Group == resource.Group && slices.Contains(previous.Verbs, verb)
 				}) {
@@ -308,23 +309,20 @@ func validateResourceRestrictionVerbs(kind, name string, resources []metav1.APIR
 	return nil
 }
 
-func isValidResourceRestrictionVerb(verb string) bool {
-	return verb != "" && strings.ToLower(verb) == verb && !strings.ContainsAny(verb, " \t\r\n")
-}
-
 func resourceRestrictionWarnings(resources []metav1.APIResource) admission.Warnings {
 	var warnings admission.Warnings
 	var warnedRead bool
 	for i, resource := range resources {
 		var invalidVerbs []string
 		for _, verb := range resource.Verbs {
-			if !isValidResourceRestrictionVerb(verb) {
+			if !policy.ValidResourceRestrictionVerb(verb) {
 				invalidVerbs = append(invalidVerbs, verb)
 			}
 		}
 		if len(invalidVerbs) > 0 {
 			warnings = append(warnings, fmt.Sprintf(
-				"spec.restrictedResources[%d].verbs: verb matching is case-sensitive; legacy invalid verbs %q do not match RBAC verbs and do not restrict access", i, invalidVerbs))
+				"spec.restrictedResources[%d].verbs: legacy invalid verbs %q cause the entire matching resource to be excluded; replace them with valid lowercase verbs", i, invalidVerbs))
+			continue
 		}
 
 		if len(resource.Verbs) == 0 || slices.Contains(resource.Verbs, "*") || slices.Contains(resource.Verbs, "all") {

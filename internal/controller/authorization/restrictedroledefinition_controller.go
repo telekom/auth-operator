@@ -573,9 +573,8 @@ func rrdFilterResource(
 	// Combine global, API group and resource-level restrictions.
 	verbs := make([]string, 0, len(res.Verbs))
 	for _, verb := range res.Verbs {
-		if !policy.ContainsStringOrWildcard(rrd.Spec.RestrictedVerbs, verb) &&
-			!policy.ContainsStringOrWildcard(apiGroupRestrictedVerbs, verb) &&
-			!isAPIResourceVerbRestricted(rrd.Spec.RestrictedResources, groupVersion.Group, res.Name, verb, true) {
+		if !isAPIResourceVerbRestricted(rrd.Spec.RestrictedResources, rrd.Spec.RestrictedVerbs,
+			apiGroupRestrictedVerbs, groupVersion.Group, res.Name, verb, true) {
 			verbs = append(verbs, verb)
 		}
 	}
@@ -598,12 +597,17 @@ func rrdFilterResource(
 	}
 }
 
-func isAPIResourceVerbRestricted(restrictions []metav1.APIResource, apiGroup, resourceName, verb string, emptyGroupMatchesAll bool) bool {
+func isAPIResourceVerbRestricted(restrictions []metav1.APIResource, globalVerbs, groupVerbs []string, apiGroup, resourceName, verb string, emptyGroupMatchesAll bool) bool {
+	if policy.ContainsStringOrWildcard(globalVerbs, verb) || policy.ContainsStringOrWildcard(groupVerbs, verb) ||
+		(verb == rbacv1.VerbAll && (len(globalVerbs) > 0 || len(groupVerbs) > 0)) {
+		return true
+	}
+
 	connect := policy.IsConnectSubresource(resourceName)
 	return slices.ContainsFunc(restrictions, func(rule metav1.APIResource) bool {
 		groupMatches := policy.MatchesAPIGroup(rule.Group, apiGroup) || (emptyGroupMatchesAll && rule.Group == "")
 		return groupMatches && policy.MatchesResourceName(rule.Name, resourceName) &&
-			(connect || policy.ResourceRestrictionCoversVerb(rule.Verbs, verb))
+			(verb == rbacv1.VerbAll || connect || policy.ResourceRestrictionCoversVerb(rule.Verbs, verb))
 	})
 }
 

@@ -35,6 +35,8 @@ func TestResourceRestrictionAdmission(t *testing.T) {
 		{name: "uppercase", resource: "secrets", verbs: metav1.Verbs{"Get", "LIST"}, wantErr: true},
 		{name: "empty verb", resource: "secrets", verbs: metav1.Verbs{""}, wantErr: true},
 		{name: "whitespace", resource: "secrets", verbs: metav1.Verbs{"get "}, wantErr: true},
+		{name: "unicode whitespace", resource: "secrets", verbs: metav1.Verbs{"get\u00a0"}, wantErr: true},
+		{name: "vertical tab", resource: "secrets", verbs: metav1.Verbs{"get\v"}, wantErr: true},
 		{name: "custom verb", resource: "widgets", verbs: metav1.Verbs{"use"}},
 		{name: "wildcard", resource: "pods", verbs: metav1.Verbs{"*"}},
 		{name: "legacy all", resource: "pods", verbs: metav1.Verbs{"all"}},
@@ -90,6 +92,13 @@ func TestResourceRestrictionAdmission(t *testing.T) {
 			resources[i] = metav1.APIResource{Name: "pods", Verbs: metav1.Verbs{"get"}}
 		}
 		NewWithT(t).Expect(resourceRestrictionWarnings(resources)).To(HaveLen(1))
+	})
+
+	t.Run("legacy invalid verbs warn about full exclusion, not partial reads", func(t *testing.T) {
+		resources := []metav1.APIResource{{Name: "secrets", Verbs: metav1.Verbs{"get", "LIST"}}}
+		warnings := resourceRestrictionWarnings(resources)
+		NewWithT(t).Expect(warnings).To(HaveLen(1))
+		NewWithT(t).Expect(warnings[0]).To(ContainSubstring("entire matching resource to be excluded"))
 	})
 }
 

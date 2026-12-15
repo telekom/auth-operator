@@ -110,7 +110,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **BREAKING:** RoleDefinition and RestrictedRoleDefinition now honor
   `restrictedResources[].verbs` instead of excluding every matching resource
-  regardless of its verbs (#671). Existing explicit lists retain unlisted
+  regardless of its verbs (#671). Valid explicit lists retain unlisted
   permissions, including non-connect subresource permissions. As a safety
   exception, any matching resource restriction fully excludes `exec`, `attach`,
   `portforward` and `proxy` subresources, even for partial verb lists.
@@ -119,11 +119,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `verbs: ["*"]` where full exclusion is intended. Matching resource restrictions
   can remove intended connect access; audit generated roles and other RBAC grants.
   The schema requires `verbs`; do not omit it.
-  RestrictedRoleDefinitions using explicit verb lists to satisfy a policy's
+  RestrictedRoleDefinitions using valid explicit verb lists to satisfy a policy's
   `forbiddenResources` become noncompliant and have their owned RBAC deleted;
-  replace those lists with `["*"]` before upgrading. Admission now rejects
-  non-lowercase resource restriction verbs and warns about partial read
-  restrictions, but existing objects are not re-admitted on upgrade.
+  replace those lists with `["*"]` before upgrading. Admission rejects empty,
+  non-lowercase and whitespace-containing resource restriction verbs and warns
+  about partial read restrictions. Existing entries containing invalid verbs
+  exclude the entire matching resource and generate a warning on update. A
+  discovered `"*"` verb is omitted when any matching verb restriction applies.
 
 - **BREAKING:** emergency namespace authorization (`use` on
   `escalationguards.breakglass.t-caas.telekom.com/platform-emergency`, #616)

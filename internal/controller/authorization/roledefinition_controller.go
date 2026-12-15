@@ -567,9 +567,8 @@ func allowedVerbsForAPIResource(
 
 	verbs := make([]string, 0, len(resource.Verbs))
 	for _, verb := range resource.Verbs {
-		if policy.ContainsStringOrWildcard(roleDefinition.Spec.RestrictedVerbs, verb) ||
-			policy.ContainsStringOrWildcard(apiGroupRestrictedVerbs, verb) ||
-			isAPIResourceVerbRestricted(roleDefinition.Spec.RestrictedResources, apiGroup, resource.Name, verb, false) {
+		if isAPIResourceVerbRestricted(roleDefinition.Spec.RestrictedResources, roleDefinition.Spec.RestrictedVerbs,
+			apiGroupRestrictedVerbs, apiGroup, resource.Name, verb, false) {
 			continue
 		}
 		verbs = append(verbs, verb)

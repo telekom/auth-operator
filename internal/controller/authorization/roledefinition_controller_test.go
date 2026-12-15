@@ -915,7 +915,7 @@ var _ = Describe("Resource-specific node restrictions", func() {
 		Entry("reader remains unchanged", "reader", true),
 	)
 
-	It("keeps legacy all restrictions on secrets and pod subresources", func() {
+	DescribeTable("keeps legacy restrictions on secrets and pod subresources", func(legacyVerb string) {
 		ctx, cancel := context.WithCancel(context.Background())
 		tracker := discovery.NewResourceTracker(scheme.Scheme, cfg)
 		stopped := make(chan error, 1)
@@ -937,7 +937,7 @@ var _ = Describe("Resource-specific node restrictions", func() {
 				TargetName:      name,
 				ScopeNamespaced: true,
 				RestrictedResources: []metav1.APIResource{
-					{Name: "secrets", Verbs: metav1.Verbs{"all"}},
+					{Name: "secrets", Verbs: metav1.Verbs{legacyVerb}},
 					{Name: "pods/exec", Verbs: metav1.Verbs{"all"}},
 					{Name: "pods/proxy", Verbs: metav1.Verbs{"all"}},
 				},
@@ -983,7 +983,10 @@ var _ = Describe("Resource-specific node restrictions", func() {
 					"%s %s/%s", check.verb, check.resource, check.subresource)
 			}
 		}, "10s", "100ms").Should(Succeed())
-	})
+	},
+		Entry("all sentinel", "all"),
+		Entry("invalid uppercase verb", "GET"),
+	)
 })
 
 func TestResourceVerbRestrictions(t *testing.T) {
@@ -1020,6 +1023,22 @@ func TestResourceVerbRestrictions(t *testing.T) {
 			restrictions: []metav1.APIResource{{Name: "nodes", Verbs: metav1.Verbs{"all"}}},
 		},
 		{
+			name:         "legacy uppercase verb blocks entire resource",
+			restrictions: []metav1.APIResource{{Name: "nodes", Verbs: metav1.Verbs{"get", "LIST"}}},
+		},
+		{
+			name:         "legacy empty verb blocks entire resource",
+			restrictions: []metav1.APIResource{{Name: "nodes", Verbs: metav1.Verbs{"", "get"}}},
+		},
+		{
+			name:         "legacy unicode whitespace verb blocks entire resource",
+			restrictions: []metav1.APIResource{{Name: "nodes", Verbs: metav1.Verbs{"get\u00a0"}}},
+		},
+		{
+			name:         "legacy vertical tab verb blocks entire resource",
+			restrictions: []metav1.APIResource{{Name: "nodes", Verbs: metav1.Verbs{"get\v"}}},
+		},
+		{
 			name: "overlapping restrictions are cumulative",
 			restrictions: []metav1.APIResource{
 				{Name: "*", Group: "*", Verbs: writeVerbs},
@@ -1037,6 +1056,12 @@ func TestResourceVerbRestrictions(t *testing.T) {
 		{
 			name:         "other API group does not restrict core nodes",
 			restrictions: []metav1.APIResource{{Name: "nodes", Group: "example.com", Verbs: writeVerbs}},
+			want:         allVerbs,
+			wantProxy:    []string{"create", "delete", "get", "patch", "update"},
+		},
+		{
+			name:         "invalid legacy verb in another group does not restrict core nodes",
+			restrictions: []metav1.APIResource{{Name: "nodes", Group: "example.com", Verbs: metav1.Verbs{"GET"}}},
 			want:         allVerbs,
 			wantProxy:    []string{"create", "delete", "get", "patch", "update"},
 		},
@@ -1122,6 +1147,41 @@ func TestConnectSubresourceRestrictions(t *testing.T) {
 			NewWithT(t).Expect(allowedVerbsForAPIResource(rd, "", resource, nil)).To(ConsistOf(tt.want))
 			rules := make(map[string]*rbacv1.PolicyRule)
 			rrdFilterResource(rrd, schema.GroupVersion{Version: "v1"}, resource, nil, rules)
+			var verbs []string
+			for _, rule := range rules {
+				verbs = append(verbs, rule.Verbs...)
+			}
+			NewWithT(t).Expect(verbs).To(ConsistOf(tt.want))
+		})
+	}
+}
+
+func TestDiscoveredWildcardVerbRestrictions(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		restrictions []metav1.APIResource
+		globalVerbs  []string
+		groupVerbs   []string
+		want         []string
+	}{
+		{name: "unrestricted wildcard", want: []string{"get", "list", "*"}},
+		{name: "resource restriction", restrictions: []metav1.APIResource{{Name: "secrets", Verbs: metav1.Verbs{"get"}}}, want: []string{"list"}},
+		{name: "global restriction", globalVerbs: []string{"get"}, want: []string{"list"}},
+		{name: "API group restriction", groupVerbs: []string{"get"}, want: []string{"list"}},
+		{name: "different resource", restrictions: []metav1.APIResource{{Name: "pods", Verbs: metav1.Verbs{"get"}}}, want: []string{"get", "list", "*"}},
+		{name: "different group", restrictions: []metav1.APIResource{{Name: "secrets", Group: "apps", Verbs: metav1.Verbs{"get"}}}, want: []string{"get", "list", "*"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			resource := metav1.APIResource{Name: "secrets", Verbs: metav1.Verbs{"get", "list", "*"}}
+			rd := &authorizationv1alpha1.RoleDefinition{
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{RestrictedResources: tt.restrictions, RestrictedVerbs: tt.globalVerbs},
+			}
+			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{RestrictedResources: tt.restrictions, RestrictedVerbs: tt.globalVerbs},
+			}
+			NewWithT(t).Expect(allowedVerbsForAPIResource(rd, "", resource, tt.groupVerbs)).To(ConsistOf(tt.want))
+			rules := make(map[string]*rbacv1.PolicyRule)
+			rrdFilterResource(rrd, schema.GroupVersion{Version: "v1"}, resource, tt.groupVerbs, rules)
 			var verbs []string
 			for _, rule := range rules {
 				verbs = append(verbs, rule.Verbs...)

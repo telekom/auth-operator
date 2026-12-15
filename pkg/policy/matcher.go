@@ -8,6 +8,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"unicode"
 
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 )
@@ -111,8 +112,16 @@ func ContainsStringOrWildcard(slice []string, value string) bool {
 	return false
 }
 
-// ResourceRestrictionCoversVerb treats the legacy "all" value as a full exclusion.
+// ValidResourceRestrictionVerb reports whether a resource restriction verb is canonical.
+func ValidResourceRestrictionVerb(verb string) bool {
+	return verb != "" && strings.ToLower(verb) == verb && strings.IndexFunc(verb, unicode.IsSpace) == -1
+}
+
+// ResourceRestrictionCoversVerb treats legacy invalid verbs and "all" as full exclusions.
 func ResourceRestrictionCoversVerb(verbs []string, verb string) bool {
+	if slices.ContainsFunc(verbs, func(v string) bool { return !ValidResourceRestrictionVerb(v) }) {
+		return true
+	}
 	return len(verbs) == 0 || ContainsStringOrWildcard(verbs, "all") || ContainsStringOrWildcard(verbs, verb)
 }
 

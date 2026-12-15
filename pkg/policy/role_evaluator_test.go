@@ -6,6 +6,7 @@ package policy
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -315,6 +316,33 @@ func TestEvaluateRoleDefinition_ForbiddenResources(t *testing.T) {
 	}
 	if violations[0].Field != "spec.restrictedResources" {
 		t.Errorf("expected field spec.restrictedResources, got %q", violations[0].Field)
+	}
+}
+
+func TestEvaluateRoleDefinition_LegacyInvalidVerbs(t *testing.T) {
+	policy := &authorizationv1alpha1.RBACPolicy{
+		Spec: authorizationv1alpha1.RBACPolicySpec{
+			RoleLimits: &authorizationv1alpha1.RoleLimits{
+				ForbiddenResources: []string{"secrets"},
+				ForbiddenResourceVerbs: []authorizationv1alpha1.ResourceVerbRule{
+					{Resource: "secrets", APIGroup: "", Verbs: []string{"get", "watch"}},
+				},
+			},
+		},
+	}
+	for _, verbs := range []metav1.Verbs{{"GET", "list"}, {""}, {"get\u00a0"}, {"get\v"}} {
+		t.Run(fmt.Sprint(verbs), func(t *testing.T) {
+			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionNamespacedRole,
+					TargetName: "test-role", TargetNamespace: "default",
+					RestrictedResources: []metav1.APIResource{{Name: "secrets", Verbs: verbs}},
+				},
+			}
+			if violations := EvaluateRoleDefinition(policyWithDefaultRoleLimits(policy), rrd); len(violations) != 0 {
+				t.Fatalf("expected legacy invalid verbs to fully restrict secrets, got %v", violations)
+			}
+		})
 	}
 }
 
