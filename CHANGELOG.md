@@ -226,6 +226,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   removed in a future release.
 - `/authorize` access log at verbosity 2: caller address, method, status code
   and latency. The SubjectAccessReview body and tokens are not logged.
+- A wildcard resource (`*` or `*/<subresource>`) in a RestrictedRoleDefinition's
+  `spec.constrainedImpersonation.actions` no longer bypasses RBACPolicy
+  `roleLimits.forbiddenResourceVerbs`. Previously `resources: ["*"]` passed a
+  policy that forbade, for example, `impersonate-on:user-info:get` on
+  `secrets`, although the generated role grants it. Such
+  RestrictedRoleDefinitions now report `PolicyCompliant=False` and their
+  generated role is deprovisioned; list the permitted resources explicitly.
 
 ### CI
 

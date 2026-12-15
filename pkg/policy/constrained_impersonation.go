@@ -104,12 +104,12 @@ func forbiddenResourceVerbViolation(
 			continue
 		}
 		if !slices.ContainsFunc(rule.APIGroups, func(g string) bool {
-			return APIGroupRestrictionCovers(forbidden.APIGroup, g) || g == rbacv1.APIGroupAll
+			return MatchesAPIGroup(forbidden.APIGroup, g) || g == rbacv1.APIGroupAll
 		}) {
 			continue
 		}
 		if !slices.ContainsFunc(rule.Resources, func(r string) bool {
-			return MatchesResourceName(forbidden.Resource, r)
+			return grantedResourceCovers(r, forbidden.Resource)
 		}) {
 			continue
 		}
@@ -121,6 +121,26 @@ func forbiddenResourceVerbViolation(
 		}
 	}
 	return nil
+}
+
+// grantedResourceCovers reports whether a generated rule resource grants
+// anything the forbidden resource pattern matches. The rule resource follows
+// Kubernetes RBAC semantics: "*" grants every resource and subresource, and
+// "*/<subresource>" grants that subresource of every resource.
+func grantedResourceCovers(granted, forbidden string) bool {
+	if granted == rbacv1.ResourceAll {
+		return true
+	}
+	if subresource, ok := strings.CutPrefix(granted, "*/"); ok {
+		if _, forbiddenSubresource, found := strings.Cut(forbidden, "/"); found {
+			return MatchesWildcard(forbiddenSubresource, subresource)
+		}
+		// Literal parents cover all subresources. In a glob, the last '*' can
+		// span the slash, but its trailing text must match the subresource suffix.
+		lastStar := strings.LastIndexByte(forbidden, '*')
+		return lastStar < 0 || strings.HasSuffix(subresource, forbidden[lastStar+1:])
+	}
+	return MatchesResourceName(forbidden, granted)
 }
 
 func evaluateImpersonationModeAndResources(

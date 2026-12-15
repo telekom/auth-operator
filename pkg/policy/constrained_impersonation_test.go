@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	batchv1 "k8s.io/api/batch/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/utils/ptr"
 
@@ -37,6 +38,23 @@ func rrdWithGrant(
 			ConstrainedImpersonation: grant,
 			RestrictedVerbs:          restrictedVerbs,
 		},
+	}
+}
+
+func userInfoGrantFor(apiGroup, resource, verb string) *authorizationv1alpha1.ConstrainedImpersonationSpec {
+	grant := userInfoGrant()
+	grant.Actions = []authorizationv1alpha1.ImpersonationActionRule{
+		{APIGroups: []string{apiGroup}, Resources: []string{resource}, Verbs: []string{verb}},
+	}
+	return grant
+}
+
+func forbiddenResourceVerbLimits(apiGroup, resource, verb string) *authorizationv1alpha1.RoleLimits {
+	return &authorizationv1alpha1.RoleLimits{
+		ForbiddenResourceVerbs: []authorizationv1alpha1.ResourceVerbRule{
+			{Resource: resource, APIGroup: apiGroup, Verbs: []string{verb}},
+		},
+		ConstrainedImpersonation: &authorizationv1alpha1.ConstrainedImpersonationLimits{Allowed: true},
 	}
 }
 
@@ -132,6 +150,66 @@ func TestEvaluateConstrainedImpersonation(t *testing.T) {
 			rrd:          rrdWithGrant(userInfoGrant()),
 			wantCount:    1,
 			wantContains: "forbidden by roleLimits.forbiddenResourceVerbs",
+		},
+		{
+			name:         "forbiddenResourceVerbs applies to a wildcard action resource",
+			limits:       forbiddenResourceVerbLimits("", "secrets", "impersonate-on:user-info:get"),
+			rrd:          rrdWithGrant(userInfoGrantFor("", rbacv1.ResourceAll, "get")),
+			wantCount:    1,
+			wantContains: `resource "secrets" (apiGroup "") is forbidden by roleLimits.forbiddenResourceVerbs`,
+		},
+		{
+			name:      "forbiddenResourceVerbs in core group ignores wildcard action in another api group",
+			limits:    forbiddenResourceVerbLimits("", "secrets", "impersonate-on:user-info:get"),
+			rrd:       rrdWithGrant(userInfoGrantFor("apps", rbacv1.ResourceAll, "get")),
+			wantCount: 0,
+		},
+		{
+			name:         "forbiddenResourceVerbs on a subresource applies to a wildcard action resource",
+			limits:       forbiddenResourceVerbLimits("", "pods/exec", "impersonate-on:user-info:create"),
+			rrd:          rrdWithGrant(userInfoGrantFor("", rbacv1.ResourceAll, "create")),
+			wantCount:    1,
+			wantContains: `resource "pods/exec" (apiGroup "") is forbidden by roleLimits.forbiddenResourceVerbs`,
+		},
+		{
+			name:         "forbiddenResourceVerbs on a subresource applies to a wildcard subresource action",
+			limits:       forbiddenResourceVerbLimits("", "pods/status", "impersonate-on:user-info:update"),
+			rrd:          rrdWithGrant(userInfoGrantFor("", "*/status", "update")),
+			wantCount:    1,
+			wantContains: `resource "pods/status" (apiGroup "") is forbidden by roleLimits.forbiddenResourceVerbs`,
+		},
+		{
+			name:         "forbiddenResourceVerbs on a parent resource applies to a wildcard subresource action",
+			limits:       forbiddenResourceVerbLimits("", "pods", "impersonate-on:user-info:create"),
+			rrd:          rrdWithGrant(userInfoGrantFor("", "*/exec", "create")),
+			wantCount:    1,
+			wantContains: `resource "pods" (apiGroup "") is forbidden by roleLimits.forbiddenResourceVerbs`,
+		},
+		{
+			name:      "forbiddenResourceVerbs suffix glob does not implicitly cover subresources",
+			limits:    forbiddenResourceVerbLimits(batchv1.GroupName, "*jobs", "impersonate-on:user-info:get"),
+			rrd:       rrdWithGrant(userInfoGrantFor(batchv1.GroupName, "*/status", "get")),
+			wantCount: 0,
+		},
+		{
+			name:      "forbiddenResourceVerbs on a subresource ignores a different wildcard subresource action",
+			limits:    forbiddenResourceVerbLimits("", "pods/log", "impersonate-on:user-info:get"),
+			rrd:       rrdWithGrant(userInfoGrantFor("", "*/status", "get")),
+			wantCount: 0,
+		},
+		{
+			name:         "forbiddenResourceVerbs matches a concrete api group against a wildcard action api group",
+			limits:       forbiddenResourceVerbLimits("apps", "deployments", "impersonate-on:user-info:get"),
+			rrd:          rrdWithGrant(userInfoGrantFor(rbacv1.APIGroupAll, rbacv1.ResourceAll, "get")),
+			wantCount:    1,
+			wantContains: `resource "deployments" (apiGroup "apps") is forbidden by roleLimits.forbiddenResourceVerbs`,
+		},
+		{
+			name:         "forbiddenResourceVerbs wildcard api group matches a core action",
+			limits:       forbiddenResourceVerbLimits(rbacv1.APIGroupAll, "secrets", "impersonate-on:user-info:get"),
+			rrd:          rrdWithGrant(userInfoGrantFor("", rbacv1.ResourceAll, "get")),
+			wantCount:    1,
+			wantContains: `resource "secrets" (apiGroup "*") is forbidden by roleLimits.forbiddenResourceVerbs`,
 		},
 		{
 			name: "allowedModes restricts the mode",
