@@ -1047,6 +1047,17 @@ func TestResourceVerbRestrictions(t *testing.T) {
 			restrictions: []metav1.APIResource{{Name: "nodes", Verbs: metav1.Verbs{"get\u200b"}}},
 		},
 		{
+			name:         "repeated valid verbs restrict only matching verbs",
+			restrictions: []metav1.APIResource{{Name: "nodes", Verbs: slices.Repeat([]string{"get"}, 1000)}},
+			want:         slices.DeleteFunc(slices.Clone(allVerbs), func(verb string) bool { return verb == "get" }),
+		},
+		{
+			name: "invalid final verb fails closed after repeated valid verbs",
+			restrictions: []metav1.APIResource{{
+				Name: "nodes", Verbs: append(slices.Repeat([]string{"get"}, 1000), "get,list"),
+			}},
+		},
+		{
 			name: "overlapping restrictions are cumulative",
 			restrictions: []metav1.APIResource{
 				{Name: "*", Group: "*", Verbs: writeVerbs},
@@ -1117,11 +1128,11 @@ func TestResourceVerbRestrictions(t *testing.T) {
 				{name: "nodes/proxy", discovered: metav1.Verbs{"create", "delete", "get", "patch", "update"}, want: tt.wantProxy},
 			} {
 				resource := metav1.APIResource{Name: resourceCase.name, Verbs: resourceCase.discovered}
-				NewWithT(t).Expect(allowedVerbsForAPIResource(rd, "", resource, tt.groupVerbs)).
+				NewWithT(t).Expect(allowedVerbsForAPIResource(rd, compileResourceRestrictions(rd.Spec.RestrictedResources), "", resource, tt.groupVerbs)).
 					To(ConsistOf(resourceCase.want), "RoleDefinition resource %s", resourceCase.name)
 
 				rules := make(map[string]*rbacv1.PolicyRule)
-				rrdFilterResource(rrd, schema.GroupVersion{Version: "v1"}, resource, tt.groupVerbs, rules)
+				rrdFilterResource(rrd, compileResourceRestrictions(rrd.Spec.RestrictedResources), schema.GroupVersion{Version: "v1"}, resource, tt.groupVerbs, rules)
 				var verbs []string
 				for _, rule := range rules {
 					verbs = append(verbs, rule.Verbs...)
@@ -1152,9 +1163,9 @@ func TestConnectSubresourceRestrictions(t *testing.T) {
 			resource := metav1.APIResource{Name: tt.resource, Verbs: metav1.Verbs{"get", "create"}}
 			rd := &authorizationv1alpha1.RoleDefinition{Spec: authorizationv1alpha1.RoleDefinitionSpec{RestrictedResources: restrictions}}
 			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{RestrictedResources: restrictions}}
-			NewWithT(t).Expect(allowedVerbsForAPIResource(rd, "", resource, nil)).To(ConsistOf(tt.want))
+			NewWithT(t).Expect(allowedVerbsForAPIResource(rd, compileResourceRestrictions(rd.Spec.RestrictedResources), "", resource, nil)).To(ConsistOf(tt.want))
 			rules := make(map[string]*rbacv1.PolicyRule)
-			rrdFilterResource(rrd, schema.GroupVersion{Version: "v1"}, resource, nil, rules)
+			rrdFilterResource(rrd, compileResourceRestrictions(rrd.Spec.RestrictedResources), schema.GroupVersion{Version: "v1"}, resource, nil, rules)
 			var verbs []string
 			for _, rule := range rules {
 				verbs = append(verbs, rule.Verbs...)
@@ -1187,9 +1198,9 @@ func TestDiscoveredWildcardVerbRestrictions(t *testing.T) {
 			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
 				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{RestrictedResources: tt.restrictions, RestrictedVerbs: tt.globalVerbs},
 			}
-			NewWithT(t).Expect(allowedVerbsForAPIResource(rd, "", resource, tt.groupVerbs)).To(ConsistOf(tt.want))
+			NewWithT(t).Expect(allowedVerbsForAPIResource(rd, compileResourceRestrictions(rd.Spec.RestrictedResources), "", resource, tt.groupVerbs)).To(ConsistOf(tt.want))
 			rules := make(map[string]*rbacv1.PolicyRule)
-			rrdFilterResource(rrd, schema.GroupVersion{Version: "v1"}, resource, tt.groupVerbs, rules)
+			rrdFilterResource(rrd, compileResourceRestrictions(rrd.Spec.RestrictedResources), schema.GroupVersion{Version: "v1"}, resource, tt.groupVerbs, rules)
 			var verbs []string
 			for _, rule := range rules {
 				verbs = append(verbs, rule.Verbs...)
@@ -1211,13 +1222,13 @@ func TestResourceRestrictionAPIGroupSemantics(t *testing.T) {
 			if group == "" {
 				want = append(want, "delete")
 			}
-			NewWithT(t).Expect(allowedVerbsForAPIResource(rd, "apps", resource, nil)).To(ConsistOf(want))
+			NewWithT(t).Expect(allowedVerbsForAPIResource(rd, compileResourceRestrictions(rd.Spec.RestrictedResources), "apps", resource, nil)).To(ConsistOf(want))
 
 			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
 				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{ScopeNamespaced: true, RestrictedResources: restrictions},
 			}
 			rules := make(map[string]*rbacv1.PolicyRule)
-			rrdFilterResource(rrd, schema.GroupVersion{Group: "apps", Version: "v1"}, resource, nil, rules)
+			rrdFilterResource(rrd, compileResourceRestrictions(rrd.Spec.RestrictedResources), schema.GroupVersion{Group: "apps", Version: "v1"}, resource, nil, rules)
 			var verbs []string
 			for _, rule := range rules {
 				verbs = append(verbs, rule.Verbs...)
@@ -1273,7 +1284,7 @@ func TestRoleDefinitionSampleRestrictions(t *testing.T) {
 			rd := samples[tt.sample]
 			NewWithT(t).Expect(rd).NotTo(BeNil())
 			resource := metav1.APIResource{Name: tt.resource, Namespaced: tt.namespaced, Verbs: tt.verbs}
-			NewWithT(t).Expect(allowedVerbsForAPIResource(rd, "", resource, nil)).To(ConsistOf(tt.want))
+			NewWithT(t).Expect(allowedVerbsForAPIResource(rd, compileResourceRestrictions(rd.Spec.RestrictedResources), "", resource, nil)).To(ConsistOf(tt.want))
 		})
 	}
 }

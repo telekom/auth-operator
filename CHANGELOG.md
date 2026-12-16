@@ -119,9 +119,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `verbs: ["*"]` where full exclusion is intended. Matching resource restrictions
   can remove intended connect access; audit generated roles and other RBAC grants.
   The schema requires `verbs`; do not omit it.
+  Discovery adds `bind` and `escalate` to `roles` and `clusterroles`, even
+  though `kubectl api-resources` does not show them. Read-only RBAC restrictions
+  must exclude these verbs as well as ordinary writes, or use `["*"]` for full
+  exclusion. `bind` plus permission to create ClusterRoleBindings can allow
+  binding `cluster-admin`.
   RestrictedRoleDefinitions using valid explicit verb lists to satisfy a policy's
   `forbiddenResources` become noncompliant and have their owned RBAC deleted;
-  replace those lists with `["*"]` before upgrading. Admission validates resource
+  replace those lists with `["*"]` before upgrading. Partial restrictions can
+  also violate `forbiddenResourceVerbs` and cause owned RBAC deletion; ensure
+  applicable restrictions cover every forbidden verb, or use `["*"]` for full
+  exclusion. Admission validates resource
   restriction verbs against the `restrictedVerbs` grammar and 63-character limit,
   and warns about partial read restrictions. Existing entries containing invalid verbs
   exclude the entire matching resource and generate a warning on update. A

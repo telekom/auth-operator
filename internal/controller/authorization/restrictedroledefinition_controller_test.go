@@ -1598,11 +1598,11 @@ func TestRRD_FilterResource_ScopeNamespacedTrueExcludesClusterScoped(t *testing.
 	}
 	rulesByKey := make(map[string]*rbacv1.PolicyRule)
 
-	rrdFilterResource(rrd, schema.GroupVersion{Version: "v1"},
+	rrdFilterResource(rrd, compileResourceRestrictions(rrd.Spec.RestrictedResources), schema.GroupVersion{Version: "v1"},
 		metav1.APIResource{Name: "pods", Namespaced: true, Verbs: metav1.Verbs{"get"}},
 		nil,
 		rulesByKey)
-	rrdFilterResource(rrd, schema.GroupVersion{Version: "v1"},
+	rrdFilterResource(rrd, compileResourceRestrictions(rrd.Spec.RestrictedResources), schema.GroupVersion{Version: "v1"},
 		metav1.APIResource{Name: "nodes", Namespaced: false, Verbs: metav1.Verbs{"get"}},
 		nil,
 		rulesByKey)
@@ -1635,11 +1635,11 @@ func TestRRD_FilterResource_RestrictedParentResourceExcludesSubresources(t *test
 		{Name: "pods/exec", Namespaced: true, Verbs: metav1.Verbs{"create"}},
 		{Name: "services", Namespaced: true, Verbs: metav1.Verbs{"get"}},
 	} {
-		rrdFilterResource(rrd, schema.GroupVersion{Version: "v1"}, res, nil, rulesByKey)
+		rrdFilterResource(rrd, compileResourceRestrictions(rrd.Spec.RestrictedResources), schema.GroupVersion{Version: "v1"}, res, nil, rulesByKey)
 	}
-	rrdFilterResource(rrd, schema.GroupVersion{Group: "apps", Version: "v1"},
+	rrdFilterResource(rrd, compileResourceRestrictions(rrd.Spec.RestrictedResources), schema.GroupVersion{Group: "apps", Version: "v1"},
 		metav1.APIResource{Name: "deployments", Namespaced: true, Verbs: metav1.Verbs{"get"}}, nil, rulesByKey)
-	rrdFilterResource(rrd, schema.GroupVersion{Group: "apps", Version: "v1"},
+	rrdFilterResource(rrd, compileResourceRestrictions(rrd.Spec.RestrictedResources), schema.GroupVersion{Group: "apps", Version: "v1"},
 		metav1.APIResource{Name: "deployments/scale", Namespaced: true, Verbs: metav1.Verbs{"update"}}, nil, rulesByKey)
 
 	resources := make([]string, 0, len(rulesByKey))
@@ -1667,9 +1667,9 @@ func TestRRD_FilterResource_RestrictedWildcardResourceExcludesAllResources(t *te
 		{Name: "pods/log", Namespaced: true, Verbs: metav1.Verbs{"get"}},
 		{Name: "services", Namespaced: true, Verbs: metav1.Verbs{"get"}},
 	} {
-		rrdFilterResource(rrd, schema.GroupVersion{Version: "v1"}, res, nil, rulesByKey)
+		rrdFilterResource(rrd, compileResourceRestrictions(rrd.Spec.RestrictedResources), schema.GroupVersion{Version: "v1"}, res, nil, rulesByKey)
 	}
-	rrdFilterResource(rrd, schema.GroupVersion{Group: "apps", Version: "v1"},
+	rrdFilterResource(rrd, compileResourceRestrictions(rrd.Spec.RestrictedResources), schema.GroupVersion{Group: "apps", Version: "v1"},
 		metav1.APIResource{Name: "deployments", Namespaced: true, Verbs: metav1.Verbs{"get"}}, nil, rulesByKey)
 
 	g.Expect(rulesByKey).To(BeEmpty())
@@ -1726,11 +1726,11 @@ func TestRRD_FilterResource_NormalizesVerbOrderForRuleGrouping(t *testing.T) {
 	}
 	rulesByKey := make(map[string]*rbacv1.PolicyRule)
 
-	rrdFilterResource(rrd, schema.GroupVersion{Version: "v1"},
+	rrdFilterResource(rrd, compileResourceRestrictions(rrd.Spec.RestrictedResources), schema.GroupVersion{Version: "v1"},
 		metav1.APIResource{Name: "pods", Namespaced: true, Verbs: metav1.Verbs{"list", "get"}},
 		nil,
 		rulesByKey)
-	rrdFilterResource(rrd, schema.GroupVersion{Version: "v1"},
+	rrdFilterResource(rrd, compileResourceRestrictions(rrd.Spec.RestrictedResources), schema.GroupVersion{Version: "v1"},
 		metav1.APIResource{Name: "services", Namespaced: true, Verbs: metav1.Verbs{"get", "list"}},
 		nil,
 		rulesByKey)

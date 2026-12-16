@@ -1753,6 +1753,11 @@ entire resource. Existing entries with valid nonempty `verbs` other than `"*"` o
 `"all"` now retain unlisted
 permissions. Before upgrading, replace explicit verb lists with `verbs: ["*"]`
 where full exclusion is intended.
+For `roles` and `clusterroles`, discovery also adds the `bind` and `escalate`
+verbs even though `kubectl api-resources` does not report them. A read-only
+restriction must exclude both as well as ordinary write verbs, or use `["*"]`
+for full exclusion. In particular, `bind` together with permission to create
+ClusterRoleBindings can permit binding `cluster-admin`.
 `get` on `nodes/proxy` is not read-only: it can allow command execution through
 the kubelet API. On older Kubernetes versions or with
 `AuthorizePodWebsocketUpgradeCreatePermission` disabled, `get` on `pods/exec`,
@@ -1773,7 +1778,10 @@ even a list of every currently discovered verb is not a full exclusion of
 future verbs. Existing RestrictedRoleDefinitions using valid explicit lists for a
 forbidden resource become `PolicyCompliant=False` and their owned RBAC is
 deleted on reconciliation. Replace those lists with `verbs: ["*"]` before
-upgrading. Verb-specific entries can satisfy `forbiddenResourceVerbs` instead.
+upgrading. Existing partial restrictions can also become noncompliant under
+`forbiddenResourceVerbs`, causing their owned RBAC to be deleted. Before upgrading,
+ensure applicable restrictions cover every forbidden verb, or use `verbs: ["*"]`
+for full exclusion.
 
 Admission accepts resource restriction verbs of up to 63 characters using the
 same grammar as `restrictedVerbs`: lowercase ASCII letters, `"*"`, or supported
