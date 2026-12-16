@@ -1783,6 +1783,15 @@ upgrading. Existing partial restrictions can also become noncompliant under
 ensure applicable restrictions cover every forbidden verb, or use `verbs: ["*"]`
 for full exclusion.
 
+Partial resource restrictions may also increase the number of generated RBAC
+rules by retaining resources with different verb sets. If that count exceeds
+the referenced policy's `roleLimits.maxRulesPerRole`, the RestrictedRoleDefinition
+becomes `PolicyCompliant=False` and its owned Role or ClusterRole is deleted.
+Before upgrading, check affected definitions and policy limits in a staging
+cluster with comparable API discovery and policies. Where full exclusion is
+intended, use `verbs: ["*"]`; otherwise, review the rule limit and intended
+permissions with the policy owner before changing either.
+
 Admission accepts resource restriction verbs of up to 63 characters using the
 same grammar as `restrictedVerbs`: lowercase ASCII letters, `"*"`, or supported
 constrained-impersonation verb forms. The legacy `"all"` value is also accepted.

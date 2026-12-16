@@ -129,7 +129,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replace those lists with `["*"]` before upgrading. Partial restrictions can
   also violate `forbiddenResourceVerbs` and cause owned RBAC deletion; ensure
   applicable restrictions cover every forbidden verb, or use `["*"]` for full
-  exclusion. Admission validates resource
+  exclusion. Partial restrictions can also increase the generated rule count
+  beyond `roleLimits.maxRulesPerRole`, making the RestrictedRoleDefinition
+  noncompliant and deleting its owned role. Check affected definitions against
+  their policy limits in staging with comparable API discovery before upgrading.
+  Use `["*"]` where full exclusion is intended, or review limits and permissions
+  with the policy owner. Admission validates resource
   restriction verbs against the `restrictedVerbs` grammar and 63-character limit,
   and warns about partial read restrictions. Existing entries containing invalid verbs
   exclude the entire matching resource and generate a warning on update. A

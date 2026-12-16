@@ -1589,6 +1589,47 @@ func TestRRD_NamespaceToRestrictedRoleDefinitions_FallbackWithoutIndex(t *testin
 	g.Expect(requests).To(Equal([]reconcile.Request{{NamespacedName: types.NamespacedName{Name: "fallback-rrd"}}}))
 }
 
+func TestRRD_PartialRestrictionCanExceedRuleLimit(t *testing.T) {
+	limit := int32(1)
+	limits := &authorizationv1alpha1.RoleLimits{MaxRulesPerRole: &limit}
+	resources := []metav1.APIResource{
+		{Name: "pods", Namespaced: true, Verbs: metav1.Verbs{"get", "list"}},
+		{Name: "secrets", Namespaced: true, Verbs: metav1.Verbs{"get", "list"}},
+	}
+
+	for _, tt := range []struct {
+		name        string
+		verbs       metav1.Verbs
+		wantRules   int
+		wantFailure bool
+	}{
+		{name: "full exclusion stays within limit", verbs: metav1.Verbs{"*"}, wantRules: 1},
+		{name: "partial exclusion exceeds limit", verbs: metav1.Verbs{"get"}, wantRules: 2, wantFailure: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewWithT(t)
+			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					ScopeNamespaced:     true,
+					RestrictedResources: []metav1.APIResource{{Name: "secrets", Verbs: tt.verbs}},
+				},
+			}
+			rules := make(map[string]*rbacv1.PolicyRule)
+			restrictions := policy.CompileResourceRestrictions(rrd.Spec.RestrictedResources)
+			for _, resource := range resources {
+				rrdFilterResource(rrd, restrictions, schema.GroupVersion{Version: "v1"}, resource, nil, rules)
+			}
+			g.Expect(rules).To(HaveLen(tt.wantRules))
+			violation := policy.CheckMaxRulesPerRole(limits, len(rules))
+			if tt.wantFailure {
+				g.Expect(violation).NotTo(BeNil())
+			} else {
+				g.Expect(violation).To(BeNil())
+			}
+		})
+	}
+}
+
 func TestRRD_FilterResource_ScopeNamespacedTrueExcludesClusterScoped(t *testing.T) {
 	g := NewWithT(t)
 
