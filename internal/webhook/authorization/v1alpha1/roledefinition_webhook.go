@@ -299,7 +299,7 @@ func validateResourceRestrictionVerbs(kind, name string, resources []metav1.APIR
 				}
 				errs = append(errs, field.Invalid(
 					field.NewPath("spec", "restrictedResources").Index(i).Child("verbs").Index(j),
-					verb, "must be nonempty and lowercase without whitespace; custom verbs, '*' and 'all' are supported"))
+					verb, "must be at most 63 characters and match the restrictedVerbs grammar: lowercase letters, '*', or a supported constrained impersonation verb"))
 			}
 		}
 	}
@@ -321,7 +321,7 @@ func resourceRestrictionWarnings(resources []metav1.APIResource) admission.Warni
 		}
 		if len(invalidVerbs) > 0 {
 			warnings = append(warnings, fmt.Sprintf(
-				"spec.restrictedResources[%d].verbs: legacy invalid verbs %q cause the entire matching resource to be excluded; replace them with valid lowercase verbs", i, invalidVerbs))
+				"spec.restrictedResources[%d].verbs: legacy invalid verbs %q cause the entire matching resource to be excluded; replace them with valid restrictedVerbs values", i, invalidVerbs))
 			continue
 		}
 

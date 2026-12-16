@@ -121,9 +121,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The schema requires `verbs`; do not omit it.
   RestrictedRoleDefinitions using valid explicit verb lists to satisfy a policy's
   `forbiddenResources` become noncompliant and have their owned RBAC deleted;
-  replace those lists with `["*"]` before upgrading. Admission rejects empty,
-  non-lowercase and whitespace-containing resource restriction verbs and warns
-  about partial read restrictions. Existing entries containing invalid verbs
+  replace those lists with `["*"]` before upgrading. Admission validates resource
+  restriction verbs against the `restrictedVerbs` grammar and 63-character limit,
+  and warns about partial read restrictions. Existing entries containing invalid verbs
   exclude the entire matching resource and generate a warning on update. A
   discovered `"*"` verb is omitted when any matching verb restriction applies.
 

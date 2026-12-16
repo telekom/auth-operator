@@ -6,9 +6,9 @@ package policy
 
 import (
 	"context"
+	"regexp"
 	"slices"
 	"strings"
-	"unicode"
 
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 )
@@ -112,9 +112,14 @@ func ContainsStringOrWildcard(slice []string, value string) bool {
 	return false
 }
 
-// ValidResourceRestrictionVerb reports whether a resource restriction verb is canonical.
+var resourceRestrictionVerbPattern = regexp.MustCompile(
+	`^([a-z]+|\*|impersonate:(user-info|serviceaccount|arbitrary-node|associated-node)` +
+		`|impersonate-on:(user-info|serviceaccount|arbitrary-node|associated-node):[a-z]+)$`,
+)
+
+// ValidResourceRestrictionVerb uses the same grammar and length limit as restrictedVerbs.
 func ValidResourceRestrictionVerb(verb string) bool {
-	return verb != "" && strings.ToLower(verb) == verb && strings.IndexFunc(verb, unicode.IsSpace) == -1
+	return len(verb) <= 63 && resourceRestrictionVerbPattern.MatchString(verb)
 }
 
 // ResourceRestrictionCoversVerb treats legacy invalid verbs and "all" as full exclusions.

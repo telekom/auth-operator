@@ -330,7 +330,7 @@ func TestEvaluateRoleDefinition_LegacyInvalidVerbs(t *testing.T) {
 			},
 		},
 	}
-	for _, verbs := range []metav1.Verbs{{"GET", "list"}, {""}, {"get\u00a0"}, {"get\v"}} {
+	for _, verbs := range []metav1.Verbs{{"GET", "list"}, {""}, {"get\u00a0"}, {"get\v"}, {"get,list"}, {"get\u200b"}} {
 		t.Run(fmt.Sprint(verbs), func(t *testing.T) {
 			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
 				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{

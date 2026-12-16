@@ -1039,6 +1039,14 @@ func TestResourceVerbRestrictions(t *testing.T) {
 			restrictions: []metav1.APIResource{{Name: "nodes", Verbs: metav1.Verbs{"get\v"}}},
 		},
 		{
+			name:         "legacy comma separated verb blocks entire resource",
+			restrictions: []metav1.APIResource{{Name: "nodes", Verbs: metav1.Verbs{"get,list"}}},
+		},
+		{
+			name:         "legacy zero width space verb blocks entire resource",
+			restrictions: []metav1.APIResource{{Name: "nodes", Verbs: metav1.Verbs{"get\u200b"}}},
+		},
+		{
 			name: "overlapping restrictions are cumulative",
 			restrictions: []metav1.APIResource{
 				{Name: "*", Group: "*", Verbs: writeVerbs},

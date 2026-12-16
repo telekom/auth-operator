@@ -37,7 +37,15 @@ func TestResourceRestrictionAdmission(t *testing.T) {
 		{name: "whitespace", resource: "secrets", verbs: metav1.Verbs{"get "}, wantErr: true},
 		{name: "unicode whitespace", resource: "secrets", verbs: metav1.Verbs{"get\u00a0"}, wantErr: true},
 		{name: "vertical tab", resource: "secrets", verbs: metav1.Verbs{"get\v"}, wantErr: true},
+		{name: "comma separated", resource: "secrets", verbs: metav1.Verbs{"get,list"}, wantErr: true},
+		{name: "zero width space", resource: "secrets", verbs: metav1.Verbs{"get\u200b"}, wantErr: true},
+		{name: "digits", resource: "secrets", verbs: metav1.Verbs{"get1"}, wantErr: true},
+		{name: "invalid impersonation mode", resource: "secrets", verbs: metav1.Verbs{"impersonate:unknown"}, wantErr: true},
+		{name: "over length", resource: "secrets", verbs: metav1.Verbs{strings.Repeat("a", 64)}, wantErr: true},
 		{name: "custom verb", resource: "widgets", verbs: metav1.Verbs{"use"}},
+		{name: "maximum length", resource: "widgets", verbs: metav1.Verbs{strings.Repeat("a", 63)}},
+		{name: "constrained impersonation", resource: "widgets", verbs: metav1.Verbs{"impersonate:user-info"}},
+		{name: "constrained impersonation action", resource: "widgets", verbs: metav1.Verbs{"impersonate-on:associated-node:get"}},
 		{name: "wildcard", resource: "pods", verbs: metav1.Verbs{"*"}},
 		{name: "legacy all", resource: "pods", verbs: metav1.Verbs{"all"}},
 		{name: "empty list", resource: "pods", verbs: metav1.Verbs{}},
@@ -82,6 +90,24 @@ func TestResourceRestrictionAdmission(t *testing.T) {
 				NewWithT(t).Expect(err).NotTo(HaveOccurred())
 				message := strings.Join(warnings, "\n")
 				NewWithT(t).Expect(strings.Contains(message, "get/list/watch")).To(Equal(tt.wantRead))
+			}
+			if tt.wantErr {
+				legacyRD := rd.DeepCopy()
+				legacyRD.Labels = map[string]string{"updated": "true"}
+				legacyRRD := rrd.DeepCopy()
+				legacyRRD.Labels = map[string]string{"updated": "true"}
+				for _, check := range []func() (admission.Warnings, error){
+					func() (admission.Warnings, error) {
+						return rdValidator.ValidateUpdate(context.Background(), rd, legacyRD)
+					},
+					func() (admission.Warnings, error) {
+						return rrdValidator.ValidateUpdate(context.Background(), rrd, legacyRRD)
+					},
+				} {
+					warnings, err := check()
+					NewWithT(t).Expect(err).NotTo(HaveOccurred())
+					NewWithT(t).Expect(strings.Join(warnings, "\n")).To(ContainSubstring("entire matching resource to be excluded"))
+				}
 			}
 		})
 	}

@@ -68,12 +68,12 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 					}},
 				},
 			}
-			Expect(k8sClient.Create(ctx, rrd, client.DryRunAll)).To(MatchError(ContainSubstring("must be nonempty and lowercase")))
+			Expect(k8sClient.Create(ctx, rrd, client.DryRunAll)).To(MatchError(ContainSubstring("restrictedVerbs grammar")))
 			rrd.Spec.RestrictedResources[0].Verbs = metav1.Verbs{"*"}
 			Expect(k8sClient.Create(ctx, rrd)).To(Succeed())
 			DeferCleanup(k8sClient.Delete, ctx, rrd)
 			rrd.Spec.RestrictedResources[0].Verbs = metav1.Verbs{"GET"}
-			Expect(k8sClient.Update(ctx, rrd, client.DryRunAll)).To(MatchError(ContainSubstring("must be nonempty and lowercase")))
+			Expect(k8sClient.Update(ctx, rrd, client.DryRunAll)).To(MatchError(ContainSubstring("restrictedVerbs grammar")))
 		})
 
 		It("Should allow unchanged legacy resource restriction verbs on updates", func() {
@@ -95,7 +95,7 @@ var _ = Describe("RestrictedRoleDefinition Webhook", func() {
 
 			newRRD.Spec.RestrictedResources[0].Verbs = append(newRRD.Spec.RestrictedResources[0].Verbs, "GET")
 			_, err = validator.ValidateUpdate(ctx, oldRRD, newRRD)
-			Expect(err).To(MatchError(ContainSubstring("must be nonempty and lowercase")))
+			Expect(err).To(MatchError(ContainSubstring("restrictedVerbs grammar")))
 		})
 
 		It("Should admit a valid ClusterRole RestrictedRoleDefinition", func() {

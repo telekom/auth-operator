@@ -1775,8 +1775,10 @@ forbidden resource become `PolicyCompliant=False` and their owned RBAC is
 deleted on reconciliation. Replace those lists with `verbs: ["*"]` before
 upgrading. Verb-specific entries can satisfy `forbiddenResourceVerbs` instead.
 
-Admission rejects empty, non-lowercase, or whitespace-containing resource
-restriction verbs and warns about partial read restrictions. Legacy entries
+Admission accepts resource restriction verbs of up to 63 characters using the
+same grammar as `restrictedVerbs`: lowercase ASCII letters, `"*"`, or supported
+constrained-impersonation verb forms. The legacy `"all"` value is also accepted.
+Admission rejects other values and warns about partial read restrictions. Legacy entries
 containing invalid verbs exclude the entire matching resource until corrected;
 updates that retain them emit a warning. Warnings are conservative and do not
 replace checking the generated role and all additive RBAC grants. Existing
