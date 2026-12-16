@@ -509,7 +509,7 @@ func (r *RestrictedRoleDefinitionReconciler) rrdDiscoverAndFilter(
 	}
 
 	rulesByKey := make(map[string]*rbacv1.PolicyRule)
-	restrictions := compileResourceRestrictions(rrd.Spec.RestrictedResources)
+	restrictions := policy.CompileResourceRestrictions(rrd.Spec.RestrictedResources)
 	for gv, resources := range apiResources {
 		groupVersion, err := schema.ParseGroupVersion(gv)
 		if err != nil {
@@ -561,7 +561,7 @@ func (r *RestrictedRoleDefinitionReconciler) rrdDiscoverAndFilter(
 // and adds matching verbs to the rulesByKey map.
 func rrdFilterResource(
 	rrd *authorizationv1alpha1.RestrictedRoleDefinition,
-	restrictions []compiledResourceRestriction,
+	restrictions []policy.CompiledResourceRestriction,
 	groupVersion schema.GroupVersion,
 	res metav1.APIResource,
 	apiGroupRestrictedVerbs []string,
@@ -599,41 +599,17 @@ func rrdFilterResource(
 	}
 }
 
-type compiledResourceRestriction struct {
-	name, group string
-	all         bool
-	verbs       map[string]struct{}
-}
-
-func compileResourceRestrictions(restrictions []metav1.APIResource) []compiledResourceRestriction {
-	compiled := make([]compiledResourceRestriction, 0, len(restrictions))
-	for _, rule := range restrictions {
-		entry := compiledResourceRestriction{name: rule.Name, group: rule.Group, all: len(rule.Verbs) == 0}
-		entry.verbs = make(map[string]struct{})
-		for _, verb := range rule.Verbs {
-			if verb == rbacv1.VerbAll || verb == "all" || !policy.ValidResourceRestrictionVerb(verb) {
-				entry.all = true
-				break
-			}
-			entry.verbs[verb] = struct{}{}
-		}
-		compiled = append(compiled, entry)
-	}
-	return compiled
-}
-
-func isAPIResourceVerbRestricted(restrictions []compiledResourceRestriction, globalVerbs, groupVerbs []string, apiGroup, resourceName, verb string, emptyGroupMatchesAll bool) bool {
+func isAPIResourceVerbRestricted(restrictions []policy.CompiledResourceRestriction, globalVerbs, groupVerbs []string, apiGroup, resourceName, verb string, emptyGroupMatchesAll bool) bool {
 	if policy.ContainsStringOrWildcard(globalVerbs, verb) || policy.ContainsStringOrWildcard(groupVerbs, verb) ||
 		(verb == rbacv1.VerbAll && (len(globalVerbs) > 0 || len(groupVerbs) > 0)) {
 		return true
 	}
 
 	connect := policy.IsConnectSubresource(resourceName)
-	return slices.ContainsFunc(restrictions, func(rule compiledResourceRestriction) bool {
-		groupMatches := policy.MatchesAPIGroup(rule.group, apiGroup) || (emptyGroupMatchesAll && rule.group == "")
-		_, verbMatches := rule.verbs[verb]
-		return groupMatches && policy.MatchesResourceName(rule.name, resourceName) &&
-			(verb == rbacv1.VerbAll || connect || rule.all || verbMatches)
+	return slices.ContainsFunc(restrictions, func(rule policy.CompiledResourceRestriction) bool {
+		groupMatches := policy.MatchesAPIGroup(rule.Group, apiGroup) || (emptyGroupMatchesAll && rule.Group == "")
+		return groupMatches && policy.MatchesResourceName(rule.Name, resourceName) &&
+			(verb == rbacv1.VerbAll || connect || rule.CoversVerb(verb))
 	})
 }
 

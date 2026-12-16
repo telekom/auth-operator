@@ -10,6 +10,9 @@ import (
 	"slices"
 	"strings"
 
+	rbacv1 "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 )
 
@@ -122,12 +125,40 @@ func ValidResourceRestrictionVerb(verb string) bool {
 	return len(verb) <= 63 && resourceRestrictionVerbPattern.MatchString(verb)
 }
 
+// CompiledResourceRestriction stores a resource restriction's validated verbs.
+type CompiledResourceRestriction struct {
+	Name, Group string
+	all         bool
+	verbs       map[string]struct{}
+}
+
+// CompileResourceRestrictions prepares resource restrictions for repeated matching.
+func CompileResourceRestrictions(restrictions []metav1.APIResource) []CompiledResourceRestriction {
+	compiled := make([]CompiledResourceRestriction, 0, len(restrictions))
+	for _, rule := range restrictions {
+		entry := CompiledResourceRestriction{Name: rule.Name, Group: rule.Group, all: len(rule.Verbs) == 0}
+		entry.verbs = make(map[string]struct{})
+		for _, verb := range rule.Verbs {
+			if verb == rbacv1.VerbAll || verb == "all" || !ValidResourceRestrictionVerb(verb) {
+				entry.all = true
+				break
+			}
+			entry.verbs[verb] = struct{}{}
+		}
+		compiled = append(compiled, entry)
+	}
+	return compiled
+}
+
+// CoversVerb reports whether the restriction excludes the verb.
+func (r CompiledResourceRestriction) CoversVerb(verb string) bool {
+	_, matches := r.verbs[verb]
+	return r.all || matches
+}
+
 // ResourceRestrictionCoversVerb treats legacy invalid verbs and "all" as full exclusions.
 func ResourceRestrictionCoversVerb(verbs []string, verb string) bool {
-	if slices.ContainsFunc(verbs, func(v string) bool { return !ValidResourceRestrictionVerb(v) }) {
-		return true
-	}
-	return len(verbs) == 0 || ContainsStringOrWildcard(verbs, "all") || ContainsStringOrWildcard(verbs, verb)
+	return CompileResourceRestrictions([]metav1.APIResource{{Verbs: verbs}})[0].CoversVerb(verb)
 }
 
 // MatchesAPIGroup checks whether a configured API group pattern matches an API group.

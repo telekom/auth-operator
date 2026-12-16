@@ -7,6 +7,7 @@ package policy
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -341,6 +342,40 @@ func TestEvaluateRoleDefinition_LegacyInvalidVerbs(t *testing.T) {
 			}
 			if violations := EvaluateRoleDefinition(policyWithDefaultRoleLimits(policy), rrd); len(violations) != 0 {
 				t.Fatalf("expected legacy invalid verbs to fully restrict secrets, got %v", violations)
+			}
+		})
+	}
+}
+
+func TestEvaluateRoleDefinition_RepeatedRestrictionVerbs(t *testing.T) {
+	policy := policyWithDefaultRoleLimits(&authorizationv1alpha1.RBACPolicy{
+		Spec: authorizationv1alpha1.RBACPolicySpec{RoleLimits: &authorizationv1alpha1.RoleLimits{
+			ForbiddenResources: []string{"secrets"},
+			ForbiddenResourceVerbs: []authorizationv1alpha1.ResourceVerbRule{
+				{Resource: "secrets", Verbs: []string{"get", "watch"}},
+				{Resource: "configmaps", Verbs: []string{"get", "watch"}},
+			},
+		}},
+	})
+	for _, tt := range []struct {
+		name       string
+		verbs      metav1.Verbs
+		violations int
+	}{
+		{name: "partial restriction", verbs: slices.Repeat([]string{"get"}, 1000), violations: 3},
+		{name: "invalid final verb excludes resource", verbs: append(slices.Repeat([]string{"get"}, 1000), "get,list"), violations: 1},
+		{name: "wildcard excludes resource", verbs: append(slices.Repeat([]string{"get"}, 1000), "*"), violations: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionNamespacedRole,
+					TargetName: "test-role", TargetNamespace: "default",
+					RestrictedResources: []metav1.APIResource{{Name: "secrets", Verbs: tt.verbs}},
+				},
+			}
+			if violations := EvaluateRoleDefinition(policy, rrd); len(violations) != tt.violations {
+				t.Fatalf("expected %d violations, got %v", tt.violations, violations)
 			}
 		})
 	}

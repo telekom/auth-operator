@@ -508,7 +508,7 @@ func (r *RoleDefinitionReconciler) filterAPIResourcesForRoleDefinition(
 	logger.V(3).Info("filtering API resources for RoleDefinition",
 		"roleDefinition", roleDefinition.Name, "apiGroupCount", len(apiResources))
 	resourcesByAPIGroupAndName := make(map[string]*apiResourceAccess)
-	restrictions := compileResourceRestrictions(roleDefinition.Spec.RestrictedResources)
+	restrictions := policy.CompileResourceRestrictions(roleDefinition.Spec.RestrictedResources)
 
 	// Filter API Resources based on RoleDefinition spec.
 	//
@@ -558,7 +558,7 @@ func restrictedVerbsForGroupVersion(roleDefinition *authorizationv1alpha1.RoleDe
 
 func allowedVerbsForAPIResource(
 	roleDefinition *authorizationv1alpha1.RoleDefinition,
-	restrictions []compiledResourceRestriction,
+	restrictions []policy.CompiledResourceRestriction,
 	apiGroup string,
 	resource metav1.APIResource,
 	apiGroupRestrictedVerbs []string,

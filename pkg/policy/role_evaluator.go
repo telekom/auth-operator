@@ -67,6 +67,10 @@ func EvaluateRoleDefinitionWithLabels(
 // evaluateRoleLimits checks role-related constraints.
 func evaluateRoleLimits(limits *authorizationv1alpha1.RoleLimits, rrd *authorizationv1alpha1.RestrictedRoleDefinition) []Violation {
 	violations := []Violation{}
+	var restrictions []CompiledResourceRestriction
+	if len(limits.ForbiddenResources) > 0 || len(limits.ForbiddenResourceVerbs) > 0 {
+		restrictions = CompileResourceRestrictions(rrd.Spec.RestrictedResources)
+	}
 
 	// Check ClusterRole permission.
 	if !limits.AllowClusterRoles && rrd.Spec.TargetRole == authorizationv1alpha1.DefinitionClusterRole {
@@ -101,7 +105,7 @@ func evaluateRoleLimits(limits *authorizationv1alpha1.RoleLimits, rrd *authoriza
 
 	// Check that all forbidden resources are excluded via RestrictedResources.
 	for _, res := range limits.ForbiddenResources {
-		if !isResourceFullyRestricted(rrd, res) {
+		if !isResourceFullyRestricted(restrictions, res) {
 			violations = append(violations, Violation{
 				Field:   "spec.restrictedResources",
 				Message: fmt.Sprintf("forbidden resource %q must be listed in restrictedResources", res),
@@ -120,7 +124,7 @@ func evaluateRoleLimits(limits *authorizationv1alpha1.RoleLimits, rrd *authoriza
 		for _, verb := range rule.Verbs {
 			if !ContainsStringOrWildcard(rrd.Spec.RestrictedVerbs, verb) &&
 				!isAPIGroupVerbRestricted(rrd, rule.APIGroup, verb) &&
-				!isResourceVerbRestrictedForGroup(rrd, rule.Resource, rule.APIGroup, verb) {
+				!isResourceVerbRestrictedForGroup(restrictions, rule.Resource, rule.APIGroup, verb) {
 				uncovered = append(uncovered, verb)
 			}
 		}
@@ -160,10 +164,10 @@ func isAPIGroupFullyRestricted(rrd *authorizationv1alpha1.RestrictedRoleDefiniti
 // restricted from all API groups and verbs. If a specific group is set, the resource
 // would only be excluded from that group at runtime, allowing it through from
 // other groups.
-func isResourceFullyRestricted(rrd *authorizationv1alpha1.RestrictedRoleDefinition, res string) bool {
-	for _, rr := range rrd.Spec.RestrictedResources {
+func isResourceFullyRestricted(restrictions []CompiledResourceRestriction, res string) bool {
+	for _, rr := range restrictions {
 		if MatchesResourceName(rr.Name, res) && APIGroupRestrictionCovers(rr.Group, "*") &&
-			(IsConnectSubresource(res) || ResourceRestrictionCoversVerb(rr.Verbs, "*")) {
+			(IsConnectSubresource(res) || rr.CoversVerb("*")) {
 			return true
 		}
 	}
@@ -172,10 +176,10 @@ func isResourceFullyRestricted(rrd *authorizationv1alpha1.RestrictedRoleDefiniti
 
 // isResourceVerbRestrictedForGroup checks whether a resource restriction covers
 // the forbidden verb and API group, including full-resource exclusions.
-func isResourceVerbRestrictedForGroup(rrd *authorizationv1alpha1.RestrictedRoleDefinition, resource, apiGroup, verb string) bool {
-	for _, rr := range rrd.Spec.RestrictedResources {
+func isResourceVerbRestrictedForGroup(restrictions []CompiledResourceRestriction, resource, apiGroup, verb string) bool {
+	for _, rr := range restrictions {
 		if MatchesResourceName(rr.Name, resource) && APIGroupRestrictionCovers(rr.Group, apiGroup) &&
-			(IsConnectSubresource(resource) || ResourceRestrictionCoversVerb(rr.Verbs, verb)) {
+			(IsConnectSubresource(resource) || rr.CoversVerb(verb)) {
 			return true
 		}
 	}
