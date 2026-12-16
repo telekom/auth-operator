@@ -288,18 +288,37 @@ func (v *RoleDefinitionValidator) ValidateDelete(ctx context.Context, obj *autho
 }
 
 func validateResourceRestrictionVerbs(kind, name string, resources []metav1.APIResource, previousResources ...[]metav1.APIResource) error {
+	const maxReportedErrors = 20
+	type restrictionVerb struct {
+		name, group, verb string
+	}
+	var previousVerbs map[restrictionVerb]struct{}
 	var errs field.ErrorList
 	for i, resource := range resources {
 		for j, verb := range resource.Verbs {
-			if !policy.ValidResourceRestrictionVerb(verb) {
-				if len(previousResources) > 0 && slices.ContainsFunc(previousResources[0], func(previous metav1.APIResource) bool {
-					return previous.Name == resource.Name && previous.Group == resource.Group && slices.Contains(previous.Verbs, verb)
-				}) {
-					continue
+			if policy.ValidResourceRestrictionVerb(verb) {
+				continue
+			}
+			if len(previousResources) > 0 && previousVerbs == nil {
+				previousVerbs = make(map[restrictionVerb]struct{})
+				for _, previous := range previousResources[0] {
+					for _, previousVerb := range previous.Verbs {
+						previousVerbs[restrictionVerb{previous.Name, previous.Group, previousVerb}] = struct{}{}
+					}
 				}
-				errs = append(errs, field.Invalid(
-					field.NewPath("spec", "restrictedResources").Index(i).Child("verbs").Index(j),
-					verb, "must be at most 63 characters and match the restrictedVerbs grammar: lowercase letters, '*', or a supported constrained impersonation verb"))
+			}
+			if _, exists := previousVerbs[restrictionVerb{resource.Name, resource.Group, verb}]; exists {
+				continue
+			}
+			detail := "must be at most 63 characters and match the restrictedVerbs grammar: lowercase letters, '*', or a supported constrained impersonation verb"
+			if len(errs) == maxReportedErrors-1 {
+				detail += "; additional invalid verbs may not be reported"
+			}
+			errs = append(errs, field.Invalid(
+				field.NewPath("spec", "restrictedResources").Index(i).Child("verbs").Index(j),
+				verb, detail))
+			if len(errs) == maxReportedErrors {
+				return apierrors.NewInvalid(schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: kind}, name, errs)
 			}
 		}
 	}

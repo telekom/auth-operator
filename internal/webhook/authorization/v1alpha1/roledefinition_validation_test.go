@@ -6,11 +6,14 @@ package v1alpha1
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	. "github.com/onsi/gomega"
 	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -126,6 +129,72 @@ func TestResourceRestrictionAdmission(t *testing.T) {
 		NewWithT(t).Expect(warnings).To(HaveLen(1))
 		NewWithT(t).Expect(warnings[0]).To(ContainSubstring("entire matching resource to be excluded"))
 	})
+}
+
+func TestResourceRestrictionLegacyUpdateMatching(t *testing.T) {
+	scheme := runtime.NewScheme()
+	NewWithT(t).Expect(authorizationv1alpha1.AddToScheme(scheme)).To(Succeed())
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(&authorizationv1alpha1.RBACPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: "restriction-policy"},
+	}).Build()
+	previous := []metav1.APIResource{
+		{Name: "secrets", Group: "", Verbs: metav1.Verbs{"Get"}},
+		{Name: "secrets", Group: "", Verbs: metav1.Verbs{"LIST"}},
+		{Name: "secrets", Group: "apps", Verbs: metav1.Verbs{"Watch"}},
+	}
+	for _, tt := range []struct {
+		name        string
+		restriction metav1.APIResource
+		wantErr     bool
+	}{
+		{name: "duplicates and reordered old entries", restriction: metav1.APIResource{Name: "secrets", Verbs: metav1.Verbs{"LIST", "Get", "Get"}}},
+		{name: "matching group", restriction: metav1.APIResource{Name: "secrets", Group: "apps", Verbs: metav1.Verbs{"Watch"}}},
+		{name: "different resource", restriction: metav1.APIResource{Name: "configmaps", Verbs: metav1.Verbs{"Get"}}, wantErr: true},
+		{name: "different group", restriction: metav1.APIResource{Name: "secrets", Group: "apps", Verbs: metav1.Verbs{"Get"}}, wantErr: true},
+		{name: "different invalid verb", restriction: metav1.APIResource{Name: "secrets", Verbs: metav1.Verbs{"GET"}}, wantErr: true},
+		{name: "many new invalid verbs", restriction: metav1.APIResource{Name: "secrets", Verbs: slices.Repeat([]string{"GET"}, 1000)}, wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rd := &authorizationv1alpha1.RoleDefinition{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-restriction"},
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{TargetRole: authorizationv1alpha1.DefinitionClusterRole,
+					TargetName: "test-restriction", RestrictedResources: previous},
+			}
+			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-restricted-restriction"},
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{TargetRole: authorizationv1alpha1.DefinitionClusterRole,
+					TargetName: "test-restricted-restriction", PolicyRef: authorizationv1alpha1.RBACPolicyReference{Name: "restriction-policy"},
+					RestrictedResources: previous},
+			}
+			nextRD := rd.DeepCopy()
+			nextRD.Spec.RestrictedResources = []metav1.APIResource{tt.restriction}
+			nextRRD := rrd.DeepCopy()
+			nextRRD.Spec.RestrictedResources = []metav1.APIResource{tt.restriction}
+			checks := []func() (admission.Warnings, error){
+				func() (admission.Warnings, error) {
+					return (&RoleDefinitionValidator{Client: c}).ValidateUpdate(context.Background(), rd, nextRD)
+				},
+				func() (admission.Warnings, error) {
+					return (&RestrictedRoleDefinitionValidator{Client: c}).ValidateUpdate(context.Background(), rrd, nextRRD)
+				},
+			}
+			for _, check := range checks {
+				warnings, err := check()
+				if tt.wantErr {
+					NewWithT(t).Expect(err).To(MatchError(ContainSubstring("spec.restrictedResources[0].verbs[0]")))
+					if tt.name == "many new invalid verbs" {
+						NewWithT(t).Expect(err).To(MatchError(ContainSubstring("additional invalid verbs may not be reported")))
+						var status *apierrors.StatusError
+						NewWithT(t).Expect(errors.As(err, &status)).To(BeTrue())
+						NewWithT(t).Expect(status.ErrStatus.Details.Causes).To(HaveLen(20))
+					}
+				} else {
+					NewWithT(t).Expect(err).NotTo(HaveOccurred())
+					NewWithT(t).Expect(strings.Join(warnings, "\n")).To(ContainSubstring("entire matching resource to be excluded"))
+				}
+			}
+		})
+	}
 }
 
 func safeAggregateFromSelectorLabels() map[string]string {
