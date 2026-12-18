@@ -86,8 +86,7 @@ var _ = Describe("Leader Election and HA E2E", Ordered, Label("ha", "leader-elec
 	Context("Multiple Controller Replicas with Leader Election", func() {
 		It("should deploy with multiple controller replicas", func() {
 			By("Installing Helm chart with 3 controller replicas and leader election enabled")
-			imageRepo := strings.Split(projectImage, ":")[0]
-			imageTag := getImageTag()
+			imageRepo, imageTag := getImageRepo(), getImageTag()
 
 			cmd := utils.CommandContext(context.Background(), "helm", "install", haHelmRelease, helmChartPath, // #nosec G204
 				"-n", haNamespace,

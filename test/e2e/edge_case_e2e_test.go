@@ -62,11 +62,7 @@ var _ = Describe("Edge Case - Deletion and Shared Resources", Ordered, Label("co
 		Expect(err).NotTo(HaveOccurred(), "Failed to load image into kind cluster")
 
 		By("Installing auth-operator via Helm for edge-case tests")
-		imageRepo := strings.Split(projectImage, ":")[0]
-		imageTag := strings.Split(projectImage, ":")[1]
-		if imageTag == "" {
-			imageTag = defaultImageTag
-		}
+		imageRepo, imageTag := getImageRepo(), getImageTag()
 
 		cmd := utils.CommandContext(context.Background(), "helm", "upgrade", "--install", edgeCaseRelease, helmChartPath,
 			"-n", edgeCaseOperatorNS,

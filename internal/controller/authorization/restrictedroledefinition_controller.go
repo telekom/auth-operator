@@ -509,6 +509,7 @@ func (r *RestrictedRoleDefinitionReconciler) rrdDiscoverAndFilter(
 	}
 
 	rulesByKey := make(map[string]*rbacv1.PolicyRule)
+	restrictions := policy.CompileResourceRestrictions(rrd.Spec.RestrictedResources)
 	for gv, resources := range apiResources {
 		groupVersion, err := schema.ParseGroupVersion(gv)
 		if err != nil {
@@ -524,7 +525,7 @@ func (r *RestrictedRoleDefinitionReconciler) rrdDiscoverAndFilter(
 		}
 
 		for _, res := range resources {
-			rrdFilterResource(rrd, groupVersion, res, apiGroupRestrictedVerbs, rulesByKey)
+			rrdFilterResource(rrd, restrictions, groupVersion, res, apiGroupRestrictedVerbs, rulesByKey)
 		}
 	}
 
@@ -560,30 +561,22 @@ func (r *RestrictedRoleDefinitionReconciler) rrdDiscoverAndFilter(
 // and adds matching verbs to the rulesByKey map.
 func rrdFilterResource(
 	rrd *authorizationv1alpha1.RestrictedRoleDefinition,
+	restrictions []policy.CompiledResourceRestriction,
 	groupVersion schema.GroupVersion,
 	res metav1.APIResource,
 	apiGroupRestrictedVerbs []string,
 	rulesByKey map[string]*rbacv1.PolicyRule,
 ) {
-	// Check restricted resources.
-	// An empty Group in the restriction matches all API groups.
-	resourceIsRestricted := slices.ContainsFunc(rrd.Spec.RestrictedResources, func(rule metav1.APIResource) bool {
-		return restrictedAPIResourceMatches(res.Name, groupVersion.Group, rule, true)
-	})
-	if resourceIsRestricted {
-		return
-	}
-
 	// Filter by namespace scope.
 	if res.Namespaced != rrd.Spec.ScopeNamespaced {
 		return
 	}
 
-	// Filter verbs: remove globally restricted verbs AND per-API-group restricted verbs.
+	// Combine global, API group and resource-level restrictions.
 	verbs := make([]string, 0, len(res.Verbs))
 	for _, verb := range res.Verbs {
-		if !policy.ContainsStringOrWildcard(rrd.Spec.RestrictedVerbs, verb) &&
-			!policy.ContainsStringOrWildcard(apiGroupRestrictedVerbs, verb) {
+		if !isAPIResourceVerbRestricted(restrictions, rrd.Spec.RestrictedVerbs,
+			apiGroupRestrictedVerbs, groupVersion.Group, res.Name, verb, true) {
 			verbs = append(verbs, verb)
 		}
 	}
@@ -606,12 +599,18 @@ func rrdFilterResource(
 	}
 }
 
-func restrictedAPIResourceMatches(resourceName, apiGroup string, rule metav1.APIResource, emptyGroupMatchesAll bool) bool {
-	groupMatches := policy.MatchesAPIGroup(rule.Group, apiGroup) || (emptyGroupMatchesAll && rule.Group == "")
-	if !groupMatches {
-		return false
+func isAPIResourceVerbRestricted(restrictions []policy.CompiledResourceRestriction, globalVerbs, groupVerbs []string, apiGroup, resourceName, verb string, emptyGroupMatchesAll bool) bool {
+	if policy.ContainsStringOrWildcard(globalVerbs, verb) || policy.ContainsStringOrWildcard(groupVerbs, verb) ||
+		(verb == rbacv1.VerbAll && (len(globalVerbs) > 0 || len(groupVerbs) > 0)) {
+		return true
 	}
-	return policy.MatchesResourceName(rule.Name, resourceName)
+
+	connect := policy.IsConnectSubresource(resourceName)
+	return slices.ContainsFunc(restrictions, func(rule policy.CompiledResourceRestriction) bool {
+		groupMatches := policy.MatchesAPIGroup(rule.Group, apiGroup) || (emptyGroupMatchesAll && rule.Group == "")
+		return groupMatches && policy.MatchesResourceName(rule.Name, resourceName) &&
+			(verb == rbacv1.VerbAll || connect || rule.CoversVerb(verb))
+	})
 }
 
 // rrdCheckAPIRestriction checks whether a given group/version matches any entry

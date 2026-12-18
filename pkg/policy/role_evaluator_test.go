@@ -6,6 +6,8 @@ package policy
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -318,6 +320,67 @@ func TestEvaluateRoleDefinition_ForbiddenResources(t *testing.T) {
 	}
 }
 
+func TestEvaluateRoleDefinition_LegacyInvalidVerbs(t *testing.T) {
+	policy := &authorizationv1alpha1.RBACPolicy{
+		Spec: authorizationv1alpha1.RBACPolicySpec{
+			RoleLimits: &authorizationv1alpha1.RoleLimits{
+				ForbiddenResources: []string{"secrets"},
+				ForbiddenResourceVerbs: []authorizationv1alpha1.ResourceVerbRule{
+					{Resource: "secrets", APIGroup: "", Verbs: []string{"get", "watch"}},
+				},
+			},
+		},
+	}
+	for _, verbs := range []metav1.Verbs{{"GET", "list"}, {""}, {"get\u00a0"}, {"get\v"}, {"get,list"}, {"get\u200b"}} {
+		t.Run(fmt.Sprint(verbs), func(t *testing.T) {
+			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionNamespacedRole,
+					TargetName: "test-role", TargetNamespace: "default",
+					RestrictedResources: []metav1.APIResource{{Name: "secrets", Verbs: verbs}},
+				},
+			}
+			if violations := EvaluateRoleDefinition(policyWithDefaultRoleLimits(policy), rrd); len(violations) != 0 {
+				t.Fatalf("expected legacy invalid verbs to fully restrict secrets, got %v", violations)
+			}
+		})
+	}
+}
+
+func TestEvaluateRoleDefinition_RepeatedRestrictionVerbs(t *testing.T) {
+	policy := policyWithDefaultRoleLimits(&authorizationv1alpha1.RBACPolicy{
+		Spec: authorizationv1alpha1.RBACPolicySpec{RoleLimits: &authorizationv1alpha1.RoleLimits{
+			ForbiddenResources: []string{"secrets"},
+			ForbiddenResourceVerbs: []authorizationv1alpha1.ResourceVerbRule{
+				{Resource: "secrets", Verbs: []string{"get", "watch"}},
+				{Resource: "configmaps", Verbs: []string{"get", "watch"}},
+			},
+		}},
+	})
+	for _, tt := range []struct {
+		name       string
+		verbs      metav1.Verbs
+		violations int
+	}{
+		{name: "partial restriction", verbs: slices.Repeat([]string{"get"}, 1000), violations: 3},
+		{name: "invalid final verb excludes resource", verbs: append(slices.Repeat([]string{"get"}, 1000), "get,list"), violations: 1},
+		{name: "wildcard excludes resource", verbs: append(slices.Repeat([]string{"get"}, 1000), "*"), violations: 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionNamespacedRole,
+					TargetName: "test-role", TargetNamespace: "default",
+					RestrictedResources: []metav1.APIResource{{Name: "secrets", Verbs: tt.verbs}},
+				},
+			}
+			if violations := EvaluateRoleDefinition(policy, rrd); len(violations) != tt.violations {
+				t.Fatalf("expected %d violations, got %v", tt.violations, violations)
+			}
+		})
+	}
+}
+
 func TestEvaluateRoleDefinition_ForbiddenResources_SubresourceAndWildcard(t *testing.T) {
 	t.Run("parent restricted resource covers forbidden subresource", func(t *testing.T) {
 		policy := &authorizationv1alpha1.RBACPolicy{
@@ -341,6 +404,56 @@ func TestEvaluateRoleDefinition_ForbiddenResources_SubresourceAndWildcard(t *tes
 		violations := EvaluateRoleDefinition(policyWithDefaultRoleLimits(policy), rrd)
 		if len(violations) != 0 {
 			t.Fatalf("expected parent restricted resource to satisfy forbidden subresource, got %v", violations)
+		}
+	})
+
+	t.Run("parent restriction covers forbidden connect subresource regardless of verbs", func(t *testing.T) {
+		policy := &authorizationv1alpha1.RBACPolicy{
+			Spec: authorizationv1alpha1.RBACPolicySpec{
+				RoleLimits: &authorizationv1alpha1.RoleLimits{
+					ForbiddenResources: []string{"nodes/proxy"},
+				},
+			},
+		}
+		rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
+			Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+				TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
+				TargetName:      "test-role",
+				TargetNamespace: "default",
+				RestrictedResources: []metav1.APIResource{
+					{Name: "nodes", Verbs: metav1.Verbs{"update"}},
+				},
+			},
+		}
+
+		violations := EvaluateRoleDefinition(policyWithDefaultRoleLimits(policy), rrd)
+		if len(violations) != 0 {
+			t.Fatalf("expected parent restriction to cover connect subresource, got %v", violations)
+		}
+	})
+
+	t.Run("connect subresource restriction covers full-resource prohibition regardless of verbs", func(t *testing.T) {
+		policy := &authorizationv1alpha1.RBACPolicy{
+			Spec: authorizationv1alpha1.RBACPolicySpec{
+				RoleLimits: &authorizationv1alpha1.RoleLimits{
+					ForbiddenResources: []string{"nodes/proxy"},
+				},
+			},
+		}
+		rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
+			Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+				TargetRole:      authorizationv1alpha1.DefinitionNamespacedRole,
+				TargetName:      "test-role",
+				TargetNamespace: "default",
+				RestrictedResources: []metav1.APIResource{
+					{Name: "nodes/proxy", Verbs: metav1.Verbs{"get"}},
+				},
+			},
+		}
+
+		violations := EvaluateRoleDefinition(policyWithDefaultRoleLimits(policy), rrd)
+		if len(violations) != 0 {
+			t.Fatalf("expected connect subresource restriction to cover full-resource prohibition, got %v", violations)
 		}
 	})
 
@@ -418,6 +531,90 @@ func TestEvaluateRoleDefinition_ForbiddenResources_SubresourceAndWildcard(t *tes
 			t.Fatalf("expected violation when only one resource is restricted, got %d: %v", len(violations), violations)
 		}
 	})
+}
+
+func TestEvaluateRoleDefinition_ResourceVerbRestrictions(t *testing.T) {
+	for _, tt := range []struct {
+		name                string
+		restrictions        []metav1.APIResource
+		forbidWholeResource bool
+		wantViolations      int
+	}{
+		{
+			name:                "partial restriction cannot satisfy forbidden resource",
+			restrictions:        []metav1.APIResource{{Name: "nodes", Verbs: metav1.Verbs{"update"}}},
+			forbidWholeResource: true,
+			wantViolations:      1,
+		},
+		{
+			name:                "wildcard verbs satisfy forbidden resource",
+			restrictions:        []metav1.APIResource{{Name: "nodes", Verbs: metav1.Verbs{"*"}}},
+			forbidWholeResource: true,
+		},
+		{
+			name:                "explicit current verbs cannot satisfy future-proof forbidden resource",
+			restrictions:        []metav1.APIResource{{Name: "nodes", Verbs: metav1.Verbs{"get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"}}},
+			forbidWholeResource: true,
+			wantViolations:      1,
+		},
+		{
+			name:                "legacy all verbs satisfy forbidden resource",
+			restrictions:        []metav1.APIResource{{Name: "nodes", Verbs: metav1.Verbs{"all"}}},
+			forbidWholeResource: true,
+		},
+		{
+			name:         "legacy all verbs satisfy forbidden resource verbs",
+			restrictions: []metav1.APIResource{{Name: "nodes", Verbs: metav1.Verbs{"all"}}},
+		},
+		{
+			name:           "partial restriction cannot cover other forbidden verbs",
+			restrictions:   []metav1.APIResource{{Name: "nodes", Verbs: metav1.Verbs{"update"}}},
+			wantViolations: 1,
+		},
+		{
+			name: "overlapping restrictions cover forbidden verbs",
+			restrictions: []metav1.APIResource{
+				{Name: "*", Group: "*", Verbs: metav1.Verbs{"update"}},
+				{Name: "nodes", Verbs: metav1.Verbs{"delete"}},
+			},
+		},
+		{
+			name:           "wrong group does not cover forbidden verbs",
+			restrictions:   []metav1.APIResource{{Name: "nodes", Group: "example.com", Verbs: metav1.Verbs{"*"}}},
+			wantViolations: 1,
+		},
+		{
+			name:           "subresource restriction does not cover parent",
+			restrictions:   []metav1.APIResource{{Name: "nodes/proxy", Verbs: metav1.Verbs{"*"}}},
+			wantViolations: 1,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			limits := &authorizationv1alpha1.RoleLimits{}
+			if tt.forbidWholeResource {
+				limits.ForbiddenResources = []string{"nodes"}
+			} else {
+				limits.ForbiddenResourceVerbs = []authorizationv1alpha1.ResourceVerbRule{
+					{Resource: "nodes", Verbs: []string{"update", "delete"}},
+				}
+			}
+			policy := &authorizationv1alpha1.RBACPolicy{
+				Spec: authorizationv1alpha1.RBACPolicySpec{RoleLimits: limits},
+			}
+			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					TargetRole:          authorizationv1alpha1.DefinitionNamespacedRole,
+					TargetName:          "test-role",
+					TargetNamespace:     "default",
+					RestrictedResources: tt.restrictions,
+				},
+			}
+			violations := EvaluateRoleDefinition(policyWithDefaultRoleLimits(policy), rrd)
+			if len(violations) != tt.wantViolations {
+				t.Fatalf("expected %d violations, got %v", tt.wantViolations, violations)
+			}
+		})
+	}
 }
 
 func TestEvaluateRoleDefinition_ForbiddenResources_GroupBypass(t *testing.T) {
@@ -580,6 +777,16 @@ func TestEvaluateRoleDefinition_ForbiddenResourceVerbs(t *testing.T) {
 				{Resource: "pods/exec", APIGroup: "", Verbs: []string{"create"}},
 			},
 			restrictedRes:  []metav1.APIResource{{Name: "pods"}},
+			wantViolations: 0,
+		},
+		{
+			name: "parent resource covers forbidden connect subresource regardless of verbs",
+			rules: []authorizationv1alpha1.ResourceVerbRule{
+				{Resource: "nodes/proxy", APIGroup: "", Verbs: []string{"get"}},
+			},
+			restrictedRes: []metav1.APIResource{
+				{Name: "nodes", Verbs: metav1.Verbs{"update"}},
+			},
 			wantViolations: 0,
 		},
 		{
