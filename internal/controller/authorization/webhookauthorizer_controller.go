@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"time"
 
+	libraryssa "github.com/telekom/t-caas-go-library/pkg/ssa"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -25,6 +26,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
+	ac "github.com/telekom/auth-operator/api/authorization/v1alpha1/applyconfiguration/authorization/v1alpha1"
 	"github.com/telekom/auth-operator/api/authorization/v1alpha1/applyconfiguration/ssa"
 	webhookv1alpha1 "github.com/telekom/auth-operator/internal/webhook/authorization/v1alpha1"
 	"github.com/telekom/auth-operator/pkg/conditions"
@@ -101,7 +103,8 @@ func (r *WebhookAuthorizerReconciler) SetupWithManager(mgr ctrl.Manager, concurr
 // The reconciliation flow:
 //  1. Fetch the WebhookAuthorizer (return early if not found)
 //  2. Validate semantic spec constraints (stall on error)
-//  3. Mark as Reconciling and set status.observedGeneration
+//  3. Mark as Reconciling and set status.observedGeneration, unless already
+//     Ready for the current generation
 //  4. Validate NamespaceSelector can be parsed (stall on error)
 //  5. Set status.authorizerConfigured = true and mark Ready
 //  6. Apply status via SSA
@@ -179,19 +182,22 @@ func (r *WebhookAuthorizerReconciler) Reconcile(ctx context.Context, req ctrl.Re
 		return ctrl.Result{}, nil
 	}
 
-	// Step 3: Mark as Reconciling and persist via SSA so that users see
-	// progress even when subsequent steps fail transiently (e.g. API errors
-	// during namespace listing). Without this early apply, a transient error
-	// in Step 4 would return without updating the status.
-	conditions.MarkReconciling(wa, wa.Generation,
-		authorizationv1alpha1.ReconcilingReasonProgressing, authorizationv1alpha1.ReconcilingMessageProgressing)
-	wa.Status.ObservedGeneration = wa.Generation
-	if err := ssa.ApplyWebhookAuthorizerStatus(ctx, r.client, wa); err != nil {
-		logger.Error(err, "failed to apply Reconciling status via SSA",
-			"webhookAuthorizer", wa.Name)
-		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerWebhookAuthorizer, metrics.ResultError).Inc()
-		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerWebhookAuthorizer, metrics.ErrorTypeAPI).Inc()
-		return ctrl.Result{}, fmt.Errorf("apply reconciling status for %s: %w", wa.Name, err)
+	// Step 3: Unless this generation is already Ready, mark as Reconciling and
+	// persist via SSA so that users see progress even when subsequent steps fail
+	// transiently (e.g. API errors during namespace listing). The authorization
+	// webhook reads this status live and skips authorizers that are not Ready, so
+	// a periodic pass must not take a validated generation out of service.
+	if !wa.Status.AuthorizerConfigured || wa.Status.ObservedGeneration != wa.Generation || !conditions.IsReady(wa) {
+		conditions.MarkReconciling(wa, wa.Generation,
+			authorizationv1alpha1.ReconcilingReasonProgressing, authorizationv1alpha1.ReconcilingMessageProgressing)
+		wa.Status.ObservedGeneration = wa.Generation
+		if err := ssa.ApplyWebhookAuthorizerStatus(ctx, r.client, wa); err != nil {
+			logger.Error(err, "failed to apply Reconciling status via SSA",
+				"webhookAuthorizer", wa.Name)
+			metrics.ReconcileTotal.WithLabelValues(metrics.ControllerWebhookAuthorizer, metrics.ResultError).Inc()
+			metrics.ReconcileErrors.WithLabelValues(metrics.ControllerWebhookAuthorizer, metrics.ErrorTypeAPI).Inc()
+			return ctrl.Result{}, fmt.Errorf("apply reconciling status for %s: %w", wa.Name, err)
+		}
 	}
 
 	// Step 4: Validate NamespaceSelector against live namespaces for diagnostics.
@@ -227,8 +233,11 @@ func (r *WebhookAuthorizerReconciler) Reconcile(ctx context.Context, req ctrl.Re
 	conditions.MarkReady(wa, wa.Generation,
 		authorizationv1alpha1.ReadyReasonReconciled, authorizationv1alpha1.ReadyMessageReconciled)
 
-	// Step 6: Apply status via SSA
-	if err := ssa.ApplyWebhookAuthorizerStatus(ctx, r.client, wa); err != nil {
+	// Step 6: Apply status via SSA. Do not use the cache-aware skip here: a cache
+	// that still holds an older Ready status would drop this write and leave the
+	// authorizer out of service. An unchanged apply is a no-op on the API server.
+	if err := libraryssa.ApplyStatus(ctx, r.client,
+		ac.WebhookAuthorizer(wa.Name).WithStatus(ssa.WebhookAuthorizerStatusFrom(&wa.Status)), ssa.FieldOwner); err != nil {
 		logger.Error(err, "failed to apply status via SSA",
 			"webhookAuthorizer", wa.Name)
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerWebhookAuthorizer, metrics.ResultError).Inc()

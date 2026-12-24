@@ -106,6 +106,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `pkg/conditions` aliases them. Webhook paths, manifests and admission
   behavior are unchanged.
 
+### Fixed
+
+- A healthy, unchanged WebhookAuthorizer no longer stops matching for up to 60
+  seconds at a time. The periodic reconcile wrote `Ready=False` and could lose
+  the following `Ready=True` write to a stale cache; meanwhile the authorization
+  webhook skipped the authorizer, including its `deniedPrincipals` and
+  `impersonationVerbPolicy: Deny`. An authorizer that is Ready for its current
+  generation now stays Ready while it is re-validated.
+
 ### Security
 
 - **BREAKING:** RoleDefinition and RestrictedRoleDefinition now honor
