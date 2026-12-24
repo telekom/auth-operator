@@ -120,15 +120,49 @@ func TestResourceRestrictionAdmission(t *testing.T) {
 		for i := range resources {
 			resources[i] = metav1.APIResource{Name: "pods", Verbs: metav1.Verbs{"get"}}
 		}
-		NewWithT(t).Expect(resourceRestrictionWarnings(resources)).To(HaveLen(1))
+		NewWithT(t).Expect(resourceRestrictionWarnings(resources, false)).To(HaveLen(1))
 	})
 
 	t.Run("legacy invalid verbs warn about full exclusion, not partial reads", func(t *testing.T) {
 		resources := []metav1.APIResource{{Name: "secrets", Verbs: metav1.Verbs{"get", "LIST"}}}
-		warnings := resourceRestrictionWarnings(resources)
+		warnings := resourceRestrictionWarnings(resources, false)
 		NewWithT(t).Expect(warnings).To(HaveLen(1))
 		NewWithT(t).Expect(warnings[0]).To(ContainSubstring("entire matching resource to be excluded"))
 	})
+}
+
+func TestResourceRestrictionWarningsNameRemainingAccess(t *testing.T) {
+	const (
+		unknown      = "not Kubernetes verbs"
+		bindEscalate = "bind or escalate"
+	)
+	writes := metav1.Verbs{"create", "update", "patch", "delete", "deletecollection"}
+	for _, tt := range []struct {
+		name                 string
+		resource             metav1.APIResource
+		emptyGroupMatchesAll bool
+		want                 string
+	}{
+		{name: "unknown verb", resource: metav1.APIResource{Name: "secrets", Verbs: metav1.Verbs{"read"}}, want: unknown},
+		{name: "known special verbs", resource: metav1.APIResource{Name: "signers", Verbs: metav1.Verbs{"approve", "sign", "impersonate:user-info"}}},
+		{name: "clusterroles writes", resource: metav1.APIResource{Name: "clusterroles", Group: "rbac.authorization.k8s.io", Verbs: writes}, want: bindEscalate},
+		{name: "wildcard entry", resource: metav1.APIResource{Name: "*", Group: "*", Verbs: writes}, want: bindEscalate},
+		{name: "only bind restricted", resource: metav1.APIResource{Name: "roles", Group: "*", Verbs: metav1.Verbs{"bind"}}, want: bindEscalate},
+		{name: "bind and escalate restricted", resource: metav1.APIResource{Name: "roles", Group: "*", Verbs: metav1.Verbs{"bind", "escalate"}}},
+		{name: "full exclusion", resource: metav1.APIResource{Name: "roles", Group: "*", Verbs: metav1.Verbs{"*"}}},
+		{name: "empty group is core", resource: metav1.APIResource{Name: "*", Verbs: writes}},
+		{name: "empty group is every group", resource: metav1.APIResource{Name: "*", Verbs: writes}, emptyGroupMatchesAll: true, want: bindEscalate},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			excluded := metav1.APIResource{Name: "nodes", Verbs: metav1.Verbs{"*"}}
+			warnings := resourceRestrictionWarnings([]metav1.APIResource{tt.resource, excluded, tt.resource}, tt.emptyGroupMatchesAll)
+			if tt.want == "" {
+				NewWithT(t).Expect(warnings).To(BeEmpty())
+				return
+			}
+			NewWithT(t).Expect(warnings).To(ConsistOf(And(HavePrefix("spec.restrictedResources[0 2]:"), ContainSubstring(tt.want))))
+		})
+	}
 }
 
 func TestResourceRestrictionLegacyUpdateMatching(t *testing.T) {

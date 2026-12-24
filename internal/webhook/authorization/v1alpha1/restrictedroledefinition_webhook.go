@@ -77,7 +77,7 @@ func (v *RestrictedRoleDefinitionValidator) ValidateCreate(ctx context.Context, 
 	}
 
 	warnings := authorizationv1alpha1.ConstrainedImpersonationWarnings(obj.Spec.ConstrainedImpersonation, "spec.constrainedImpersonation")
-	return append(warnings, resourceRestrictionWarnings(obj.Spec.RestrictedResources)...), nil
+	return append(warnings, resourceRestrictionWarnings(obj.Spec.RestrictedResources, true)...), nil
 }
 
 // ValidateUpdate implements admission.Validator for RestrictedRoleDefinition.
@@ -95,7 +95,7 @@ func (v *RestrictedRoleDefinitionValidator) ValidateUpdate(ctx context.Context, 
 	}
 
 	if reflect.DeepEqual(oldObj.Spec, newObj.Spec) {
-		return resourceRestrictionWarnings(newObj.Spec.RestrictedResources), validateDefaultPolicyForMetadataUpdate(
+		return resourceRestrictionWarnings(newObj.Spec.RestrictedResources, true), validateDefaultPolicyForMetadataUpdate(
 			ctx,
 			v.defaultPolicyReader(),
 			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedRoleDefinitionKind},
@@ -133,7 +133,7 @@ func (v *RestrictedRoleDefinitionValidator) ValidateUpdate(ctx context.Context, 
 	}
 
 	if equality.Semantic.DeepEqual(oldObj.Spec, newObj.Spec) {
-		return resourceRestrictionWarnings(newObj.Spec.RestrictedResources), validateDefaultPolicyForMetadataUpdate(
+		return resourceRestrictionWarnings(newObj.Spec.RestrictedResources, true), validateDefaultPolicyForMetadataUpdate(
 			ctx,
 			v.defaultPolicyReader(),
 			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedRoleDefinitionKind},
@@ -167,7 +167,7 @@ func (v *RestrictedRoleDefinitionValidator) ValidateUpdate(ctx context.Context, 
 	}
 
 	warnings := authorizationv1alpha1.ConstrainedImpersonationWarnings(newObj.Spec.ConstrainedImpersonation, "spec.constrainedImpersonation")
-	return append(warnings, resourceRestrictionWarnings(newObj.Spec.RestrictedResources)...), nil
+	return append(warnings, resourceRestrictionWarnings(newObj.Spec.RestrictedResources, true)...), nil
 }
 
 // ValidateDelete implements admission.Validator for RestrictedRoleDefinition.

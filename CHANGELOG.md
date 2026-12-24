@@ -145,7 +145,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Use `["*"]` where full exclusion is intended, or review limits and permissions
   with the policy owner. Admission validates resource
   restriction verbs against the `restrictedVerbs` grammar and 63-character limit,
-  and warns about partial read restrictions. Existing entries containing invalid verbs
+  and warns about partial read restrictions, about entries that may leave `bind` or
+  `escalate`, and about verbs that Kubernetes does not use. A list such as `[read]`
+  no longer excludes anything. Existing entries containing invalid verbs
   exclude the entire matching resource and generate a warning on update. A
   discovered `"*"` verb is omitted when any matching verb restriction applies.
 

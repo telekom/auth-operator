@@ -1764,6 +1764,8 @@ the kubelet API. On older Kubernetes versions or with
 `pods/attach` or `pods/portforward` can also establish a connection despite a
 restriction on `create`. Matching resource restrictions fully exclude these
 subresources; global verb restrictions alone do not trigger this behavior.
+Similar subresources with other names, such as `virtualmachineinstances/console` of
+KubeVirt, are not covered; exclude them with their own entry and `verbs: ["*"]`.
 Connect access from other RBAC grants remains possible. To retain access to a
 connect subresource, remove matching resource restrictions and use other
 restrictions or separate roles as appropriate.
@@ -1795,7 +1797,10 @@ permissions with the policy owner before changing either.
 Admission accepts resource restriction verbs of up to 63 characters using the
 same grammar as `restrictedVerbs`: lowercase ASCII letters, `"*"`, or supported
 constrained-impersonation verb forms. The legacy `"all"` value is also accepted.
-Admission rejects other values and warns about partial read restrictions. Legacy entries
+Admission rejects other values and warns about partial read restrictions, about
+entries that may leave `bind` or `escalate` on `roles` or `clusterroles`, and about
+verbs that Kubernetes does not use. Such a verb, for example `read`, removes nothing
+unless the API defines it; earlier releases excluded the entire resource. Legacy entries
 containing invalid verbs exclude the entire matching resource until corrected;
 updates that retain them emit a warning. Warnings are conservative and do not
 replace checking the generated role and all additive RBAC grants. Existing

@@ -156,11 +156,6 @@ func (r CompiledResourceRestriction) CoversVerb(verb string) bool {
 	return r.all || matches
 }
 
-// ResourceRestrictionCoversVerb treats legacy invalid verbs and "all" as full exclusions.
-func ResourceRestrictionCoversVerb(verbs []string, verb string) bool {
-	return CompileResourceRestrictions([]metav1.APIResource{{Verbs: verbs}})[0].CoversVerb(verb)
-}
-
 // MatchesAPIGroup checks whether a configured API group pattern matches an API group.
 func MatchesAPIGroup(pattern, apiGroup string) bool {
 	return MatchesWildcard(pattern, apiGroup)

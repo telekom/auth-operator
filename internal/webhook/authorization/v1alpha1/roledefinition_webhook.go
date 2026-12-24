@@ -113,7 +113,7 @@ func (v *RoleDefinitionValidator) ValidateCreate(ctx context.Context, obj *autho
 	}
 
 	warnings := authorizationv1alpha1.ConstrainedImpersonationWarnings(obj.Spec.ConstrainedImpersonation, "spec.constrainedImpersonation")
-	warnings = append(warnings, resourceRestrictionWarnings(obj.Spec.RestrictedResources)...)
+	warnings = append(warnings, resourceRestrictionWarnings(obj.Spec.RestrictedResources, false)...)
 
 	existingRD, err := v.findRoleDefinitionTargetConflict(ctx, obj)
 	if err != nil {
@@ -191,7 +191,7 @@ func (v *RoleDefinitionValidator) ValidateUpdate(ctx context.Context, oldObj, ne
 	}
 
 	warnings := authorizationv1alpha1.ConstrainedImpersonationWarnings(newObj.Spec.ConstrainedImpersonation, "spec.constrainedImpersonation")
-	warnings = append(warnings, resourceRestrictionWarnings(newObj.Spec.RestrictedResources)...)
+	warnings = append(warnings, resourceRestrictionWarnings(newObj.Spec.RestrictedResources, false)...)
 
 	existingRD, err := v.findRoleDefinitionTargetConflict(ctx, newObj)
 	if err != nil {
@@ -328,37 +328,65 @@ func validateResourceRestrictionVerbs(kind, name string, resources []metav1.APIR
 	return nil
 }
 
-func resourceRestrictionWarnings(resources []metav1.APIResource) admission.Warnings {
-	var warnings admission.Warnings
-	var warnedRead bool
-	for i, resource := range resources {
-		var invalidVerbs []string
-		for _, verb := range resource.Verbs {
-			if !policy.ValidResourceRestrictionVerb(verb) {
-				invalidVerbs = append(invalidVerbs, verb)
-			}
-		}
-		if len(invalidVerbs) > 0 {
-			warnings = append(warnings, fmt.Sprintf(
-				"spec.restrictedResources[%d].verbs: legacy invalid verbs %q cause the entire matching resource to be excluded; replace them with valid restrictedVerbs values", i, invalidVerbs))
-			continue
-		}
+// knownVerbs are the lowercase verbs that Kubernetes itself uses.
+var knownVerbs = []string{
+	"get", "list", "watch", "create", "update", "patch", "delete", "deletecollection",
+	"approve", "attest", "bind", "escalate", "impersonate", "sign", "use",
+}
 
-		if len(resource.Verbs) == 0 || slices.Contains(resource.Verbs, "*") || slices.Contains(resource.Verbs, "all") {
-			continue
-		}
-		readCount := 0
-		for _, verb := range []string{"get", "list", "watch"} {
-			if slices.Contains(resource.Verbs, verb) {
-				readCount++
-			}
-		}
-		if readCount > 0 && readCount < 3 && !warnedRead {
-			warnings = append(warnings, fmt.Sprintf(
-				"spec.restrictedResources[%d]: partial get/list/watch restriction may still expose object contents through remaining read verbs; use verbs: [\"*\"] for full exclusion", i))
-			warnedRead = true
+func isUnknownVerb(verb string) bool {
+	return !strings.Contains(verb, ":") && !slices.Contains(knownVerbs, verb)
+}
+
+func countVerbs(verbs metav1.Verbs, wanted ...string) int {
+	count := 0
+	for _, verb := range wanted {
+		if slices.Contains(verbs, verb) {
+			count++
 		}
 	}
+	return count
+}
+
+// matchesRoles reports whether the restriction applies to roles or clusterroles.
+func matchesRoles(resource metav1.APIResource, emptyGroupMatchesAll bool) bool {
+	return (policy.MatchesAPIGroup(resource.Group, rbacv1.GroupName) || (emptyGroupMatchesAll && resource.Group == "")) &&
+		(policy.MatchesResourceName(resource.Name, "roles") || policy.MatchesResourceName(resource.Name, "clusterroles"))
+}
+
+// resourceRestrictionWarnings returns at most one warning per problem, each
+// naming the indexes of all affected entries.
+func resourceRestrictionWarnings(resources []metav1.APIResource, emptyGroupMatchesAll bool) admission.Warnings {
+	var invalid, unknown, partialRead, bindEscalate []int
+	for i, resource := range resources {
+		if slices.ContainsFunc(resource.Verbs, func(verb string) bool { return !policy.ValidResourceRestrictionVerb(verb) }) {
+			invalid = append(invalid, i)
+			continue
+		}
+		if len(resource.Verbs) == 0 || countVerbs(resource.Verbs, "*", "all") > 0 {
+			continue
+		}
+		if slices.ContainsFunc(resource.Verbs, isUnknownVerb) {
+			unknown = append(unknown, i)
+		}
+		if reads := countVerbs(resource.Verbs, "get", "list", "watch"); reads > 0 && reads < 3 {
+			partialRead = append(partialRead, i)
+		}
+		if countVerbs(resource.Verbs, "bind", "escalate") < 2 && matchesRoles(resource, emptyGroupMatchesAll) {
+			bindEscalate = append(bindEscalate, i)
+		}
+	}
+
+	var warnings admission.Warnings
+	warn := func(indexes []int, message string) {
+		if len(indexes) > 0 {
+			warnings = append(warnings, fmt.Sprintf("spec.restrictedResources%v: %s", indexes, message))
+		}
+	}
+	warn(invalid, "legacy invalid verbs cause the entire matching resource to be excluded; replace them with valid restrictedVerbs values")
+	warn(unknown, `verbs that are not Kubernetes verbs remove nothing unless the API defines them; use verbs: ["*"] for full exclusion`)
+	warn(partialRead, `partial get/list/watch restriction may still expose object contents through remaining read verbs; use verbs: ["*"] for full exclusion`)
+	warn(bindEscalate, `the role may keep bind or escalate on roles or clusterroles, which can allow privilege escalation; restrict both or use verbs: ["*"]`)
 	return warnings
 }
 
