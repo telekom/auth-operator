@@ -93,6 +93,10 @@ updates:
     directories:
       - "/"
       - "/.github/actions/*"
+    # projections.yml pins the CLI version separately, and the action removes
+    # inputs in minor releases. Raise both together.
+    ignore:
+      - dependency-name: "githubnext/projections"
     cooldown:
       default-days: 3
     schedule:
