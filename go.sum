@@ -166,8 +166,8 @@ github.com/stretchr/objx v0.9.0/go.mod h1:xSzHnPHkdEv7vtgdQej8atlCuU1mdX+ELge8bn
 github.com/stretchr/testify v1.3.0/go.mod h1:M5WIy9Dh21IEIfnGCwXGc5bZfKNJtfHm1UVUgZn+9EI=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
-github.com/telekom/t-caas-go-library v0.1.8 h1:CCrHOIsnWNPoZJZWE7EkmP794UWIUTPytsSNuKjnoq8=
-github.com/telekom/t-caas-go-library v0.1.8/go.mod h1:JO02at8JWGHIhvctss8/R/GjDdTBNKai5k9rojFRw+k=
+github.com/telekom/t-caas-go-library v0.1.9 h1:3Dtd64BfSwzG8xuhicli86HWFGmJrrzoUePPqNlz6eQ=
+github.com/telekom/t-caas-go-library v0.1.9/go.mod h1:OSRMuyubmUalj9JhNb5IPIs5Z1RTNcvAGIMx7ZOlxSE=
 github.com/tidwall/gjson v1.21.3 h1:bYKfzcNCbYJyQCX44C/UlsyOWjKG4rg9hYh91T7ciyk=
 github.com/tidwall/gjson v1.21.3/go.mod h1:2lzFEfO3s+sujI1DYgqJRVT9q7qPeyGqJR4dB42gOO4=
 github.com/tidwall/match v1.2.0 h1:0pt8FlkOwjN2fPt4bIl4BoNxb98gGHN2ObFEDkrfZnM=
