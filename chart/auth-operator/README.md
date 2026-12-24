@@ -491,8 +491,8 @@ spec:
   restrictedApis:
     - name: authorization.t-caas.telekom.com
   restrictedResources:
-    - name: nodes
-    - name: nodes/proxy
+    - {name: nodes, singularName: node, kind: Node, namespaced: false, verbs: ["*"]}
+    - {name: nodes/proxy, singularName: "", kind: NodeProxyOptions, namespaced: false, verbs: ["*"]}
   restrictedVerbs:
     - deletecollection
 ```

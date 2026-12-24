@@ -1695,7 +1695,8 @@ spec:
   restrictedApis:
     - name: authorization.t-caas.telekom.com
   restrictedResources:
-    - name: secrets             # Restrict sensitive resources
+    # Restrict sensitive resources
+    - {name: secrets, singularName: secret, kind: Secret, namespaced: true, verbs: ["*"]}
 ---
 # Tier 2: Cluster-scoped read access
 apiVersion: authorization.t-caas.telekom.com/v1alpha1

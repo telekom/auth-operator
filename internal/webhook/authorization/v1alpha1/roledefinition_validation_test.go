@@ -77,7 +77,7 @@ func TestResourceRestrictionAdmission(t *testing.T) {
 			oldRD.Spec.RestrictedResources = nil
 			oldRRD := rrd.DeepCopy()
 			oldRRD.Spec.RestrictedResources = nil
-			for _, check := range []func() (admission.Warnings, error){
+			for i, check := range []func() (admission.Warnings, error){
 				func() (admission.Warnings, error) { return rdValidator.ValidateCreate(context.Background(), rd) },
 				func() (admission.Warnings, error) { return rdValidator.ValidateUpdate(context.Background(), oldRD, rd) },
 				func() (admission.Warnings, error) { return rrdValidator.ValidateCreate(context.Background(), rrd) },
@@ -93,6 +93,8 @@ func TestResourceRestrictionAdmission(t *testing.T) {
 				NewWithT(t).Expect(err).NotTo(HaveOccurred())
 				message := strings.Join(warnings, "\n")
 				NewWithT(t).Expect(strings.Contains(message, "get/list/watch")).To(Equal(tt.wantRead))
+				// An empty group is every group, roles included, only for RestrictedRoleDefinition.
+				NewWithT(t).Expect(strings.Contains(message, "bind or escalate")).To(Equal(tt.resource == "*" && i >= 2))
 			}
 			if tt.wantErr {
 				legacyRD := rd.DeepCopy()

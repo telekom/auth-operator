@@ -371,8 +371,7 @@ var _ = Describe("Golden File Comparison Tests", Ordered, Label("golden"), func(
 					continue
 				}
 				for _, resource := range rule.Resources {
-					Expect(resource).NotTo(Equal("nodes/proxy"))
-					if _, included := expected[resource]; included {
+					if resource == "nodes" || strings.HasPrefix(resource, "nodes/") {
 						actual[resource] = append(actual[resource], rule.Verbs...)
 					}
 				}

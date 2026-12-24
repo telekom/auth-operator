@@ -122,8 +122,8 @@ spec:
     - name: authorization.t-caas.telekom.com
     - name: cert-manager.io
   restrictedResources:
-    - name: secrets
-    - name: nodes
+    - {name: secrets, singularName: secret, kind: Secret, namespaced: true, verbs: ["*"]}
+    - {name: nodes, singularName: node, kind: Node, namespaced: false, verbs: ["*"]}
   restrictedVerbs:
     - deletecollection
 ```
@@ -210,7 +210,7 @@ Dynamically generates ClusterRoles or Roles by discovering all available API res
 
 **How it works:**
 1. Discovers all API groups and resources in the cluster
-2. Filters out resources matching `restrictedApis`, `restrictedResources`, and `restrictedVerbs`
+2. Removes what `restrictedApis`, `restrictedResources` (per resource, only the listed `verbs`; `"*"` removes all) and `restrictedVerbs` match
 3. Creates/updates the target ClusterRole or Role with the remaining permissions
 
 **Reconciliation triggers:**

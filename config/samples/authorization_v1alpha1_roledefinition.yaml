@@ -303,7 +303,7 @@ spec:
       group: ""
       kind: Secret
       verbs:
-        - get
+        - "*"
     # Cannot access pod logs (may contain sensitive data)
     - name: pods/log
       singularName: ""
@@ -311,7 +311,7 @@ spec:
       group: ""
       kind: PodLogOptions
       verbs:
-        - get
+        - "*"
     # Cannot exec into pods
     - name: pods/exec
       singularName: ""
@@ -319,7 +319,7 @@ spec:
       group: ""
       kind: PodExecOptions
       verbs:
-        - create
+        - "*"
   # Read-only for auditing
   restrictedVerbs:
     - create
