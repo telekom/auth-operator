@@ -164,6 +164,7 @@ projection changes. The definitions are in `.github/projections/<id>/`:
 | `api-go-dependencies` | Modules that `api/go.mod` requires. Rule: it never requires the root module |
 | `go-dependencies` | Modules that the root `go.mod` requires |
 | `helm-chart` | CRDs and rendered chart resources, field by field, with the optional features on |
+| `helm-chart-default` | Resources rendered from the chart's default values |
 | `workflow-ci`, `workflow-e2e`, `workflow-release` | Jobs, their order and matrices |
 
 A change never fails the check. A broken structural rule or a projection that
@@ -192,7 +193,11 @@ GitHub runs it from `main`.
 
 The comment needs a `Projections` run for the base commit. Dependabot
 auto-merges do not start one, so the comment can say that it waits for the base
-branch. The job summary of the PR's `Projections` run always lists the changes.
+branch. The job summary of the PR's `Projections` run lists the changes in that
+case too.
+
+The comment's images are stored on the `projections-snapshots` branch. Do not
+delete it: old comments would lose their images.
 
 ## Code Review Requirements
 

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schemas.projections.githubnext.com/definition/v0.json",
+  "id": "helm-chart-default",
+  "title": "Helm chart resources with default values",
+  "description": "The resources a plain installation gets, field by field, so a changed default value shows up. helm-chart covers the CRDs and the optional features.",
+  "extractor": "kubernetes-resources",
+  "renderer": "infrastructure",
+  "inputs": {
+    "helm": {
+      "chart": "chart/auth-operator",
+      "releaseName": "auth-operator",
+      "namespace": "auth-operator-system"
+    }
+  }
+}
