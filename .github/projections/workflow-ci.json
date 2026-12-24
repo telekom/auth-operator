@@ -1,9 +1,0 @@
-{
-  "id": "workflow-ci",
-  "title": "Workflow: CI",
-  "extractor": "github-actions-jobs",
-  "renderer": "github-actions",
-  "inputs": {
-    "workflowPath": ".github/workflows/ci.yml"
-  }
-}

@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: 2026 Deutsche Telekom AG
+#
+# SPDX-License-Identifier: CC0-1.0
+
+format: projections.rule-tests
+version: 0
+cases:
+  - name: the api module requires the root module
+    extraction:
+      protocolVersion: 0
+      schema: graph/v0
+      entities:
+        - {id: api, kind: project, label: github.com/telekom/auth-operator/api}
+        - {id: root, kind: package, label: github.com/telekom/auth-operator}
+      relationships:
+        - {id: api-root, kind: depends-on, from: api, to: root}
+    expect:
+      api-module-stands-alone:
+        outcome: violation
+        violations:
+          - entity: root
+  - name: the api module requires only other modules
+    extraction:
+      protocolVersion: 0
+      schema: graph/v0
+      entities:
+        - {id: api, kind: project, label: github.com/telekom/auth-operator/api}
+        - {id: apimachinery, kind: package, label: k8s.io/apimachinery}
+      relationships:
+        - {id: api-apimachinery, kind: depends-on, from: api, to: apimachinery}
+    expect:
+      api-module-stands-alone: {outcome: pass}

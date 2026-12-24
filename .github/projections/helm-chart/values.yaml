@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 Deutsche Telekom AG
+#
+# SPDX-License-Identifier: CC0-1.0
+
+# Turns on the chart's optional features, so the helm-chart projection shows
+# changes to their templates. When a new optional template is added, enable it
+# here.
+controller:
+  replicas: 2
+  impersonation:
+    enabled: true
+    clusterWide: true # excludes serviceAccounts, whose Roles are not covered
+  podDisruptionBudget:
+    enabled: true
+webhookServer:
+  inheritHostingNamespaceOwnershipGuard: enabled
+namespaceAdmission:
+  enabled: true
+namespaceDeletionProtection:
+  vap: enabled
+podDeletionGuard:
+  enabled: true
+  configMap:
+    name: delegated-node
+  groups: ["example:delegated"]
+creatorTracking:
+  enabled: true
+  map: enabled
+metrics:
+  serviceMonitor:
+    enabled: true
+    scraperRBAC:
+      create: true
+      serviceAccount:
+        name: prometheus
+        namespace: monitoring
+    tlsConfig:
+      caFile: /etc/prometheus/ca.crt
+networkPolicy:
+  enabled: true
+  egress:
+    enabled: true
+    apiServerCIDR: 10.96.0.1/32
+tracing:
+  enabled: true
+  endpoint: otel-collector.monitoring:4317

@@ -1,9 +1,0 @@
-{
-  "id": "workflow-release",
-  "title": "Workflow: release",
-  "extractor": "github-actions-jobs",
-  "renderer": "github-actions",
-  "inputs": {
-    "workflowPath": ".github/workflows/release.yml"
-  }
-}

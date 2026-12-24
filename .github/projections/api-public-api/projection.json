@@ -1,10 +1,11 @@
 {
+  "$schema": "https://schemas.projections.githubnext.com/definition/v0.json",
   "id": "api-public-api",
   "title": "API module public API",
-  "description": "The exported Go API of github.com/telekom/auth-operator/api, each change classified as breaking, additive or compatible by Go apidiff's rules.",
+  "description": "The exported Go API of github.com/telekom/auth-operator/api. Each change is classified as breaking, additive or compatible by the rules of Go's apidiff.",
   "extractor": "go-public-api",
   "renderer": "api",
-  "comparator": ".github/projections/api-compatibility.comparator.yaml",
+  "comparator": "api-compatibility",
   "inputs": {
     "module": "api"
   },
