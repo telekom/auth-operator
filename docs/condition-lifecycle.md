@@ -60,6 +60,10 @@ Indicates whether the resource's actual state matches its desired state.
 (`MarkReady`). Remains `False` if any step fails (`MarkStalled` or
 `MarkNotReady`).
 
+A WebhookAuthorizer that is already Ready for its current generation stays
+`True` while it is re-validated, because the authorization webhook skips
+authorizers that are not Ready. `Reconciling` is not set then either.
+
 ### Reconciling
 
 Abnormal-true condition — **present and True** when the controller is actively
