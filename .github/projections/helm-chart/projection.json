@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schemas.projections.githubnext.com/definition/v0.json",
+  "id": "helm-chart",
+  "title": "Helm chart resources",
+  "description": "The CRDs and every resource the chart renders, field by field and with their references. values.yaml beside this file turns the optional features on, so their templates are covered too.",
+  "extractor": "kubernetes-resources",
+  "renderer": "infrastructure",
+  "inputs": {
+    "helm": {
+      "chart": "chart/auth-operator",
+      "values": [
+        ".github/projections/helm-chart/values.yaml"
+      ],
+      "releaseName": "auth-operator",
+      "namespace": "auth-operator-system"
+    },
+    "paths": [
+      "chart/auth-operator/crds/*.yaml"
+    ]
+  }
+}
