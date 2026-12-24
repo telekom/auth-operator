@@ -23,6 +23,45 @@ var _ = Describe("RoleDefinition Webhook", func() {
 
 	Context("When creating RoleDefinition under Validating Webhook", func() {
 
+		It("Should validate resource restriction verbs on create and update", func() {
+			rd := &authorizationv1alpha1.RoleDefinition{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-resource-restriction-verbs"},
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole, TargetName: "test-resource-restriction-verbs",
+					RestrictedResources: []metav1.APIResource{{
+						Name: "nodes", Kind: "Node", SingularName: "node", Verbs: metav1.Verbs{"Get"},
+					}},
+				},
+			}
+			Expect(k8sClient.Create(ctx, rd, client.DryRunAll)).To(MatchError(ContainSubstring("restrictedVerbs grammar")))
+			rd.Spec.RestrictedResources[0].Verbs = metav1.Verbs{"*"}
+			Expect(k8sClient.Create(ctx, rd)).To(Succeed())
+			DeferCleanup(k8sClient.Delete, ctx, rd)
+			rd.Spec.RestrictedResources[0].Verbs = metav1.Verbs{"GET"}
+			Expect(k8sClient.Update(ctx, rd, client.DryRunAll)).To(MatchError(ContainSubstring("restrictedVerbs grammar")))
+		})
+
+		It("Should allow unchanged legacy resource restriction verbs on updates", func() {
+			oldRD := &authorizationv1alpha1.RoleDefinition{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-legacy-resource-restriction-verb"},
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole, TargetName: "test-legacy-resource-restriction-verb",
+					RestrictedResources: []metav1.APIResource{{Name: "nodes", Verbs: metav1.Verbs{"Get"}}},
+				},
+			}
+			newRD := oldRD.DeepCopy()
+			newRD.Labels = map[string]string{"updated": "true"}
+
+			validator := &RoleDefinitionValidator{Client: k8sClient}
+			warnings, err := validator.ValidateUpdate(ctx, oldRD, newRD)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(warnings).To(ContainElement(ContainSubstring("entire matching resource to be excluded")))
+
+			newRD.Spec.RestrictedResources[0].Verbs = append(newRD.Spec.RestrictedResources[0].Verbs, "GET")
+			_, err = validator.ValidateUpdate(ctx, oldRD, newRD)
+			Expect(err).To(MatchError(ContainSubstring("restrictedVerbs grammar")))
+		})
+
 		It("Should admit a valid ClusterRole RoleDefinition", func() {
 			rd := &authorizationv1alpha1.RoleDefinition{
 				ObjectMeta: metav1.ObjectMeta{

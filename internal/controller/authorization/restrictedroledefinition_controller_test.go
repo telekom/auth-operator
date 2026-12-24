@@ -38,6 +38,7 @@ import (
 	"github.com/telekom/auth-operator/pkg/helpers"
 	"github.com/telekom/auth-operator/pkg/indexer"
 	"github.com/telekom/auth-operator/pkg/metrics"
+	"github.com/telekom/auth-operator/pkg/policy"
 )
 
 // --- Standard Go tests (no envtest) ---
@@ -1588,6 +1589,47 @@ func TestRRD_NamespaceToRestrictedRoleDefinitions_FallbackWithoutIndex(t *testin
 	g.Expect(requests).To(Equal([]reconcile.Request{{NamespacedName: types.NamespacedName{Name: "fallback-rrd"}}}))
 }
 
+func TestRRD_PartialRestrictionCanExceedRuleLimit(t *testing.T) {
+	limit := int32(1)
+	limits := &authorizationv1alpha1.RoleLimits{MaxRulesPerRole: &limit}
+	resources := []metav1.APIResource{
+		{Name: "pods", Namespaced: true, Verbs: metav1.Verbs{"get", "list"}},
+		{Name: "secrets", Namespaced: true, Verbs: metav1.Verbs{"get", "list"}},
+	}
+
+	for _, tt := range []struct {
+		name        string
+		verbs       metav1.Verbs
+		wantRules   int
+		wantFailure bool
+	}{
+		{name: "full exclusion stays within limit", verbs: metav1.Verbs{"*"}, wantRules: 1},
+		{name: "partial exclusion exceeds limit", verbs: metav1.Verbs{"get"}, wantRules: 2, wantFailure: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			g := NewWithT(t)
+			rrd := &authorizationv1alpha1.RestrictedRoleDefinition{
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					ScopeNamespaced:     true,
+					RestrictedResources: []metav1.APIResource{{Name: "secrets", Verbs: tt.verbs}},
+				},
+			}
+			rules := make(map[string]*rbacv1.PolicyRule)
+			restrictions := policy.CompileResourceRestrictions(rrd.Spec.RestrictedResources)
+			for _, resource := range resources {
+				rrdFilterResource(rrd, restrictions, schema.GroupVersion{Version: "v1"}, resource, nil, rules)
+			}
+			g.Expect(rules).To(HaveLen(tt.wantRules))
+			violation := policy.CheckMaxRulesPerRole(limits, len(rules))
+			if tt.wantFailure {
+				g.Expect(violation).NotTo(BeNil())
+			} else {
+				g.Expect(violation).To(BeNil())
+			}
+		})
+	}
+}
+
 func TestRRD_FilterResource_ScopeNamespacedTrueExcludesClusterScoped(t *testing.T) {
 	g := NewWithT(t)
 
@@ -1598,11 +1640,11 @@ func TestRRD_FilterResource_ScopeNamespacedTrueExcludesClusterScoped(t *testing.
 	}
 	rulesByKey := make(map[string]*rbacv1.PolicyRule)
 
-	rrdFilterResource(rrd, schema.GroupVersion{Version: "v1"},
+	rrdFilterResource(rrd, policy.CompileResourceRestrictions(rrd.Spec.RestrictedResources), schema.GroupVersion{Version: "v1"},
 		metav1.APIResource{Name: "pods", Namespaced: true, Verbs: metav1.Verbs{"get"}},
 		nil,
 		rulesByKey)
-	rrdFilterResource(rrd, schema.GroupVersion{Version: "v1"},
+	rrdFilterResource(rrd, policy.CompileResourceRestrictions(rrd.Spec.RestrictedResources), schema.GroupVersion{Version: "v1"},
 		metav1.APIResource{Name: "nodes", Namespaced: false, Verbs: metav1.Verbs{"get"}},
 		nil,
 		rulesByKey)
@@ -1635,11 +1677,11 @@ func TestRRD_FilterResource_RestrictedParentResourceExcludesSubresources(t *test
 		{Name: "pods/exec", Namespaced: true, Verbs: metav1.Verbs{"create"}},
 		{Name: "services", Namespaced: true, Verbs: metav1.Verbs{"get"}},
 	} {
-		rrdFilterResource(rrd, schema.GroupVersion{Version: "v1"}, res, nil, rulesByKey)
+		rrdFilterResource(rrd, policy.CompileResourceRestrictions(rrd.Spec.RestrictedResources), schema.GroupVersion{Version: "v1"}, res, nil, rulesByKey)
 	}
-	rrdFilterResource(rrd, schema.GroupVersion{Group: "apps", Version: "v1"},
+	rrdFilterResource(rrd, policy.CompileResourceRestrictions(rrd.Spec.RestrictedResources), schema.GroupVersion{Group: "apps", Version: "v1"},
 		metav1.APIResource{Name: "deployments", Namespaced: true, Verbs: metav1.Verbs{"get"}}, nil, rulesByKey)
-	rrdFilterResource(rrd, schema.GroupVersion{Group: "apps", Version: "v1"},
+	rrdFilterResource(rrd, policy.CompileResourceRestrictions(rrd.Spec.RestrictedResources), schema.GroupVersion{Group: "apps", Version: "v1"},
 		metav1.APIResource{Name: "deployments/scale", Namespaced: true, Verbs: metav1.Verbs{"update"}}, nil, rulesByKey)
 
 	resources := make([]string, 0, len(rulesByKey))
@@ -1667,9 +1709,9 @@ func TestRRD_FilterResource_RestrictedWildcardResourceExcludesAllResources(t *te
 		{Name: "pods/log", Namespaced: true, Verbs: metav1.Verbs{"get"}},
 		{Name: "services", Namespaced: true, Verbs: metav1.Verbs{"get"}},
 	} {
-		rrdFilterResource(rrd, schema.GroupVersion{Version: "v1"}, res, nil, rulesByKey)
+		rrdFilterResource(rrd, policy.CompileResourceRestrictions(rrd.Spec.RestrictedResources), schema.GroupVersion{Version: "v1"}, res, nil, rulesByKey)
 	}
-	rrdFilterResource(rrd, schema.GroupVersion{Group: "apps", Version: "v1"},
+	rrdFilterResource(rrd, policy.CompileResourceRestrictions(rrd.Spec.RestrictedResources), schema.GroupVersion{Group: "apps", Version: "v1"},
 		metav1.APIResource{Name: "deployments", Namespaced: true, Verbs: metav1.Verbs{"get"}}, nil, rulesByKey)
 
 	g.Expect(rulesByKey).To(BeEmpty())
@@ -1726,11 +1768,11 @@ func TestRRD_FilterResource_NormalizesVerbOrderForRuleGrouping(t *testing.T) {
 	}
 	rulesByKey := make(map[string]*rbacv1.PolicyRule)
 
-	rrdFilterResource(rrd, schema.GroupVersion{Version: "v1"},
+	rrdFilterResource(rrd, policy.CompileResourceRestrictions(rrd.Spec.RestrictedResources), schema.GroupVersion{Version: "v1"},
 		metav1.APIResource{Name: "pods", Namespaced: true, Verbs: metav1.Verbs{"list", "get"}},
 		nil,
 		rulesByKey)
-	rrdFilterResource(rrd, schema.GroupVersion{Version: "v1"},
+	rrdFilterResource(rrd, policy.CompileResourceRestrictions(rrd.Spec.RestrictedResources), schema.GroupVersion{Version: "v1"},
 		metav1.APIResource{Name: "services", Namespaced: true, Verbs: metav1.Verbs{"get", "list"}},
 		nil,
 		rulesByKey)

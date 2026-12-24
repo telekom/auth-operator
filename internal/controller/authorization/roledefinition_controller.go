@@ -508,6 +508,7 @@ func (r *RoleDefinitionReconciler) filterAPIResourcesForRoleDefinition(
 	logger.V(3).Info("filtering API resources for RoleDefinition",
 		"roleDefinition", roleDefinition.Name, "apiGroupCount", len(apiResources))
 	resourcesByAPIGroupAndName := make(map[string]*apiResourceAccess)
+	restrictions := policy.CompileResourceRestrictions(roleDefinition.Spec.RestrictedResources)
 
 	// Filter API Resources based on RoleDefinition spec.
 	//
@@ -529,7 +530,7 @@ func (r *RoleDefinitionReconciler) filterAPIResourcesForRoleDefinition(
 		}
 
 		for _, res := range apiResources {
-			verbs := allowedVerbsForAPIResource(roleDefinition, groupVersion.Group, res, apiGroupRestrictedVerbs)
+			verbs := allowedVerbsForAPIResource(roleDefinition, restrictions, groupVersion.Group, res, apiGroupRestrictedVerbs)
 			if len(verbs) == 0 {
 				continue
 			}
@@ -557,30 +558,24 @@ func restrictedVerbsForGroupVersion(roleDefinition *authorizationv1alpha1.RoleDe
 
 func allowedVerbsForAPIResource(
 	roleDefinition *authorizationv1alpha1.RoleDefinition,
+	restrictions []policy.CompiledResourceRestriction,
 	apiGroup string,
 	resource metav1.APIResource,
 	apiGroupRestrictedVerbs []string,
 ) []string {
-	if isRestrictedAPIResource(roleDefinition, apiGroup, resource) ||
-		resource.Namespaced != roleDefinition.Spec.ScopeNamespaced {
+	if resource.Namespaced != roleDefinition.Spec.ScopeNamespaced {
 		return nil
 	}
 
 	verbs := make([]string, 0, len(resource.Verbs))
 	for _, verb := range resource.Verbs {
-		if policy.ContainsStringOrWildcard(roleDefinition.Spec.RestrictedVerbs, verb) ||
-			policy.ContainsStringOrWildcard(apiGroupRestrictedVerbs, verb) {
+		if isAPIResourceVerbRestricted(restrictions, roleDefinition.Spec.RestrictedVerbs,
+			apiGroupRestrictedVerbs, apiGroup, resource.Name, verb, false) {
 			continue
 		}
 		verbs = append(verbs, verb)
 	}
 	return verbs
-}
-
-func isRestrictedAPIResource(roleDefinition *authorizationv1alpha1.RoleDefinition, apiGroup string, resource metav1.APIResource) bool {
-	return slices.ContainsFunc(roleDefinition.Spec.RestrictedResources, func(rule metav1.APIResource) bool {
-		return restrictedAPIResourceMatches(resource.Name, apiGroup, rule, false)
-	})
 }
 
 func addAPIResourceAccess(resourcesByAPIGroupAndName map[string]*apiResourceAccess, apiGroup, resourceName string, verbs []string) {

@@ -1,0 +1,6 @@
+{
+  "nodes": ["get", "list", "watch"],
+  "nodes/finalizers": ["list", "watch"],
+  "nodes/metrics": ["get", "list", "watch"],
+  "nodes/status": ["get", "list", "watch"]
+}

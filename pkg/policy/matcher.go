@@ -6,8 +6,12 @@ package policy
 
 import (
 	"context"
+	"regexp"
 	"slices"
 	"strings"
+
+	rbacv1 "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 )
@@ -111,6 +115,47 @@ func ContainsStringOrWildcard(slice []string, value string) bool {
 	return false
 }
 
+var resourceRestrictionVerbPattern = regexp.MustCompile(
+	`^([a-z]+|\*|impersonate:(user-info|serviceaccount|arbitrary-node|associated-node)` +
+		`|impersonate-on:(user-info|serviceaccount|arbitrary-node|associated-node):[a-z]+)$`,
+)
+
+// ValidResourceRestrictionVerb uses the same grammar and length limit as restrictedVerbs.
+func ValidResourceRestrictionVerb(verb string) bool {
+	return len(verb) <= 63 && resourceRestrictionVerbPattern.MatchString(verb)
+}
+
+// CompiledResourceRestriction stores a resource restriction's validated verbs.
+type CompiledResourceRestriction struct {
+	Name, Group string
+	all         bool
+	verbs       map[string]struct{}
+}
+
+// CompileResourceRestrictions prepares resource restrictions for repeated matching.
+func CompileResourceRestrictions(restrictions []metav1.APIResource) []CompiledResourceRestriction {
+	compiled := make([]CompiledResourceRestriction, 0, len(restrictions))
+	for _, rule := range restrictions {
+		entry := CompiledResourceRestriction{Name: rule.Name, Group: rule.Group, all: len(rule.Verbs) == 0}
+		entry.verbs = make(map[string]struct{})
+		for _, verb := range rule.Verbs {
+			if verb == rbacv1.VerbAll || verb == "all" || !ValidResourceRestrictionVerb(verb) {
+				entry.all = true
+				break
+			}
+			entry.verbs[verb] = struct{}{}
+		}
+		compiled = append(compiled, entry)
+	}
+	return compiled
+}
+
+// CoversVerb reports whether the restriction excludes the verb.
+func (r CompiledResourceRestriction) CoversVerb(verb string) bool {
+	_, matches := r.verbs[verb]
+	return r.all || matches
+}
+
 // MatchesAPIGroup checks whether a configured API group pattern matches an API group.
 func MatchesAPIGroup(pattern, apiGroup string) bool {
 	return MatchesWildcard(pattern, apiGroup)
@@ -127,6 +172,13 @@ func MatchesResourceName(pattern, resourceName string) bool {
 		return false
 	}
 	return strings.HasPrefix(resourceName, pattern+"/")
+}
+
+// IsConnectSubresource reports whether a resource is a Kubernetes connect
+// subresource, which is excluded regardless of the configured verbs.
+func IsConnectSubresource(resourceName string) bool {
+	_, subresource, hasSubresource := strings.Cut(resourceName, "/")
+	return hasSubresource && slices.Contains([]string{"exec", "attach", "portforward", "proxy"}, subresource)
 }
 
 // APIGroupRestrictionCovers checks whether a restricted resource API group

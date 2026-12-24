@@ -15,6 +15,7 @@ import (
 	"github.com/telekom/auth-operator/pkg/helpers"
 	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -75,7 +76,8 @@ func (v *RestrictedRoleDefinitionValidator) ValidateCreate(ctx context.Context, 
 		return nil, err
 	}
 
-	return authorizationv1alpha1.ConstrainedImpersonationWarnings(obj.Spec.ConstrainedImpersonation, "spec.constrainedImpersonation"), nil
+	warnings := authorizationv1alpha1.ConstrainedImpersonationWarnings(obj.Spec.ConstrainedImpersonation, "spec.constrainedImpersonation")
+	return append(warnings, resourceRestrictionWarnings(obj.Spec.RestrictedResources, true)...), nil
 }
 
 // ValidateUpdate implements admission.Validator for RestrictedRoleDefinition.
@@ -93,7 +95,7 @@ func (v *RestrictedRoleDefinitionValidator) ValidateUpdate(ctx context.Context, 
 	}
 
 	if reflect.DeepEqual(oldObj.Spec, newObj.Spec) {
-		return nil, validateDefaultPolicyForMetadataUpdate(
+		return resourceRestrictionWarnings(newObj.Spec.RestrictedResources, true), validateDefaultPolicyForMetadataUpdate(
 			ctx,
 			v.defaultPolicyReader(),
 			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedRoleDefinitionKind},
@@ -131,7 +133,7 @@ func (v *RestrictedRoleDefinitionValidator) ValidateUpdate(ctx context.Context, 
 	}
 
 	if equality.Semantic.DeepEqual(oldObj.Spec, newObj.Spec) {
-		return nil, validateDefaultPolicyForMetadataUpdate(
+		return resourceRestrictionWarnings(newObj.Spec.RestrictedResources, true), validateDefaultPolicyForMetadataUpdate(
 			ctx,
 			v.defaultPolicyReader(),
 			schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedRoleDefinitionKind},
@@ -142,7 +144,7 @@ func (v *RestrictedRoleDefinitionValidator) ValidateUpdate(ctx context.Context, 
 		)
 	}
 
-	if err := v.validateRestrictedRoleDefinitionSpec(ctx, newObj); err != nil {
+	if err := v.validateRestrictedRoleDefinitionSpec(ctx, newObj, oldObj.Spec.RestrictedResources); err != nil {
 		return nil, err
 	}
 
@@ -164,7 +166,8 @@ func (v *RestrictedRoleDefinitionValidator) ValidateUpdate(ctx context.Context, 
 		return nil, err
 	}
 
-	return authorizationv1alpha1.ConstrainedImpersonationWarnings(newObj.Spec.ConstrainedImpersonation, "spec.constrainedImpersonation"), nil
+	warnings := authorizationv1alpha1.ConstrainedImpersonationWarnings(newObj.Spec.ConstrainedImpersonation, "spec.constrainedImpersonation")
+	return append(warnings, resourceRestrictionWarnings(newObj.Spec.RestrictedResources, true)...), nil
 }
 
 // ValidateDelete implements admission.Validator for RestrictedRoleDefinition.
@@ -188,8 +191,12 @@ func (v *RestrictedRoleDefinitionValidator) defaultPolicyReader() client.Reader 
 }
 
 // validateRestrictedRoleDefinitionSpec validates the spec for duplicate targetName.
-func (v *RestrictedRoleDefinitionValidator) validateRestrictedRoleDefinitionSpec(ctx context.Context, obj *authorizationv1alpha1.RestrictedRoleDefinition) error {
+func (v *RestrictedRoleDefinitionValidator) validateRestrictedRoleDefinitionSpec(ctx context.Context, obj *authorizationv1alpha1.RestrictedRoleDefinition, previousRestrictedResources ...[]metav1.APIResource) error {
 	logger := log.FromContext(ctx).WithName("restrictedroledefinition-webhook")
+
+	if err := validateResourceRestrictionVerbs(authorizationv1alpha1.RestrictedRoleDefinitionKind, obj.Name, obj.Spec.RestrictedResources, previousRestrictedResources...); err != nil {
+		return err
+	}
 
 	if err := validateRoleTargetFields(
 		schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: authorizationv1alpha1.RestrictedRoleDefinitionKind},

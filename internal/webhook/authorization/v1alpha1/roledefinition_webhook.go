@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	rbacv1 "k8s.io/api/rbac/v1"
@@ -22,6 +23,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
+	"github.com/telekom/auth-operator/pkg/policy"
 )
 
 // RoleDefinitionValidator implements admission.Validator for RoleDefinition.
@@ -111,6 +113,7 @@ func (v *RoleDefinitionValidator) ValidateCreate(ctx context.Context, obj *autho
 	}
 
 	warnings := authorizationv1alpha1.ConstrainedImpersonationWarnings(obj.Spec.ConstrainedImpersonation, "spec.constrainedImpersonation")
+	warnings = append(warnings, resourceRestrictionWarnings(obj.Spec.RestrictedResources, false)...)
 
 	existingRD, err := v.findRoleDefinitionTargetConflict(ctx, obj)
 	if err != nil {
@@ -183,11 +186,12 @@ func (v *RoleDefinitionValidator) ValidateUpdate(ctx context.Context, oldObj, ne
 	// Always run spec validation on update because Kubernetes increments
 	// generation after admission webhooks run, so old.Generation and
 	// new.Generation are always equal during the webhook call.
-	if err := validateRoleDefinitionSpec(newObj); err != nil {
+	if err := validateRoleDefinitionSpec(newObj, oldObj.Spec.RestrictedResources); err != nil {
 		return nil, err
 	}
 
 	warnings := authorizationv1alpha1.ConstrainedImpersonationWarnings(newObj.Spec.ConstrainedImpersonation, "spec.constrainedImpersonation")
+	warnings = append(warnings, resourceRestrictionWarnings(newObj.Spec.RestrictedResources, false)...)
 
 	existingRD, err := v.findRoleDefinitionTargetConflict(ctx, newObj)
 	if err != nil {
@@ -283,8 +287,115 @@ func (v *RoleDefinitionValidator) ValidateDelete(ctx context.Context, obj *autho
 	return nil, nil
 }
 
+func validateResourceRestrictionVerbs(kind, name string, resources []metav1.APIResource, previousResources ...[]metav1.APIResource) error {
+	const maxReportedErrors = 20
+	type restrictionVerb struct {
+		name, group, verb string
+	}
+	var previousVerbs map[restrictionVerb]struct{}
+	var errs field.ErrorList
+	for i, resource := range resources {
+		for j, verb := range resource.Verbs {
+			if policy.ValidResourceRestrictionVerb(verb) {
+				continue
+			}
+			if len(previousResources) > 0 && previousVerbs == nil {
+				previousVerbs = make(map[restrictionVerb]struct{})
+				for _, previous := range previousResources[0] {
+					for _, previousVerb := range previous.Verbs {
+						previousVerbs[restrictionVerb{previous.Name, previous.Group, previousVerb}] = struct{}{}
+					}
+				}
+			}
+			if _, exists := previousVerbs[restrictionVerb{resource.Name, resource.Group, verb}]; exists {
+				continue
+			}
+			detail := "must be at most 63 characters and match the restrictedVerbs grammar: lowercase letters, '*', or a supported constrained impersonation verb"
+			if len(errs) == maxReportedErrors-1 {
+				detail += "; additional invalid verbs may not be reported"
+			}
+			errs = append(errs, field.Invalid(
+				field.NewPath("spec", "restrictedResources").Index(i).Child("verbs").Index(j),
+				verb, detail))
+			if len(errs) == maxReportedErrors {
+				return apierrors.NewInvalid(schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: kind}, name, errs)
+			}
+		}
+	}
+	if len(errs) > 0 {
+		return apierrors.NewInvalid(schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: kind}, name, errs)
+	}
+	return nil
+}
+
+// knownVerbs are the lowercase verbs that Kubernetes itself uses.
+var knownVerbs = []string{
+	"get", "list", "watch", "create", "update", "patch", "delete", "deletecollection",
+	"approve", "attest", "bind", "escalate", "impersonate", "sign", "use",
+}
+
+func isUnknownVerb(verb string) bool {
+	return !strings.Contains(verb, ":") && !slices.Contains(knownVerbs, verb)
+}
+
+func countVerbs(verbs metav1.Verbs, wanted ...string) int {
+	count := 0
+	for _, verb := range wanted {
+		if slices.Contains(verbs, verb) {
+			count++
+		}
+	}
+	return count
+}
+
+// matchesRoles reports whether the restriction applies to roles or clusterroles.
+func matchesRoles(resource metav1.APIResource, emptyGroupMatchesAll bool) bool {
+	return (policy.MatchesAPIGroup(resource.Group, rbacv1.GroupName) || (emptyGroupMatchesAll && resource.Group == "")) &&
+		(policy.MatchesResourceName(resource.Name, "roles") || policy.MatchesResourceName(resource.Name, "clusterroles"))
+}
+
+// resourceRestrictionWarnings returns at most one warning per problem, each
+// naming the indexes of all affected entries.
+func resourceRestrictionWarnings(resources []metav1.APIResource, emptyGroupMatchesAll bool) admission.Warnings {
+	var invalid, unknown, partialRead, bindEscalate []int
+	for i, resource := range resources {
+		if slices.ContainsFunc(resource.Verbs, func(verb string) bool { return !policy.ValidResourceRestrictionVerb(verb) }) {
+			invalid = append(invalid, i)
+			continue
+		}
+		if len(resource.Verbs) == 0 || countVerbs(resource.Verbs, "*", "all") > 0 {
+			continue
+		}
+		if slices.ContainsFunc(resource.Verbs, isUnknownVerb) {
+			unknown = append(unknown, i)
+		}
+		if reads := countVerbs(resource.Verbs, "get", "list", "watch"); reads > 0 && reads < 3 {
+			partialRead = append(partialRead, i)
+		}
+		if countVerbs(resource.Verbs, "bind", "escalate") < 2 && matchesRoles(resource, emptyGroupMatchesAll) {
+			bindEscalate = append(bindEscalate, i)
+		}
+	}
+
+	var warnings admission.Warnings
+	warn := func(indexes []int, message string) {
+		if len(indexes) > 0 {
+			warnings = append(warnings, fmt.Sprintf("spec.restrictedResources%v: %s", indexes, message))
+		}
+	}
+	warn(invalid, "legacy invalid verbs cause the entire matching resource to be excluded; replace them with valid restrictedVerbs values")
+	warn(unknown, `verbs that are not Kubernetes verbs remove nothing unless the API defines them; use verbs: ["*"] for full exclusion`)
+	warn(partialRead, `partial get/list/watch restriction may still expose object contents through remaining read verbs; use verbs: ["*"] for full exclusion`)
+	warn(bindEscalate, `the role may keep bind or escalate on roles or clusterroles, which can allow privilege escalation; restrict both or use verbs: ["*"]`)
+	return warnings
+}
+
 // validateRoleDefinitionSpec validates the RoleDefinition spec fields.
-func validateRoleDefinitionSpec(obj *authorizationv1alpha1.RoleDefinition) error {
+func validateRoleDefinitionSpec(obj *authorizationv1alpha1.RoleDefinition, previousRestrictedResources ...[]metav1.APIResource) error {
+	if err := validateResourceRestrictionVerbs("RoleDefinition", obj.Name, obj.Spec.RestrictedResources, previousRestrictedResources...); err != nil {
+		return err
+	}
+
 	if err := validateRoleTargetFields(
 		schema.GroupKind{Group: authorizationv1alpha1.GroupVersion.Group, Kind: "RoleDefinition"},
 		obj.Name,

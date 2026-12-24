@@ -248,8 +248,8 @@ spec:
     - name: authorization.t-caas.telekom.com
     - name: breakglass.t-caas.telekom.com  # Prevent self-escalation
   restrictedResources:
-    - name: secrets
-    - name: nodes
+    - {name: secrets, singularName: secret, kind: Secret, namespaced: true, verbs: ["*"]}
+    - {name: nodes, singularName: node, kind: Node, namespaced: false, verbs: ["*"]}
 ```
 
 Breakglass allows emergency escalation:

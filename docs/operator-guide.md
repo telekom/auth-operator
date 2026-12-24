@@ -1695,7 +1695,8 @@ spec:
   restrictedApis:
     - name: authorization.t-caas.telekom.com
   restrictedResources:
-    - name: secrets             # Restrict sensitive resources
+    # Restrict sensitive resources
+    - {name: secrets, singularName: secret, kind: Secret, namespaced: true, verbs: ["*"]}
 ---
 # Tier 2: Cluster-scoped read access
 apiVersion: authorization.t-caas.telekom.com/v1alpha1
@@ -1712,6 +1713,100 @@ spec:
     - delete
     - patch
 ```
+
+### Resource-specific verb restrictions
+
+Both RoleDefinition and RestrictedRoleDefinition honor `verbs` in each
+`restrictedResources` entry. The CRD schema requires this field: use `verbs: ["*"]`
+(or an empty list) to exclude the entire resource, or specify verbs to remove
+only those permissions:
+
+```yaml
+restrictedResources:
+  - name: nodes
+    kind: Node
+    namespaced: false
+    singularName: node
+    group: ""
+    verbs: [create, update, patch, delete, deletecollection]
+  - name: nodes/proxy
+    kind: NodeProxyOptions
+    namespaced: false
+    singularName: ""
+    group: ""
+    verbs: ["*"]
+```
+
+For cluster-scoped discovery, this retains `get`, `list`, and `watch` on nodes
+while removing the listed writes. `"*"` or `"all"` in `verbs` excludes every verb.
+Overlapping entries combine their restrictions; global `restrictedVerbs` and
+`restrictedApis` restrictions still apply. Parent-resource restrictions also
+apply to subresources, which retain every discovered verb the parent does not
+restrict, except for `exec`, `attach`, `portforward` and `proxy` subresources.
+Any matching resource restriction fully excludes these four subresources, even
+when the restriction lists only one verb or matches through a parent or wildcard.
+Group matching is unchanged: an empty group means the
+core API group for RoleDefinition, but all groups for RestrictedRoleDefinition;
+use an explicit group or `"*"` where needed.
+
+**Upgrade note:** Earlier releases ignored per-resource `verbs` and excluded the
+entire resource. Existing entries with valid nonempty `verbs` other than `"*"` or
+`"all"` now retain unlisted
+permissions. Before upgrading, replace explicit verb lists with `verbs: ["*"]`
+where full exclusion is intended.
+For `roles` and `clusterroles`, discovery also adds the `bind` and `escalate`
+verbs even though `kubectl api-resources` does not report them. A read-only
+restriction must exclude both as well as ordinary write verbs, or use `["*"]`
+for full exclusion. In particular, `bind` together with permission to create
+ClusterRoleBindings can permit binding `cluster-admin`.
+`get` on `nodes/proxy` is not read-only: it can allow command execution through
+the kubelet API. On older Kubernetes versions or with
+`AuthorizePodWebsocketUpgradeCreatePermission` disabled, `get` on `pods/exec`,
+`pods/attach` or `pods/portforward` can also establish a connection despite a
+restriction on `create`. Matching resource restrictions fully exclude these
+subresources; global verb restrictions alone do not trigger this behavior.
+Similar subresources with other names, such as `virtualmachineinstances/console` of
+KubeVirt, are not covered; exclude them with their own entry and `verbs: ["*"]`.
+Connect access from other RBAC grants remains possible. To retain access to a
+connect subresource, remove matching resource restrictions and use other
+restrictions or separate roles as appropriate.
+If discovery reports the wildcard verb `"*"`, it is omitted whenever a matching
+resource, API group, or global verb restriction applies, because retaining it
+would grant the restricted verbs too.
+Similarly, `watch` exposes object contents even when `get` and `list` are
+restricted.
+
+Restricted-role policies require full exclusion for `forbiddenResources`;
+even a list of every currently discovered verb is not a full exclusion of
+future verbs. Existing RestrictedRoleDefinitions using valid explicit lists for a
+forbidden resource become `PolicyCompliant=False` and their owned RBAC is
+deleted on reconciliation. Replace those lists with `verbs: ["*"]` before
+upgrading. Existing partial restrictions can also become noncompliant under
+`forbiddenResourceVerbs`, causing their owned RBAC to be deleted. Before upgrading,
+ensure applicable restrictions cover every forbidden verb, or use `verbs: ["*"]`
+for full exclusion.
+
+Partial resource restrictions may also increase the number of generated RBAC
+rules by retaining resources with different verb sets. If that count exceeds
+the referenced policy's `roleLimits.maxRulesPerRole`, the RestrictedRoleDefinition
+becomes `PolicyCompliant=False` and its owned Role or ClusterRole is deleted.
+Before upgrading, check affected definitions and policy limits in a staging
+cluster with comparable API discovery and policies. Where full exclusion is
+intended, use `verbs: ["*"]`; otherwise, review the rule limit and intended
+permissions with the policy owner before changing either.
+
+Admission accepts resource restriction verbs of up to 63 characters using the
+same grammar as `restrictedVerbs`: lowercase ASCII letters, `"*"`, or supported
+constrained-impersonation verb forms. The legacy `"all"` value is also accepted.
+Admission rejects other values and warns about partial read restrictions, about
+entries that may leave `bind` or `escalate` on `roles` or `clusterroles`, and about
+verbs that Kubernetes does not use. Such a verb, for example `read`, removes nothing
+unless the API defines it; earlier releases excluded the entire resource. Legacy entries
+containing invalid verbs exclude the entire matching resource until corrected;
+updates that retain them emit a warning. Warnings are conservative and do not
+replace checking the generated role and all additive RBAC grants. Existing
+objects are not re-admitted on upgrade, so these checks do not replace the
+pre-upgrade audit.
 
 ### Interaction with BindDefinition
 
