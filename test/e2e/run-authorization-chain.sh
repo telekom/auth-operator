@@ -107,6 +107,12 @@ nodes:
   kubeadmConfigPatches:
   - |
     kind: ClusterConfiguration
+    # The cluster is thrown away after the test. Without fsync, slow disks of
+    # the CI runners do not cause "etcdserver: request timed out".
+    etcd:
+      local:
+        extraArgs:
+          unsafe-no-fsync: "true"
     apiServer:
       extraVolumes:
       - name: chain-e2e
