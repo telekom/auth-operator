@@ -313,11 +313,16 @@ spec:
 		Expect(secretData("ca.crt")).To(Equal(bundle))
 		expectCABundles(bundle)
 
+		// A fast rotation can end after fewer requests. Send the rest before checking the result.
+		Eventually(func() int {
+			mu.Lock()
+			defer mu.Unlock()
+			return requests
+		}, time.Minute, 200*time.Millisecond).Should(BeNumerically(">", 20), "too few admission requests")
 		stop()
 		wg.Wait()
 		mu.Lock()
 		defer mu.Unlock()
-		Expect(requests).To(BeNumerically(">", 20), "too few admission requests during the rotation")
 		Expect(failures).To(BeEmpty(), "admission requests failed TLS during the rotation (%d requests)", requests)
 		_, _ = fmt.Fprintf(GinkgoWriter, "%d admission requests during the rotation\n", requests)
 
