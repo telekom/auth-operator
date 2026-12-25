@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	. "github.com/onsi/gomega"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -33,6 +34,7 @@ import (
 	"github.com/telekom/auth-operator/pkg/conditions"
 	"github.com/telekom/auth-operator/pkg/discovery"
 	"github.com/telekom/auth-operator/pkg/helpers"
+	"github.com/telekom/auth-operator/pkg/metrics"
 )
 
 func TestClassifyFailure(t *testing.T) {
@@ -367,6 +369,8 @@ func TestReconcile_BlockedDefinitionReplacesOldStalledStatus(t *testing.T) {
 	for name, tc := range map[string]struct {
 		definition client.Object
 		owned      client.Object
+		// Condition of the namespace after the removal; empty for a kind without RoleBindings.
+		namespaceReason authorizationv1alpha1.AuthZConditionReason
 	}{
 		"BindDefinition": {
 			&authorizationv1alpha1.BindDefinition{
@@ -374,6 +378,7 @@ func TestReconcile_BlockedDefinitionReplacesOldStalledStatus(t *testing.T) {
 				Spec:       authorizationv1alpha1.BindDefinitionSpec{TargetName: targetName, Subjects: subjects, RoleBindings: bindings},
 			},
 			binding(authorizationv1alpha1.BindDefinitionKind),
+			authorizationv1alpha1.RoleBindingsPendingReason,
 		},
 		"RestrictedBindDefinition": {
 			&authorizationv1alpha1.RestrictedBindDefinition{
@@ -383,6 +388,7 @@ func TestReconcile_BlockedDefinitionReplacesOldStalledStatus(t *testing.T) {
 				},
 			},
 			binding(authorizationv1alpha1.RestrictedBindDefinitionKind),
+			authorizationv1alpha1.RoleBindingsNotRequiredReason,
 		},
 		"RestrictedRoleDefinition": {
 			&authorizationv1alpha1.RestrictedRoleDefinition{
@@ -397,6 +403,7 @@ func TestReconcile_BlockedDefinitionReplacesOldStalledStatus(t *testing.T) {
 					restrictedTestOwnerRef(authorizationv1alpha1.RestrictedRoleDefinitionKind, "blocked", "blocked-uid"),
 				},
 			}},
+			"",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -407,9 +414,11 @@ func TestReconcile_BlockedDefinitionReplacesOldStalledStatus(t *testing.T) {
 			s := newTestScheme()
 			c := fake.NewClientBuilder().WithScheme(s).
 				WithObjects(tc.definition, tc.owned,
-					&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}},
+					&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace, Labels: map[string]string{
+						authorizationv1alpha1.LabelKeyOwner: authorizationv1alpha1.OwnerTenant,
+					}}},
 					&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: existingRole}}).
-				WithStatusSubresource(tc.definition).
+				WithStatusSubresource(tc.definition, &corev1.Namespace{}).
 				WithInterceptorFuncs(interceptor.Funcs{
 					Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
 						if refuse {
@@ -440,11 +449,17 @@ func TestReconcile_BlockedDefinitionReplacesOldStalledStatus(t *testing.T) {
 				return obj
 			}
 			g.Expect(conditions.IsStalled(current())).To(BeTrue())
+			expectNamespace := func(reason authorizationv1alpha1.AuthZConditionReason) {
+				if tc.namespaceReason != "" {
+					g.Expect(namespaceBindingsReason(g, c, namespace)).To(Equal(string(reason)))
+				}
+			}
 
 			_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
 			g.Expect(apierrors.IsForbidden(err)).To(BeTrue(), "a refused removal must be returned, got %v", err)
 			g.Expect(isRetrying(current())).To(BeTrue())
 			g.Expect(conditions.GetMessage(current(), conditions.ReconcilingConditionType)).To(ContainSubstring(detailAuthorizationDenied))
+			expectNamespace(authorizationv1alpha1.RoleBindingsPendingReason)
 
 			refuse = false
 			_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
@@ -453,6 +468,7 @@ func TestReconcile_BlockedDefinitionReplacesOldStalledStatus(t *testing.T) {
 			g.Expect(conditions.IsStalled(blocked)).To(BeFalse())
 			g.Expect(isRetrying(blocked)).To(BeTrue())
 			g.Expect(apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(tc.owned), tc.owned))).To(BeTrue(), "access must be removed")
+			expectNamespace(tc.namespaceReason)
 
 			for range 3 {
 				_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
@@ -461,4 +477,60 @@ func TestReconcile_BlockedDefinitionReplacesOldStalledStatus(t *testing.T) {
 			g.Expect(current().GetResourceVersion()).To(Equal(blocked.GetResourceVersion()), "an unchanged status must not be written again")
 		})
 	}
+}
+
+func namespaceBindingsReason(g *WithT, c client.Client, name string) string {
+	ctx := context.Background()
+	key := types.NamespacedName{Name: name}
+	_, err := newTestNamespaceStatusReconciler(c, true).Reconcile(ctx, reconcile.Request{NamespacedName: key})
+	g.Expect(err).NotTo(HaveOccurred())
+	ns := &corev1.Namespace{}
+	g.Expect(c.Get(ctx, key, ns)).To(Succeed())
+	return conditions.GetReason(conditions.NewNamespaceWrapper(ns), authorizationv1alpha1.RoleBindingsReadyCondition)
+}
+
+// Under missing-role-policy=error a deleted role takes the RoleBinding with it, and a role created again brings it
+// back. Meanwhile a finalizer of somebody else can hold the RoleBinding, which then still grants access.
+func TestReconcile_RoleCreatedAgainRestoresRemovedBinding(t *testing.T) {
+	g := NewWithT(t)
+	ctx := context.Background()
+	bd := nsStatusTestBindDefinition()
+	bd.Annotations = map[string]string{
+		authorizationv1alpha1.MissingRolePolicyAnnotation: string(authorizationv1alpha1.MissingRolePolicyError),
+	}
+	r, c := newRefusalFixture(nil, bd, nsStatusTestNamespaceObj(true), nsStatusTestClusterRole())
+	rb := ownedRoleBinding("tenant-edit-binding")
+	expectState := func(retrying bool, reason authorizationv1alpha1.AuthZConditionReason) {
+		t.Helper()
+		g.Expect(reconcileTenantBD(r)).To(Succeed())
+		updated := &authorizationv1alpha1.BindDefinition{}
+		g.Expect(c.Get(ctx, client.ObjectKeyFromObject(bd), updated)).To(Succeed())
+		g.Expect(isRetrying(updated)).To(Equal(retrying))
+		g.Expect(conditions.IsReady(updated)).To(Equal(!retrying))
+		g.Expect(namespaceBindingsReason(g, c, nsStatusTestNamespace)).To(Equal(string(reason)))
+	}
+
+	expectState(false, authorizationv1alpha1.RoleBindingsReconciledReason)
+
+	g.Expect(c.Get(ctx, client.ObjectKeyFromObject(rb), rb)).To(Succeed())
+	rb.Finalizers = []string{"example.com/hold"}
+	g.Expect(c.Update(ctx, rb)).To(Succeed())
+	g.Expect(c.Delete(ctx, nsStatusTestClusterRole())).To(Succeed())
+	deleted := metrics.RBACResourcesDeleted.WithLabelValues(metrics.ResourceRoleBinding)
+	before := testutil.ToFloat64(deleted)
+	for range 2 {
+		expectState(true, authorizationv1alpha1.RoleBindingsPendingReason)
+		g.Expect(c.Get(ctx, client.ObjectKeyFromObject(rb), rb)).To(Succeed())
+		g.Expect(rb.DeletionTimestamp).NotTo(BeNil())
+	}
+	g.Expect(testutil.ToFloat64(deleted)-before).To(BeEquivalentTo(1), "a terminating RoleBinding must not be deleted again")
+
+	rb.Finalizers = nil
+	g.Expect(c.Update(ctx, rb)).To(Succeed())
+	expectState(true, authorizationv1alpha1.RoleBindingsPendingReason)
+	g.Expect(roleBindingNames(g, c)).To(BeEmpty())
+
+	g.Expect(c.Create(ctx, nsStatusTestClusterRole())).To(Succeed())
+	expectState(false, authorizationv1alpha1.RoleBindingsReconciledReason)
+	g.Expect(roleBindingNames(g, c)).To(ConsistOf("tenant-edit-binding"))
 }
