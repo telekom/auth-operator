@@ -105,7 +105,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   policy that never arrives only when their timeout ends. As before, the
   bindings and roles of these definitions are removed meanwhile. Alerts that
   match `Stalled` for these cases must also match `Retrying`. The Stalled reason
-  `MissingRoleRefs` is no longer set.
+  `MissingRoleRefs`, which only release candidates of v0.5.0 had, is no longer
+  set.
 - `auth-operator` reports command errors (for example a missing kubeconfig)
   as an error log line, `command failed`, instead of cobra's `Error:` text
   and usage.

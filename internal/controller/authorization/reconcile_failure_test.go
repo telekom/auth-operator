@@ -29,6 +29,7 @@ import (
 
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 	authorizationv1alpha1ac "github.com/telekom/auth-operator/api/authorization/v1alpha1/applyconfiguration/authorization/v1alpha1"
+	"github.com/telekom/auth-operator/api/authorization/v1alpha1/applyconfiguration/ssa"
 	"github.com/telekom/auth-operator/pkg/conditions"
 	"github.com/telekom/auth-operator/pkg/discovery"
 	"github.com/telekom/auth-operator/pkg/helpers"
@@ -331,6 +332,133 @@ func TestReconcile_MissingDependencyIsRetriedUntilItExists(t *testing.T) {
 			g.Expect(stalledAtFirst).To(BeFalse(), "recovers without help, so it must not be Stalled")
 			g.Expect(isRetrying(blocked)).To(BeTrue())
 			g.Expect(conditions.Get(blocked, conditions.ReconcilingConditionType).Message).To(ContainSubstring(tc.detail))
+		})
+	}
+}
+
+// A definition that an earlier version left Stalled waits for a role or an RBACPolicy, and the API server first
+// refuses to remove its access.
+func TestReconcile_BlockedDefinitionReplacesOldStalledStatus(t *testing.T) {
+	const targetName, existingRole, namespace = "blocked-target", "existing-role", "team-a"
+	meta := func(finalizer string) metav1.ObjectMeta {
+		return metav1.ObjectMeta{
+			Name: "blocked", UID: "blocked-uid", Generation: 1, Finalizers: []string{finalizer},
+			Annotations: map[string]string{
+				authorizationv1alpha1.MissingRolePolicyAnnotation: string(authorizationv1alpha1.MissingRolePolicyError),
+			},
+		}
+	}
+	subjects := []rbacv1.Subject{{Kind: rbacv1.UserKind, Name: "alice", APIGroup: rbacv1.GroupName}}
+	bindings := []authorizationv1alpha1.NamespaceBinding{{
+		Namespace: namespace, ClusterRoleRefs: []string{existingRole, "missing-role"},
+	}}
+	policyRef := authorizationv1alpha1.RBACPolicyReference{Name: "missing-policy"}
+	binding := func(kind string) client.Object {
+		return &rbacv1.RoleBinding{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: helpers.BuildBindingName(targetName, existingRole), Namespace: namespace,
+				OwnerReferences: []metav1.OwnerReference{restrictedTestOwnerRef(kind, "blocked", "blocked-uid")},
+			},
+			RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: existingRole},
+			Subjects: subjects,
+		}
+	}
+
+	for name, tc := range map[string]struct {
+		definition client.Object
+		owned      client.Object
+	}{
+		"BindDefinition": {
+			&authorizationv1alpha1.BindDefinition{
+				ObjectMeta: meta(authorizationv1alpha1.BindDefinitionFinalizer),
+				Spec:       authorizationv1alpha1.BindDefinitionSpec{TargetName: targetName, Subjects: subjects, RoleBindings: bindings},
+			},
+			binding(authorizationv1alpha1.BindDefinitionKind),
+		},
+		"RestrictedBindDefinition": {
+			&authorizationv1alpha1.RestrictedBindDefinition{
+				ObjectMeta: meta(authorizationv1alpha1.RestrictedBindDefinitionFinalizer),
+				Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+					PolicyRef: policyRef, TargetName: targetName, Subjects: subjects, RoleBindings: bindings,
+				},
+			},
+			binding(authorizationv1alpha1.RestrictedBindDefinitionKind),
+		},
+		"RestrictedRoleDefinition": {
+			&authorizationv1alpha1.RestrictedRoleDefinition{
+				ObjectMeta: meta(authorizationv1alpha1.RestrictedRoleDefinitionFinalizer),
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					PolicyRef: policyRef, TargetName: targetName, TargetRole: authorizationv1alpha1.DefinitionClusterRole,
+				},
+			},
+			&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{
+				Name: targetName,
+				OwnerReferences: []metav1.OwnerReference{
+					restrictedTestOwnerRef(authorizationv1alpha1.RestrictedRoleDefinitionKind, "blocked", "blocked-uid"),
+				},
+			}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := NewWithT(t)
+			ctx := context.Background()
+			key := client.ObjectKeyFromObject(tc.definition)
+			refuse := true
+			s := newTestScheme()
+			c := fake.NewClientBuilder().WithScheme(s).
+				WithObjects(tc.definition, tc.owned,
+					&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}},
+					&rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: existingRole}}).
+				WithStatusSubresource(tc.definition).
+				WithInterceptorFuncs(interceptor.Funcs{
+					Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+						if refuse {
+							return apierrors.NewForbidden(schema.GroupResource{Group: rbacv1.GroupName}, obj.GetName(), errors.New("denied"))
+						}
+						return c.Delete(ctx, obj, opts...)
+					},
+				}).Build()
+			recorder := events.NewFakeRecorder(100)
+
+			g.Expect(c.Get(ctx, key, tc.definition)).To(Succeed())
+			conditions.MarkStalled(tc.definition.(conditions.Setter), 1, authorizationv1alpha1.StalledReasonMissingRoleRefs, "old status")
+			var r reconcile.Reconciler
+			switch definition := tc.definition.(type) {
+			case *authorizationv1alpha1.BindDefinition:
+				g.Expect(ssa.ApplyBindDefinitionStatus(ctx, c, definition)).To(Succeed())
+				r = &BindDefinitionReconciler{client: c, scheme: s, recorder: recorder}
+			case *authorizationv1alpha1.RestrictedBindDefinition:
+				g.Expect(ssa.ApplyRestrictedBindDefinitionStatus(ctx, c, definition)).To(Succeed())
+				r = NewRestrictedBindDefinitionReconciler(c, s, recorder)
+			case *authorizationv1alpha1.RestrictedRoleDefinition:
+				g.Expect(ssa.ApplyRestrictedRoleDefinitionStatus(ctx, c, definition)).To(Succeed())
+				r = &RestrictedRoleDefinitionReconciler{client: c, scheme: s, recorder: recorder}
+			}
+			current := func() RestrictedPolicyObject {
+				obj := tc.definition.DeepCopyObject().(RestrictedPolicyObject)
+				g.Expect(c.Get(ctx, key, obj)).To(Succeed())
+				return obj
+			}
+			g.Expect(conditions.IsStalled(current())).To(BeTrue())
+
+			_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+			g.Expect(apierrors.IsForbidden(err)).To(BeTrue(), "a refused removal must be returned, got %v", err)
+			g.Expect(isRetrying(current())).To(BeTrue())
+			g.Expect(conditions.GetMessage(current(), conditions.ReconcilingConditionType)).To(ContainSubstring(detailAuthorizationDenied))
+
+			refuse = false
+			_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+			g.Expect(err).NotTo(HaveOccurred())
+			blocked := current()
+			g.Expect(conditions.IsStalled(blocked)).To(BeFalse())
+			g.Expect(isRetrying(blocked)).To(BeTrue())
+			g.Expect(apierrors.IsNotFound(c.Get(ctx, client.ObjectKeyFromObject(tc.owned), tc.owned))).To(BeTrue(), "access must be removed")
+
+			for range 3 {
+				_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+				g.Expect(err).NotTo(HaveOccurred())
+			}
+			g.Expect(current().GetResourceVersion()).To(Equal(blocked.GetResourceVersion()), "an unchanged status must not be written again")
 		})
 	}
 }

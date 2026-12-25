@@ -111,8 +111,9 @@ For the operator's own requests, `Forbidden` is retried because admission plugin
 after a CRD was installed. If it persists, the resource stays `Retrying` and the
 message says `authorization denied`.
 
-A missing role or RBACPolicy can still arrive, for example with the same Helm
-release, and the definition then recovers without a change to it. The operator
+A missing role or RBACPolicy can still arrive, for example when a role is deleted
+and created again, and the definition then recovers without a change to it. The
+admission webhooks reject a new definition in this state. The operator
 has removed the bindings or the role of the definition by then. If the role or
 the RBACPolicy never arrives, Helm and Flux report the failure when their
 timeout ends, not at once.

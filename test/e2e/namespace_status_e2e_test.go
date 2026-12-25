@@ -251,7 +251,7 @@ spec:
 		Consistently(conditionField(notOptedIn, "type"), "10s", pollingInterval).Should(BeEmpty())
 	})
 
-	It("returns to Pending when a ClusterRole is deleted and keeps a missing-role-policy=error stall Pending", func() {
+	It("returns to Pending when a ClusterRole is deleted and stays Pending while missing-role-policy=error is retried", func() {
 		const (
 			strictBD     = "nsstatus-e2e-strict"
 			strictRole   = "nsstatus-e2e-strict-role"
