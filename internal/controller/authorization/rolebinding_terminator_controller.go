@@ -27,9 +27,7 @@ import (
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/log"
-	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 	conditions "github.com/telekom/auth-operator/pkg/conditions"
@@ -137,9 +135,7 @@ func (r *RoleBindingTerminator) SetupWithManager(mgr ctrl.Manager, concurrency i
 	}
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&rbacv1.RoleBinding{}).
-		WithOptions(controller.TypedOptions[reconcile.Request]{
-			MaxConcurrentReconciles: concurrency,
-		}).
+		WithOptions(controllerOptions(concurrency)).
 		Complete(r)
 }
 

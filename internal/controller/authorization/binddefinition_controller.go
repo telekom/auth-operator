@@ -23,7 +23,6 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
@@ -176,11 +175,15 @@ func (r *BindDefinitionReconciler) SetupWithManager(mgr ctrl.Manager, concurrenc
 		r.reader = mgr.GetAPIReader()
 	}
 	return ctrl.NewControllerManagedBy(mgr).
-		// control BindDefinitions
-		For(&authorizationv1alpha1.BindDefinition{}).
-		WithOptions(controller.TypedOptions[reconcile.Request]{
-			MaxConcurrentReconciles: concurrency,
-		}).
+		// Skip status-only updates: our own status writes would trigger the next attempt at once and bypass the
+		// backoff. Labels are copied to the bindings and annotations hold settings such as missing-role-policy,
+		// but neither changes the generation. A deletion request does.
+		For(&authorizationv1alpha1.BindDefinition{}, builder.WithPredicates(predicate.Or(
+			predicate.GenerationChangedPredicate{},
+			predicate.LabelChangedPredicate{},
+			predicate.AnnotationChangedPredicate{},
+		))).
+		WithOptions(controllerOptions(concurrency)).
 		// watch namespaces to:
 		// - refresh bindings when labels change
 		// - remove finalizers of owned resources during termination

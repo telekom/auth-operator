@@ -213,6 +213,13 @@ The auth-operator consists of two main components:
 | RoleDefinition | 60 seconds | Drift protection, CRD discovery |
 | BindDefinition | 60 seconds | Drift protection |
 | BindDefinition (missing refs) | 10s → 5min (exponential backoff) | Recovery with reduced API load |
+| Any resource after an error | 5ms → 60s (exponential backoff) | Retry, for example of a refused change |
+
+Changes of a BindDefinition's spec, labels or annotations, its deletion, and
+changes of its ClusterRoleBindings and RoleBindings are handled at once. Changes
+of its ServiceAccounts, and a status or finalizer edited by hand, are corrected
+at the next interval: within 60 seconds, or up to 5 minutes while referenced
+roles are missing.
 
 ### Using Restricted CRDs
 
