@@ -176,8 +176,14 @@ func (r *BindDefinitionReconciler) SetupWithManager(mgr ctrl.Manager, concurrenc
 		r.reader = mgr.GetAPIReader()
 	}
 	return ctrl.NewControllerManagedBy(mgr).
-		// control BindDefinitions
-		For(&authorizationv1alpha1.BindDefinition{}).
+		// Skip status-only updates: our own status writes would trigger the next attempt at once and bypass the
+		// backoff. Labels are copied to the bindings and annotations hold settings such as missing-role-policy,
+		// but neither changes the generation. A deletion request does.
+		For(&authorizationv1alpha1.BindDefinition{}, builder.WithPredicates(predicate.Or(
+			predicate.GenerationChangedPredicate{},
+			predicate.LabelChangedPredicate{},
+			predicate.AnnotationChangedPredicate{},
+		))).
 		WithOptions(controller.TypedOptions[reconcile.Request]{
 			MaxConcurrentReconciles: concurrency,
 		}).
