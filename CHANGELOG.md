@@ -160,7 +160,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   RestrictedBindDefinition with a ServiceAccount error. After a rename the old
   binding is therefore removed even if the new one cannot be created yet.
 - A deleted BindDefinition no longer disappears while the API server refuses to
-  delete one of its outdated bindings. It stays until the binding is gone.
+  delete one of its outdated bindings. It stays until the API server
+  has accepted the deletion of all its bindings.
 
 ### Security
 

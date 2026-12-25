@@ -1203,7 +1203,7 @@ func (r *BindDefinitionReconciler) pruneStaleBindingResources(
 	}
 	for i := range crbs {
 		crb := &crbs[i]
-		if _, ok := desiredCRBs[crb.Name]; ok {
+		if _, ok := desiredCRBs[crb.Name]; ok || !crb.DeletionTimestamp.IsZero() {
 			continue
 		}
 		logger.Info("pruning stale ClusterRoleBinding", "name", crb.Name, "bindDefinition", bindDef.Name)
@@ -1223,7 +1223,7 @@ func (r *BindDefinitionReconciler) pruneStaleBindingResources(
 	for i := range rbs {
 		rb := &rbs[i]
 		key := rb.Namespace + "/" + rb.Name
-		if _, ok := desiredRBs[key]; ok {
+		if _, ok := desiredRBs[key]; ok || !rb.DeletionTimestamp.IsZero() {
 			continue
 		}
 		logger.Info("pruning stale RoleBinding", "namespace", rb.Namespace, "name", rb.Name, "bindDefinition", bindDef.Name)

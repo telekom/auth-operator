@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	. "github.com/onsi/gomega"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -23,6 +24,7 @@ import (
 
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 	"github.com/telekom/auth-operator/pkg/conditions"
+	"github.com/telekom/auth-operator/pkg/metrics"
 )
 
 // newRefusalFixture returns a BindDefinition controller whose API server refuses to delete the named bindings.
@@ -206,6 +208,23 @@ func TestReconcileDelete_RefusedRemovalOfOutdatedBindingKeepsFinalizer(t *testin
 	g.Expect(reconcileTenantBD(r)).To(Succeed())
 	g.Expect(roleBindingNames(g, c)).To(BeEmpty())
 	g.Expect(apierrors.IsNotFound(c.Get(context.Background(), client.ObjectKeyFromObject(bd), bd))).To(BeTrue())
+}
+
+// A RoleBinding with a finalizer still exists after its deletion was accepted.
+func TestReconcileDelete_CountsTerminatingBindingOnce(t *testing.T) {
+	g := NewWithT(t)
+	now := metav1.Now()
+	bd := nsStatusTestBindDefinition()
+	bd.DeletionTimestamp = &now
+	bd.Finalizers = []string{authorizationv1alpha1.BindDefinitionFinalizer}
+	rb := ownedRoleBinding("tenant-edit-binding")
+	rb.Finalizers = []string{authorizationv1alpha1.RoleBindingFinalizer}
+	r, _ := newRefusalFixture(nil, bd, rb, nsStatusTestNamespaceObj(true))
+	deleted := metrics.RBACResourcesDeleted.WithLabelValues(metrics.ResourceRoleBinding)
+	before := testutil.ToFloat64(deleted)
+
+	g.Expect(reconcileTenantBD(r)).To(Succeed())
+	g.Expect(testutil.ToFloat64(deleted) - before).To(BeEquivalentTo(1))
 }
 
 func TestRBD_ReconcileResources_ServiceAccountErrorDoesNotKeepOutdatedBindings(t *testing.T) {
