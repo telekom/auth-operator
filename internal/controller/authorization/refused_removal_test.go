@@ -187,6 +187,27 @@ func TestReconcileDelete_OneRefusedRemovalDoesNotKeepOtherBindings(t *testing.T)
 	g.Expect(c.Get(context.Background(), client.ObjectKeyFromObject(bd), bd)).To(Succeed(), "the finalizer stays until all are gone")
 }
 
+// Nothing in the spec leads to an outdated binding any more, so the finalizer must wait for it.
+func TestReconcileDelete_RefusedRemovalOfOutdatedBindingKeepsFinalizer(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+	now := metav1.Now()
+	bd := nsStatusTestBindDefinition()
+	bd.DeletionTimestamp = &now
+	bd.Finalizers = []string{authorizationv1alpha1.BindDefinitionFinalizer}
+	refused := map[string]bool{"outdated": true}
+	r, c := newRefusalFixture(refused, bd, ownedRoleBinding("tenant-edit-binding"), ownedRoleBinding("outdated"), nsStatusTestNamespaceObj(true))
+
+	g.Expect(apierrors.IsForbidden(reconcileTenantBD(r))).To(BeTrue())
+	g.Expect(roleBindingNames(g, c)).To(ConsistOf("outdated"))
+	g.Expect(c.Get(context.Background(), client.ObjectKeyFromObject(bd), bd)).To(Succeed())
+
+	delete(refused, "outdated")
+	g.Expect(reconcileTenantBD(r)).To(Succeed())
+	g.Expect(roleBindingNames(g, c)).To(BeEmpty())
+	g.Expect(apierrors.IsNotFound(c.Get(context.Background(), client.ObjectKeyFromObject(bd), bd))).To(BeTrue())
+}
+
 func TestRBD_ReconcileResources_ServiceAccountErrorDoesNotKeepOutdatedBindings(t *testing.T) {
 	g := NewWithT(t)
 	rbd := &authorizationv1alpha1.RestrictedBindDefinition{
@@ -194,13 +215,19 @@ func TestRBD_ReconcileResources_ServiceAccountErrorDoesNotKeepOutdatedBindings(t
 		Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
 			TargetName: "tenant",
 			Subjects:   []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: "app", Namespace: nsStatusTestNamespace}},
+			RoleBindings: []authorizationv1alpha1.NamespaceBinding{{
+				Namespace: nsStatusTestNamespace, ClusterRoleRefs: []string{"edit"},
+			}},
 		},
 	}
 	outdated := nsStatusTestRoleBinding(metav1.OwnerReference{
 		APIVersion: authorizationv1alpha1.GroupVersion.String(), Kind: authorizationv1alpha1.RestrictedBindDefinitionKind,
 		Name: rbd.Name, UID: rbd.UID, Controller: new(true),
 	})
-	r, c := newRBDTestReconciler(rbd, outdated, nsStatusTestNamespaceObj(true))
+	outdated.Name = "outdated"
+	required := outdated.DeepCopy()
+	required.Name = "tenant-edit-binding"
+	r, c := newRBDTestReconciler(rbd, outdated, required, nsStatusTestNamespaceObj(true))
 	errServiceAccount := errors.New("no ServiceAccounts today")
 	failing := interceptor.NewClient(c.(client.WithWatch), interceptor.Funcs{
 		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
@@ -213,5 +240,5 @@ func TestRBD_ReconcileResources_ServiceAccountErrorDoesNotKeepOutdatedBindings(t
 	r.client = failing
 
 	g.Expect(r.rbdReconcileResources(rbdCtx(), rbd, failing, &authorizationv1alpha1.SACreationConfig{AllowAutoCreate: true})).To(MatchError(errServiceAccount))
-	g.Expect(roleBindingNames(g, c)).To(BeEmpty())
+	g.Expect(roleBindingNames(g, c)).To(ConsistOf("tenant-edit-binding"))
 }

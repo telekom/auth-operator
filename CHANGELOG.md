@@ -151,11 +151,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for example because the API server refused to delete it after the namespace
   left a BindDefinition or the BindDefinition was deleted. It now reports
   `AuthOperatorRoleBindingsPending` until the RoleBinding is gone. During a
-  normal removal the condition can be `False` for a moment.
+  normal removal the condition can be `False` for a moment. If the
+  RestrictedBindDefinition controller is disabled, leftover RoleBindings of its
+  definitions keep the condition `False` until they are deleted by hand.
 - A lasting error in one binding of a BindDefinition, for example a name that
   somebody else owns, no longer prevents the removal of its outdated bindings,
   also while the BindDefinition is being deleted. The same now applies to a
-  RestrictedBindDefinition with a ServiceAccount error.
+  RestrictedBindDefinition with a ServiceAccount error. After a rename the old
+  binding is therefore removed even if the new one cannot be created yet.
+- A deleted BindDefinition no longer disappears while the API server refuses to
+  delete one of its outdated bindings. It stays until the binding is gone.
 
 ### Security
 

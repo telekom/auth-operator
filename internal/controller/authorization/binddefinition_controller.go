@@ -1207,7 +1207,9 @@ func (r *BindDefinitionReconciler) pruneStaleBindingResources(
 			continue
 		}
 		logger.Info("pruning stale ClusterRoleBinding", "name", crb.Name, "bindDefinition", bindDef.Name)
-		if err := deleteClient.Delete(ctx, crb); err != nil && !apierrors.IsNotFound(err) {
+		if err := deleteClient.Delete(ctx, crb); apierrors.IsNotFound(err) {
+			continue
+		} else if err != nil {
 			pruneErrors = append(pruneErrors, fmt.Errorf("delete stale ClusterRoleBinding %s: %w", crb.Name, err))
 			continue
 		}
@@ -1225,7 +1227,9 @@ func (r *BindDefinitionReconciler) pruneStaleBindingResources(
 			continue
 		}
 		logger.Info("pruning stale RoleBinding", "namespace", rb.Namespace, "name", rb.Name, "bindDefinition", bindDef.Name)
-		if err := deleteClient.Delete(ctx, rb); err != nil && !apierrors.IsNotFound(err) {
+		if err := deleteClient.Delete(ctx, rb); apierrors.IsNotFound(err) {
+			continue
+		} else if err != nil {
 			pruneErrors = append(pruneErrors, fmt.Errorf("delete stale RoleBinding %s/%s: %w", rb.Namespace, rb.Name, err))
 			continue
 		}
@@ -1656,7 +1660,7 @@ func (r *BindDefinitionReconciler) clearGeneratedServiceAccountsStatus(
 func (r *BindDefinitionReconciler) reconcileDelete(
 	ctx context.Context,
 	bindDefinition *authorizationv1alpha1.BindDefinition,
-) (result ctrl.Result, retErr error) {
+) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 	logger.V(1).Info("starting reconcileDelete",
 		"bindDefinition", bindDefinition.Name, "namespace", bindDefinition.Namespace)
@@ -1673,42 +1677,13 @@ func (r *BindDefinitionReconciler) reconcileDelete(
 		return ctrl.Result{}, fmt.Errorf("apply delete condition for BindDefinition %s: %w", bindDefinition.Name, err)
 	}
 
-	// One failing step must not keep the remaining bindings, which still grant access.
-	defer func() {
-		if retErr == nil {
-			return
-		}
-		if err := r.pruneStaleBindingResources(ctx, bindDefinition, nil, nil, r.client); err != nil {
-			retErr = errors.Join(retErr, fmt.Errorf("delete remaining bindings of BindDefinition %s: %w", bindDefinition.Name, err))
-		}
-	}()
-
-	// Clean up tracking annotations from external ServiceAccounts
-	if err := r.cleanupExternalSAReferences(ctx, bindDefinition); err != nil {
-		return ctrl.Result{}, fmt.Errorf("cleanup external ServiceAccount references for BindDefinition %s: %w", bindDefinition.Name, err)
+	err := r.deleteSpecResources(ctx, bindDefinition)
+	// Remaining bindings still grant access: outdated ones, and all others if a step failed.
+	if pruneErr := r.pruneStaleBindingResources(ctx, bindDefinition, nil, nil, r.client); pruneErr != nil {
+		err = errors.Join(err, fmt.Errorf("delete remaining bindings of BindDefinition %s: %w", bindDefinition.Name, pruneErr))
 	}
-
-	// An opt-out may have been added after this BindDefinition last reconciled.
-	// Detach historical owner/source metadata before excluding explicit refs from
-	// deletion cleanup, otherwise garbage collection could delete an externally
-	// managed ServiceAccount when the finalizer is removed.
-	if err := r.detachExplicitExternalServiceAccounts(ctx, bindDefinition); err != nil {
-		return ctrl.Result{}, fmt.Errorf("detach explicitly external ServiceAccounts for BindDefinition %s: %w", bindDefinition.Name, err)
-	}
-
-	// Delete ServiceAccounts
-	if err := r.deleteSubjectServiceAccounts(ctx, bindDefinition); err != nil {
-		return ctrl.Result{}, fmt.Errorf("delete ServiceAccounts for BindDefinition %s: %w", bindDefinition.Name, err)
-	}
-
-	// Delete ClusterRoleBindings
-	if err := r.deleteAllClusterRoleBindings(ctx, bindDefinition); err != nil {
-		return ctrl.Result{}, fmt.Errorf("delete ClusterRoleBindings for BindDefinition %s: %w", bindDefinition.Name, err)
-	}
-
-	// Delete RoleBindings
-	if err := r.deleteAllRoleBindings(ctx, bindDefinition); err != nil {
-		return ctrl.Result{}, fmt.Errorf("delete RoleBindings for BindDefinition %s: %w", bindDefinition.Name, err)
+	if err != nil {
+		return ctrl.Result{}, err
 	}
 
 	// Mark finalizer as removed (DeleteCondition already set at start of deletion)
@@ -1730,6 +1705,41 @@ func (r *BindDefinitionReconciler) reconcileDelete(
 	logger.V(1).Info("reconcileDelete completed successfully", "bindDefinitionName", bindDefinition.Name)
 
 	return ctrl.Result{}, nil
+}
+
+// deleteSpecResources releases external ServiceAccounts and deletes the resources that the spec describes.
+func (r *BindDefinitionReconciler) deleteSpecResources(
+	ctx context.Context,
+	bindDefinition *authorizationv1alpha1.BindDefinition,
+) error {
+	// Clean up tracking annotations from external ServiceAccounts
+	if err := r.cleanupExternalSAReferences(ctx, bindDefinition); err != nil {
+		return fmt.Errorf("cleanup external ServiceAccount references for BindDefinition %s: %w", bindDefinition.Name, err)
+	}
+
+	// An opt-out may have been added after this BindDefinition last reconciled.
+	// Detach historical owner/source metadata before excluding explicit refs from
+	// deletion cleanup, otherwise garbage collection could delete an externally
+	// managed ServiceAccount when the finalizer is removed.
+	if err := r.detachExplicitExternalServiceAccounts(ctx, bindDefinition); err != nil {
+		return fmt.Errorf("detach explicitly external ServiceAccounts for BindDefinition %s: %w", bindDefinition.Name, err)
+	}
+
+	// Delete ServiceAccounts
+	if err := r.deleteSubjectServiceAccounts(ctx, bindDefinition); err != nil {
+		return fmt.Errorf("delete ServiceAccounts for BindDefinition %s: %w", bindDefinition.Name, err)
+	}
+
+	// Delete ClusterRoleBindings
+	if err := r.deleteAllClusterRoleBindings(ctx, bindDefinition); err != nil {
+		return fmt.Errorf("delete ClusterRoleBindings for BindDefinition %s: %w", bindDefinition.Name, err)
+	}
+
+	// Delete RoleBindings
+	if err := r.deleteAllRoleBindings(ctx, bindDefinition); err != nil {
+		return fmt.Errorf("delete RoleBindings for BindDefinition %s: %w", bindDefinition.Name, err)
+	}
+	return nil
 }
 
 func deleteBindDefinitionMetricSeries(name string) {
