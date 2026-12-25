@@ -98,6 +98,7 @@ var _ = Describe("Golden File Comparison Tests", Ordered, Label("golden"), func(
 		By("Waiting for webhook pods and configurations to be ready")
 		Expect(utils.WaitForPodsReady("control-plane=webhook-server", goldenNamespace, deployTimeout)).To(Succeed())
 		Expect(utils.WaitForServiceEndpoints(fmt.Sprintf("%s-webhook-service", goldenRelease), goldenNamespace, deployTimeout)).To(Succeed())
+		Expect(utils.WaitForWebhookReady(deployTimeout)).To(Succeed())
 	})
 
 	AfterAll(func() {
