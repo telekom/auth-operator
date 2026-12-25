@@ -30,6 +30,7 @@ import (
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 	authorizationv1alpha1ac "github.com/telekom/auth-operator/api/authorization/v1alpha1/applyconfiguration/authorization/v1alpha1"
 	"github.com/telekom/auth-operator/pkg/conditions"
+	"github.com/telekom/auth-operator/pkg/discovery"
 	"github.com/telekom/auth-operator/pkg/helpers"
 )
 
@@ -50,6 +51,7 @@ func TestClassifyFailure(t *testing.T) {
 		"invalid target role":   {fmt.Errorf("%w: got %q", ErrInvalidTargetRole, "x"), detailInvalidSpec, true},
 		"API invalid":           {fmt.Errorf("apply: %w", invalid), "API server rejected an invalid object", true},
 		"API bad request":       {apierrors.NewBadRequest("malformed"), "API server rejected a malformed request", true},
+		"missing roles":         {fmt.Errorf("%w (policy=error): x", ErrMissingRoleRefs), "referenced roles are missing", false},
 		"API forbidden":         {forbidden, "authorization denied", false},
 		"API not found":         {apierrors.NewNotFound(resource, "x"), "required resource not found", false},
 		"API conflict":          {apierrors.NewConflict(resource, "x", errors.New("changed")), "resource update conflict", false},
@@ -211,4 +213,124 @@ func TestReconcile_OwnershipConflictIsStalled(t *testing.T) {
 	g.Expect(conditions.GetReason(&updated, conditions.StalledConditionType)).
 		To(Equal(string(authorizationv1alpha1.StalledReasonError)))
 	g.Expect(conditions.Get(&updated, conditions.StalledConditionType).Message).To(ContainSubstring(detailOwnershipConflict))
+}
+
+// Roles and policies can arrive after the definition that needs them. The definition recovers without
+// a change to it, so tools that use kstatus must keep waiting instead of failing at once.
+func TestReconcile_MissingDependencyIsRetriedUntilItExists(t *testing.T) {
+	const roleName, policyName = "view", "late-policy"
+	newRole := func() client.Object { return &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: roleName}} }
+	newPolicy := func() *authorizationv1alpha1.RBACPolicy {
+		return rbdPolicyWithDefaultAllowances(&authorizationv1alpha1.RBACPolicy{
+			ObjectMeta: metav1.ObjectMeta{Name: policyName, Generation: 1},
+			Spec: authorizationv1alpha1.RBACPolicySpec{
+				AppliesTo:  authorizationv1alpha1.PolicyScope{Namespaces: []string{"*"}},
+				RoleLimits: &authorizationv1alpha1.RoleLimits{AllowClusterRoles: true},
+			},
+		})
+	}
+	deletingPolicy := newPolicy()
+	deletingPolicy.DeletionTimestamp = ptr.To(metav1.Now())
+	deletingPolicy.Finalizers = []string{"test/hold"}
+
+	clusterBinding := authorizationv1alpha1.ClusterBinding{ClusterRoleRefs: []string{roleName}}
+	bindDefinition := &authorizationv1alpha1.BindDefinition{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "late-bd", UID: "late-bd-uid", Generation: 1,
+			Annotations: map[string]string{
+				authorizationv1alpha1.MissingRolePolicyAnnotation: string(authorizationv1alpha1.MissingRolePolicyError),
+			},
+		},
+		Spec: authorizationv1alpha1.BindDefinitionSpec{
+			TargetName:          "late-target",
+			Subjects:            []rbacv1.Subject{{Kind: rbacv1.UserKind, Name: "alice", APIGroup: rbacv1.GroupName}},
+			ClusterRoleBindings: clusterBinding,
+		},
+	}
+	restrictedBind := &authorizationv1alpha1.RestrictedBindDefinition{
+		ObjectMeta: metav1.ObjectMeta{Name: "late-rbd", UID: "late-rbd-uid", Generation: 1},
+		Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+			PolicyRef:           authorizationv1alpha1.RBACPolicyReference{Name: policyName},
+			TargetName:          "late-target",
+			Subjects:            bindDefinition.Spec.Subjects,
+			ClusterRoleBindings: &clusterBinding,
+		},
+	}
+	restrictedRole := &authorizationv1alpha1.RestrictedRoleDefinition{
+		ObjectMeta: metav1.ObjectMeta{Name: "late-rrd", UID: "late-rrd-uid", Generation: 1},
+		Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+			PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: policyName},
+			TargetName: "late-generated-role",
+			TargetRole: authorizationv1alpha1.DefinitionClusterRole,
+		},
+	}
+
+	for name, tc := range map[string]struct {
+		definition client.Object
+		before     []client.Object
+		after      client.Object
+		detail     string
+	}{
+		"BindDefinition, role missing under missing-role-policy=error": {bindDefinition, nil, newRole(), "referenced roles are missing"},
+		"RestrictedBindDefinition, policy missing":                     {restrictedBind, []client.Object{newRole()}, newPolicy(), "policy not found"},
+		"RestrictedBindDefinition, policy deleting":                    {restrictedBind, []client.Object{newRole(), deletingPolicy}, newPolicy(), "policy deleting"},
+		"RestrictedRoleDefinition, policy missing":                     {restrictedRole, nil, newPolicy(), "policy not found"},
+		"RestrictedRoleDefinition, policy deleting":                    {restrictedRole, []client.Object{deletingPolicy}, newPolicy(), "policy deleting"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := NewWithT(t)
+			var (
+				r                  reconcile.Reconciler
+				c                  client.Client
+				recoveredCondition = conditions.ReadyConditionType
+			)
+			objs := append([]client.Object{tc.definition.DeepCopyObject().(client.Object)}, tc.before...)
+			switch tc.definition.(type) {
+			case *authorizationv1alpha1.BindDefinition:
+				s := newTestScheme()
+				c = fake.NewClientBuilder().WithScheme(s).WithObjects(objs...).WithStatusSubresource(objs[0]).Build()
+				r = &BindDefinitionReconciler{client: c, scheme: s, recorder: events.NewFakeRecorder(20)}
+			case *authorizationv1alpha1.RestrictedBindDefinition:
+				r, c = newRBDTestReconciler(objs...)
+			default:
+				var roles *RestrictedRoleDefinitionReconciler
+				roles, c = newRRDTestReconcilerFake(objs...)
+				// Not started: the reconcile ends after the policy check, before the API discovery.
+				roles.resourceTracker = discovery.NewResourceTracker(roles.scheme, nil)
+				recoveredCondition = authorizationv1alpha1.PolicyCompliantCondition
+				r = roles
+			}
+			ctx := rbdCtx()
+			key := client.ObjectKeyFromObject(tc.definition)
+			reconcileAndGet := func() conditions.Getter {
+				result, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(result.RequeueAfter).To(BeNumerically(">", 0))
+				updated := tc.definition.DeepCopyObject().(client.Object)
+				g.Expect(c.Get(ctx, key, updated)).To(Succeed())
+				return updated.(conditions.Getter)
+			}
+
+			blocked := reconcileAndGet()
+			g.Expect(conditions.IsReady(blocked)).To(BeFalse())
+			stalledAtFirst := conditions.IsStalled(blocked)
+
+			if len(tc.before) > 0 {
+				if policy, ok := tc.before[len(tc.before)-1].(*authorizationv1alpha1.RBACPolicy); ok {
+					current := &authorizationv1alpha1.RBACPolicy{}
+					g.Expect(c.Get(ctx, client.ObjectKeyFromObject(policy), current)).To(Succeed())
+					current.Finalizers = nil
+					g.Expect(c.Update(ctx, current)).To(Succeed())
+				}
+			}
+			g.Expect(c.Create(ctx, tc.after)).To(Succeed())
+			recovered := reconcileAndGet()
+			g.Expect(conditions.Get(recovered, recoveredCondition)).To(HaveField("Status", metav1.ConditionTrue),
+				"must recover without a change to the definition")
+
+			g.Expect(stalledAtFirst).To(BeFalse(), "recovers without help, so it must not be Stalled")
+			g.Expect(isRetrying(blocked)).To(BeTrue())
+			g.Expect(conditions.Get(blocked, conditions.ReconcilingConditionType).Message).To(ContainSubstring(tc.detail))
+		})
+	}
 }

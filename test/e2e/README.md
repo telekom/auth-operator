@@ -69,8 +69,8 @@ and covers the `AuthOperatorRoleBindingsReady` condition end to end:
   recorded as events in `default`.
 - `AuthOperatorRoleBindingsNotRequired`, and no condition without the owner label.
 - Back to Pending when a referenced ClusterRole is deleted, and Pending (not
-  Failed) while a `missing-role-policy: error` BindDefinition is stalled with
-  `MissingRoleRefs`.
+  Failed) while a `missing-role-policy: error` BindDefinition waits for
+  its roles (`Reconciling` with reason `Retrying`).
 - RestrictedBindDefinitions: counted only inside their RBACPolicy `appliesTo`
   scope, Failed (with a `Warning` event) while one in scope violates its policy,
   and re-evaluated when the policy scope changes. Pending while one skips a

@@ -144,11 +144,6 @@ func (r *BindDefinitionReconciler) markFailed(
 	log.FromContext(ctx).V(1).Info("marking BindDefinition as failed",
 		"bindDefinitionName", bindDefinition.Name, "stalled", needsIntervention(err), "error", err)
 	setFailureConditions(bindDefinition, bindDefinition.Generation, err)
-	r.applyFailureStatus(ctx, bindDefinition)
-}
-
-// applyFailureStatus persists the conditions of a failed reconcile.
-func (r *BindDefinitionReconciler) applyFailureStatus(ctx context.Context, bindDefinition *authorizationv1alpha1.BindDefinition) {
 	bindDefinition.Status.ObservedGeneration = bindDefinition.Generation
 	bindDefinition.Status.BindReconciled = false
 	if err := ssa.ApplyBindDefinitionStatus(ctx, r.client, bindDefinition); err != nil {

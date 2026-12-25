@@ -205,8 +205,8 @@ func (r *RestrictedBindDefinitionReconciler) rbdPolicyLifecycleConfig(rbd *autho
 			return nil
 		},
 		MarkFailed: func(ctx context.Context, err error) { r.rbdMarkFailed(ctx, rbd, err) },
-		ApplyStatusAndMarkStalled: func(ctx context.Context, msg string) error {
-			return r.rbdApplyStatusAndMarkStalled(ctx, rbd, msg)
+		ApplyStatusAndMarkRetrying: func(ctx context.Context, msg string) error {
+			return r.rbdApplyStatusAndMarkRetrying(ctx, rbd, msg)
 		},
 		SetPolicyViolations: func(v []string) { rbd.Status.PolicyViolations = v },
 		MarkPolicyCompliantFalse: func(reason authorizationv1alpha1.AuthZConditionReason, message authorizationv1alpha1.AuthZConditionMessage, arg string) {
@@ -1724,20 +1724,20 @@ func (r *RestrictedBindDefinitionReconciler) rbdMarkFailed(
 	}
 }
 
-// rbdApplyStatusAndMarkStalled applies current status and marks the RBD as stalled.
-func (r *RestrictedBindDefinitionReconciler) rbdApplyStatusAndMarkStalled(
+// rbdApplyStatusAndMarkRetrying applies current status and marks the RBD as retrying: it waits for its RBACPolicy.
+func (r *RestrictedBindDefinitionReconciler) rbdApplyStatusAndMarkRetrying(
 	ctx context.Context,
 	rbd *authorizationv1alpha1.RestrictedBindDefinition,
 	msg string,
 ) error {
 	logger := log.FromContext(ctx)
-	conditions.MarkStalled(rbd, rbd.Generation,
-		authorizationv1alpha1.StalledReasonError, authorizationv1alpha1.StalledMessageError, msg)
+	conditions.MarkReconciling(rbd, rbd.Generation,
+		authorizationv1alpha1.ReconcilingReasonRetrying, authorizationv1alpha1.ReconcilingMessageRetrying, msg)
 	rbd.Status.BindReconciled = false
 	rbd.Status.ObservedGeneration = rbd.Generation
 	if err := ssa.ApplyRestrictedBindDefinitionStatus(ctx, r.client, rbd); err != nil {
 		logger.Error(err, "failed to apply status via SSA", "name", rbd.Name)
-		return fmt.Errorf("apply RestrictedBindDefinition %s stalled status: %w", rbd.Name, err)
+		return fmt.Errorf("apply RestrictedBindDefinition %s retrying status: %w", rbd.Name, err)
 	}
 	return nil
 }

@@ -177,7 +177,8 @@ func TestRRD_Reconcile_PolicyNotFound(t *testing.T) {
 	g.Expect(c.Get(rrdCtx(), types.NamespacedName{Name: "test-rrd"}, &updated)).To(Succeed())
 	g.Expect(updated.Status.PolicyViolations).To(HaveLen(1))
 	g.Expect(updated.Status.PolicyViolations[0]).To(ContainSubstring("missing-policy"))
-	g.Expect(conditions.IsStalled(&updated)).To(BeTrue())
+	g.Expect(isRetrying(&updated)).To(BeTrue())
+	g.Expect(conditions.IsStalled(&updated)).To(BeFalse())
 	g.Expect(policyViolationsMetricValue(t, metrics.ControllerRestrictedRoleDefinition)).To(Equal(beforePolicyViolations + 1))
 
 	var deletedRole rbacv1.ClusterRole
@@ -219,7 +220,7 @@ func TestRRD_Reconcile_PolicyNotFoundReturnsStatusApplyError(t *testing.T) {
 		NamespacedName: types.NamespacedName{Name: rrd.Name},
 	})
 	g.Expect(err).To(HaveOccurred())
-	g.Expect(err.Error()).To(ContainSubstring("stalled status"))
+	g.Expect(err.Error()).To(ContainSubstring("retrying status"))
 	g.Expect(err.Error()).To(ContainSubstring("status apply failed"))
 	g.Expect(reconcileErrorCount(t, metrics.ControllerRestrictedRoleDefinition)).To(Equal(before + 1))
 }
@@ -334,7 +335,8 @@ func TestRRD_Reconcile_DeletingPolicyIsUnavailable(t *testing.T) {
 	var updated authorizationv1alpha1.RestrictedRoleDefinition
 	g.Expect(c.Get(rrdCtx(), types.NamespacedName{Name: rrd.Name}, &updated)).To(Succeed())
 	g.Expect(updated.Status.PolicyViolations).To(ConsistOf("policy \"deleting-policy\" is being deleted"))
-	g.Expect(conditions.IsStalled(&updated)).To(BeTrue())
+	g.Expect(isRetrying(&updated)).To(BeTrue())
+	g.Expect(conditions.IsStalled(&updated)).To(BeFalse())
 	g.Expect(policyViolationsMetricValue(t, metrics.ControllerRestrictedRoleDefinition)).To(Equal(beforePolicyViolations + 1))
 }
 

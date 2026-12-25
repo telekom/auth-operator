@@ -71,14 +71,13 @@ Each CRD resource has status conditions indicating its health state.
 | Status | Reason | Meaning |
 |--------|--------|---------|
 | `True` | `Progressing` | Reconciliation in progress |
-| `True` | `Retrying` | Last attempt failed, for example with an API error, and is retried |
+| `True` | `Retrying` | Last attempt failed, for example with an API error or a missing role or RBACPolicy, and is retried |
 
 ### Stalled Condition (Abnormal-True)
 
 | Status | Reason | Meaning |
 |--------|--------|---------|
 | `True` | `Error` | Error that a retry cannot fix |
-| `True` | `MissingDependency` | Required dependency missing |
 
 ### Check Conditions
 

@@ -620,8 +620,8 @@ func definitionRef(owner client.Object) string {
 	return authorizationv1alpha1.BindDefinitionKind + "/" + owner.GetName()
 }
 
-// definitionNeedsIntervention reports a stall that does not resolve on its own. Only a BindDefinition stalled by
-// missing-role-policy=error recovers once the roles are created; RestrictedBindDefinitions never stall for that.
+// definitionNeedsIntervention reports a stall that does not resolve on its own. StalledReasonMissingRoleRefs does; only
+// a status from an earlier version has it, until the BindDefinition is reconciled again.
 func definitionNeedsIntervention(def conditions.Getter) bool {
 	stalled := conditions.Get(def, conditions.StalledConditionType)
 	return stalled != nil && stalled.Status == metav1.ConditionTrue &&

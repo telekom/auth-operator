@@ -280,11 +280,11 @@ spec:
 		// Well below the 10 minute resync: only the ClusterRole watch can trigger this.
 		Eventually(reasonOf(strictNS), "1m", pollingInterval).Should(Equal(pending))
 
-		By("staying Pending while the BindDefinition is stalled with MissingRoleRefs")
+		By("staying Pending while the BindDefinition is retried because of the missing role")
 		// Deleting the owned RoleBinding makes the BindDefinition reconcile; it does not watch ClusterRoles.
 		deleteAll("rolebinding", "-n", strictNS, helpers.BuildBindingName(strictBD, strictRole))
-		Eventually(resourceCondition("binddefinition", strictBD, "Stalled", "reason"), reconcileTimeout, pollingInterval).
-			Should(Equal(string(authorizationv1alpha1.StalledReasonMissingRoleRefs)))
+		Eventually(resourceCondition("binddefinition", strictBD, "Reconciling", "reason"), reconcileTimeout, pollingInterval).
+			Should(Equal(string(authorizationv1alpha1.ReconcilingReasonRetrying)))
 		Consistently(reasonOf(strictNS), "15s", pollingInterval).Should(Equal(pending))
 
 		By("becoming Ready once the ClusterRole is recreated")

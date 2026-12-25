@@ -53,6 +53,7 @@ var failureKinds = []struct {
 	{detailInvalidSpec, true, func(err error) bool { return errors.Is(err, ErrInvalidTargetRole) }},
 	{"API server rejected an invalid object", true, apierrors.IsInvalid},
 	{"API server rejected a malformed request", true, apierrors.IsBadRequest},
+	{"referenced roles are missing", false, func(err error) bool { return errors.Is(err, ErrMissingRoleRefs) }},
 	{detailAuthorizationDenied, false, apierrors.IsForbidden},
 	{"required resource not found", false, apierrors.IsNotFound},
 	{"resource update conflict", false, apierrors.IsConflict},

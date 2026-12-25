@@ -6004,18 +6004,19 @@ func TestReconcile_MissingRolePolicy_Error(t *testing.T) {
 		NamespacedName: types.NamespacedName{Name: bd.Name},
 	})
 	// error mode does NOT propagate the error (we use RequeueAfter instead of
-	// returning an error to prevent exponential backoff), but the BD is Stalled.
+	// returning an error to prevent exponential backoff), but the BD is Retrying.
 	g.Expect(err).NotTo(HaveOccurred())
 	g.Expect(result.RequeueAfter).To(Equal(RoleRefRequeueInterval))
 
-	// Verify the BD was marked as Stalled
+	// Verify the BD was marked as Retrying
 	var updated authorizationv1alpha1.BindDefinition
 	g.Expect(c.Get(ctx, types.NamespacedName{Name: bd.Name}, &updated)).To(Succeed())
-	stalledCond := findCondition(updated.Status.Conditions, string(conditions.StalledConditionType))
-	g.Expect(stalledCond).NotTo(BeNil(), "expected Stalled condition to be set")
-	g.Expect(stalledCond.Status).To(Equal(metav1.ConditionTrue))
-	g.Expect(stalledCond.Reason).To(Equal(string(authorizationv1alpha1.StalledReasonMissingRoleRefs)))
-	g.Expect(stalledCond.Message).To(ContainSubstring("check operator logs for details"))
+	g.Expect(conditions.IsStalled(&updated)).To(BeFalse())
+	g.Expect(conditions.IsReady(&updated)).To(BeFalse())
+	reconciling := findCondition(updated.Status.Conditions, string(conditions.ReconcilingConditionType))
+	g.Expect(reconciling).NotTo(BeNil(), "expected Reconciling condition to be set")
+	g.Expect(reconciling.Reason).To(Equal(string(authorizationv1alpha1.ReconcilingReasonRetrying)))
+	g.Expect(reconciling.Message).To(ContainSubstring("referenced roles are missing (check operator logs for details)"))
 
 	// Verify RoleRefsValid condition and missingRoleRefs in status.
 	roleRefCond := findCondition(updated.Status.Conditions, string(authorizationv1alpha1.RoleRefValidCondition))

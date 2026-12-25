@@ -328,6 +328,7 @@ conditions. The operator never silently drops errors.
 | API call failure | `Reconciling=True` (`Retrying`), `Ready=False` | `setFailureConditions()` |
 | Error that needs a person (ownership conflict, invalid spec) | `Stalled=True`, `Ready=False` | `setFailureConditions()` |
 | Missing dependency (role ref) | `RoleRefsValid=False` | `MarkNotReady()` |
+| Missing roles with `missing-role-policy: error`, missing RBACPolicy | `Reconciling=True` (`Retrying`), `Ready=False` | `MarkReconciling()` |
 | Finalizer patch conflict | Requeue (automatic) | Controller-runtime retry |
 | Status apply on deleted object | Graceful handling | Apply returns NotFound, wrapped with context |
 

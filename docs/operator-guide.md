@@ -312,7 +312,7 @@ the assignment.
 
 | Annotation | Values | Default | Description |
 |-----------|--------|---------|-------------|
-| `authorization.t-caas.telekom.com/missing-role-policy` | `warn`, `error`, `ignore` | `warn` | Controls behavior when referenced roles don't exist. `warn`: create bindings, surface warning in status. `error`: block binding creation, set condition False. `ignore`: skip validation entirely, set condition Unknown. |
+| `authorization.t-caas.telekom.com/missing-role-policy` | `warn`, `error`, `ignore` | `warn` | Controls behavior when referenced roles don't exist. `warn`: create bindings, surface warning in status. `error`: remove existing bindings, create none and retry until the roles exist, set condition False. `ignore`: skip validation entirely, set condition Unknown. |
 
 ### Authorization Before Binding
 

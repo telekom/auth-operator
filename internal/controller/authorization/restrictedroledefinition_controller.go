@@ -210,8 +210,8 @@ func (r *RestrictedRoleDefinitionReconciler) rrdPolicyLifecycleConfig(rrd *autho
 			return r.rrdDeprovision(ctx, rrd, r.client)
 		},
 		MarkFailed: func(ctx context.Context, err error) { r.rrdMarkFailed(ctx, rrd, err) },
-		ApplyStatusAndMarkStalled: func(ctx context.Context, msg string) error {
-			return r.rrdApplyStatusAndMarkStalled(ctx, rrd, msg)
+		ApplyStatusAndMarkRetrying: func(ctx context.Context, msg string) error {
+			return r.rrdApplyStatusAndMarkRetrying(ctx, rrd, msg)
 		},
 		SetPolicyViolations: func(v []string) { rrd.Status.PolicyViolations = v },
 		MarkPolicyCompliantFalse: func(reason authorizationv1alpha1.AuthZConditionReason, message authorizationv1alpha1.AuthZConditionMessage, arg string) {
@@ -916,20 +916,20 @@ func (r *RestrictedRoleDefinitionReconciler) rrdMarkFailed(
 	}
 }
 
-// rrdApplyStatusAndMarkStalled applies current status and marks the RRD as stalled.
-func (r *RestrictedRoleDefinitionReconciler) rrdApplyStatusAndMarkStalled(
+// rrdApplyStatusAndMarkRetrying applies current status and marks the RRD as retrying: it waits for its RBACPolicy.
+func (r *RestrictedRoleDefinitionReconciler) rrdApplyStatusAndMarkRetrying(
 	ctx context.Context,
 	rrd *authorizationv1alpha1.RestrictedRoleDefinition,
 	msg string,
 ) error {
 	logger := log.FromContext(ctx)
-	conditions.MarkStalled(rrd, rrd.Generation,
-		authorizationv1alpha1.StalledReasonError, authorizationv1alpha1.StalledMessageError, msg)
+	conditions.MarkReconciling(rrd, rrd.Generation,
+		authorizationv1alpha1.ReconcilingReasonRetrying, authorizationv1alpha1.ReconcilingMessageRetrying, msg)
 	rrd.Status.RoleReconciled = false
 	rrd.Status.ObservedGeneration = rrd.Generation
 	if err := ssa.ApplyRestrictedRoleDefinitionStatus(ctx, r.client, rrd); err != nil {
 		logger.Error(err, "failed to apply status via SSA", "name", rrd.Name)
-		return fmt.Errorf("apply stalled status: %w", err)
+		return fmt.Errorf("apply retrying status: %w", err)
 	}
 	return nil
 }
