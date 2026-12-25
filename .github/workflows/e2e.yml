@@ -268,8 +268,8 @@ jobs:
           esac
           temp_dir=$(mktemp -d)
           trap 'rm -rf "$temp_dir"' EXIT
-          curl -fsSLo "$temp_dir/kubectl" "https://dl.k8s.io/release/${version}/bin/linux/${arch}/kubectl"
-          checksum=$(curl -fsSL "https://dl.k8s.io/release/${version}/bin/linux/${arch}/kubectl.sha256")
+          curl -fsSL --retry 5 --retry-all-errors -o "$temp_dir/kubectl" "https://dl.k8s.io/release/${version}/bin/linux/${arch}/kubectl"
+          checksum=$(curl -fsSL --retry 5 --retry-all-errors "https://dl.k8s.io/release/${version}/bin/linux/${arch}/kubectl.sha256")
           printf '%s  %s\n' "$checksum" "$temp_dir/kubectl" | sha256sum --check
           sudo install -m 0755 "$temp_dir/kubectl" /usr/local/bin/kubectl
           kubectl version --client
