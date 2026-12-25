@@ -1653,7 +1653,6 @@ func (r *BindDefinitionReconciler) clearGeneratedServiceAccountsStatus(
 	return client.IgnoreNotFound(err)
 }
 
-//nolint:unparam // result is intentionally always nil - requeue via error propagation
 func (r *BindDefinitionReconciler) reconcileDelete(
 	ctx context.Context,
 	bindDefinition *authorizationv1alpha1.BindDefinition,
