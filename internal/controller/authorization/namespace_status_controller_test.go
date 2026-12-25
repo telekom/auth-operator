@@ -18,9 +18,12 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	rbacv1ac "k8s.io/client-go/applyconfigurations/rbac/v1"
 	"k8s.io/client-go/tools/events"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -30,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
+	"github.com/telekom/auth-operator/pkg/conditions"
 	"github.com/telekom/auth-operator/pkg/helpers"
 	"github.com/telekom/auth-operator/pkg/metrics"
 )
@@ -323,6 +327,13 @@ func TestNamespaceStatusReconcile(t *testing.T) {
 	})
 	skippedSARoleBinding.Name = helpers.BuildBindingName("restricted", "edit")
 
+	// Both have all their RoleBindings; only a failed attempt may have left outdated access behind.
+	retriedRBD := skippedSARBD.DeepCopy()
+	retriedRBD.Spec.Subjects = retriedRBD.Spec.Subjects[:1]
+	waitingRBD := retriedRBD.DeepCopy()
+	conditions.MarkReconciling(retriedRBD, 1, authorizationv1alpha1.ReconcilingReasonRetrying, "failed")
+	conditions.MarkReconciling(waitingRBD, 1, authorizationv1alpha1.ReconcilingReasonProgressing, "another namespace is missing")
+
 	violatingRBD := &authorizationv1alpha1.RestrictedBindDefinition{
 		ObjectMeta: metav1.ObjectMeta{Name: "tenant-rbd", UID: types.UID("rbd-uid")},
 		Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
@@ -490,6 +501,25 @@ func TestNamespaceStatusReconcile(t *testing.T) {
 			wantStatus:  metav1.ConditionFalse,
 			wantReason:  authorizationv1alpha1.RoleBindingsPendingReason,
 			wantRequeue: true,
+		},
+		{
+			name:              "RestrictedBindDefinition is retried after an error",
+			includeRestricted: true,
+			objs: []client.Object{
+				nsStatusTestNamespaceObj(true), retriedRBD, skippedSARoleBinding, nsStatusTestClusterRole(), nsStatusTestPolicy(),
+			},
+			wantStatus:  metav1.ConditionFalse,
+			wantReason:  authorizationv1alpha1.RoleBindingsPendingReason,
+			wantRequeue: true,
+		},
+		{
+			name:              "RestrictedBindDefinition waits for another namespace",
+			includeRestricted: true,
+			objs: []client.Object{
+				nsStatusTestNamespaceObj(true), waitingRBD, skippedSARoleBinding, nsStatusTestClusterRole(), nsStatusTestPolicy(),
+			},
+			wantStatus: metav1.ConditionTrue,
+			wantReason: authorizationv1alpha1.RoleBindingsReconciledReason,
 		},
 		{
 			name: "two definitions claim the same RoleBinding name",
@@ -1491,6 +1521,14 @@ func TestDefinitionChangeAffectsNamespacesPredicate(t *testing.T) {
 			want: true,
 		},
 		{
+			name: "definition is retried after an error",
+			old:  bd(nil),
+			new: bd(func(o *authorizationv1alpha1.BindDefinition) {
+				conditions.MarkReconciling(o, 1, authorizationv1alpha1.ReconcilingReasonRetrying, "failed")
+			}),
+			want: true,
+		},
+		{
 			name: "deletion starts",
 			old:  bd(nil),
 			new:  bd(func(o *authorizationv1alpha1.BindDefinition) { o.DeletionTimestamp = &now }),
@@ -1555,6 +1593,58 @@ func TestNamespaceStatusReconcileStalledOnMissingRolesIsPending(t *testing.T) {
 	cond := namespaceCondition(ns, authorizationv1alpha1.RoleBindingsReadyCondition)
 	g.Expect(cond.Reason).To(Equal(string(authorizationv1alpha1.RoleBindingsPendingReason)))
 	g.Expect(result.RequeueAfter).To(Equal(namespaceStatusPendingRequeueBase))
+}
+
+// The API server refuses the RoleBinding update that removes a subject, so the old RoleBinding still
+// grants access. The namespace must not be reported as reconciled until the update succeeds.
+func TestNamespaceStatusReconcileRefusedSubjectRemovalIsPending(t *testing.T) {
+	g := NewWithT(t)
+	ctx := context.Background()
+	bd := nsStatusTestBindDefinition()
+	bd.Generation = 2
+	bd.Finalizers = []string{authorizationv1alpha1.BindDefinitionFinalizer}
+	rb := nsStatusTestRoleBinding(metav1.OwnerReference{
+		APIVersion: authorizationv1alpha1.GroupVersion.String(), Kind: "BindDefinition",
+		Name: bd.Name, UID: bd.UID, Controller: ptr.To(true),
+	})
+	rb.Subjects = append(rb.Subjects, rbacv1.Subject{Kind: rbacv1.UserKind, Name: "removed", APIGroup: rbacv1.GroupName})
+	refuse := true
+	c := fake.NewClientBuilder().WithScheme(newTestScheme()).
+		WithObjects(bd, rb, nsStatusTestNamespaceObj(true), nsStatusTestClusterRole()).
+		WithStatusSubresource(bd, &corev1.Namespace{}).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Apply: func(ctx context.Context, c client.WithWatch, obj runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
+				if _, ok := obj.(*rbacv1ac.RoleBindingApplyConfiguration); ok && refuse {
+					return apierrors.NewForbidden(schema.GroupResource{Group: rbacv1.GroupName, Resource: "rolebindings"},
+						rb.Name, errors.New("denied"))
+				}
+				return c.Apply(ctx, obj, opts...)
+			},
+		}).Build()
+	definitions := &BindDefinitionReconciler{client: c, scheme: newTestScheme(), recorder: events.NewFakeRecorder(10)}
+	namespaces := newTestNamespaceStatusReconciler(c, false)
+	reconcileBoth := func() (*metav1.Condition, error) {
+		_, definitionErr := definitions.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Name: bd.Name}})
+		_, err := namespaces.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}})
+		g.Expect(err).NotTo(HaveOccurred())
+		ns := &corev1.Namespace{}
+		g.Expect(c.Get(ctx, types.NamespacedName{Name: nsStatusTestNamespace}, ns)).To(Succeed())
+		return conditions.Get(conditions.NewNamespaceWrapper(ns), authorizationv1alpha1.RoleBindingsReadyCondition), definitionErr
+	}
+
+	cond, err := reconcileBoth()
+	g.Expect(apierrors.IsForbidden(err)).To(BeTrue(), "got %v", err)
+	g.Expect(c.Get(ctx, client.ObjectKeyFromObject(rb), rb)).To(Succeed())
+	g.Expect(rb.Subjects).To(HaveLen(2), "the removed subject still has access")
+	g.Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+	g.Expect(cond.Reason).To(Equal(string(authorizationv1alpha1.RoleBindingsPendingReason)))
+
+	refuse = false
+	cond, err = reconcileBoth()
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(c.Get(ctx, client.ObjectKeyFromObject(rb), rb)).To(Succeed())
+	g.Expect(rb.Subjects).To(HaveLen(1))
+	g.Expect(cond.Status).To(Equal(metav1.ConditionTrue))
 }
 
 func TestNamespaceStatusPendingBackoff(t *testing.T) {

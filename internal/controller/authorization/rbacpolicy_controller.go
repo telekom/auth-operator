@@ -164,7 +164,7 @@ func (r *RBACPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if err := r.client.List(rbdListCtx, rbdList,
 		client.MatchingFields{indexer.RestrictedBindDefinitionPolicyRefField: policy.Name}); err != nil {
 		logger.Error(err, "failed to list RestrictedBindDefinitions", "rbacPolicy", policy.Name)
-		r.markStalled(ctx, policy, err)
+		r.markFailed(ctx, policy, err)
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRBACPolicy, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRBACPolicy, metrics.ErrorTypeAPI).Inc()
 		return ctrl.Result{}, fmt.Errorf("list RestrictedBindDefinitions for policy %s: %w", policy.Name, err)
@@ -177,7 +177,7 @@ func (r *RBACPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if err := r.client.List(rrdListCtx, rrdList,
 		client.MatchingFields{indexer.RestrictedRoleDefinitionPolicyRefField: policy.Name}); err != nil {
 		logger.Error(err, "failed to list RestrictedRoleDefinitions", "rbacPolicy", policy.Name)
-		r.markStalled(ctx, policy, err)
+		r.markFailed(ctx, policy, err)
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRBACPolicy, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRBACPolicy, metrics.ErrorTypeAPI).Inc()
 		return ctrl.Result{}, fmt.Errorf("list RestrictedRoleDefinitions for policy %s: %w", policy.Name, err)
@@ -218,14 +218,13 @@ func (r *RBACPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	return ctrl.Result{}, nil
 }
 
-// markStalled marks the RBACPolicy as stalled.
-func (r *RBACPolicyReconciler) markStalled(ctx context.Context, policy *authorizationv1alpha1.RBACPolicy, err error) {
+// markFailed reports the given error in the RBACPolicy status, see setFailureConditions.
+func (r *RBACPolicyReconciler) markFailed(ctx context.Context, policy *authorizationv1alpha1.RBACPolicy, err error) {
 	logger := log.FromContext(ctx)
-	logger.V(1).Info("marking RBACPolicy as stalled", "rbacPolicy", policy.Name, "error", err)
-	conditions.MarkStalled(policy, policy.Generation,
-		authorizationv1alpha1.StalledReasonError, authorizationv1alpha1.StalledMessageError, stalledErrorDetail(err))
+	logger.V(1).Info("marking RBACPolicy as failed", "rbacPolicy", policy.Name, "stalled", needsIntervention(err), "error", err)
+	setFailureConditions(policy, policy.Generation, err)
 	policy.Status.ObservedGeneration = policy.Generation
 	if updateErr := ssa.ApplyRBACPolicyStatus(ctx, r.client, policy); updateErr != nil {
-		logger.Error(updateErr, "failed to apply Stalled status via SSA", "rbacPolicy", policy.Name)
+		logger.Error(updateErr, "failed to apply failure status via SSA", "rbacPolicy", policy.Name)
 	}
 }

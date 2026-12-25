@@ -263,7 +263,7 @@ listed. Keys that name only platform-defined resources (`bindDefinition`,
 | `reference` | `tenant-pii` | `tenant-user` | `V(1)` | External ServiceAccount reference (`namespace/name`) |
 | `violations` | `tenant-pii` | `tenant-user` | `V(0)` | Policy violation texts; they quote namespace and role names |
 | `reason` | `tenant-pii` | `tenant-user` | `V(0)` | Free text; can quote a user, group or namespace |
-| `detail` | `tenant-pii` | `tenant-user` | `V(1)` | Free text; can quote a user, group or namespace |
+| `detail` | `tenant-pii` | `tenant-user` | `V(2)` | Free text; can quote a user, group or namespace |
 | `error` | `tenant-pii` | `tenant-user` | `V(0)` | Error text; can quote a user, group, namespace or object name |
 | `path` | `customer-data` | `tenant-user` | `V(0)` | Non-resource URL path a user requested |
 | `remoteAddr` | `customer-data` | `end-customer` | `V(2)` | Client IP address and port of `/authorize` callers: the API server, or any client that reaches the endpoint |
@@ -501,8 +501,7 @@ Runs in: `controller`.
 | error | `Unable to fetch ClusterRoleBinding from Kubernetes API` | `bindDefinitionName`, `clusterRoleBindingName` |
 | error | `Unable to fetch RoleBinding from Kubernetes API` | `bindDefinitionName`, `namespace`, `roleBindingName` |
 | error | `Unable to fetch ServiceAccount from Kubernetes API` | `bindDefinitionName`, `serviceAccount`, `namespace` |
-| error | `failed to apply Stalled status via SSA` | `bindDefinitionName` |
-| error | `failed to apply status (non-fatal)` | `resource` |
+| error | `failed to apply failure status via SSA` | `bindDefinitionName` |
 | V(1) | `Added referenced-by annotation to external ServiceAccount` | `serviceAccount`, `namespace`, `bindDefinition` |
 | V(1) | `Cannot delete ClusterRoleBinding - no OwnerRef` | `bindDefinitionName`, `clusterRoleBindingName` |
 | V(1) | `Cannot delete RoleBinding - no OwnerRef` | `bindDefinitionName`, `roleBindingName`, `namespace` |
@@ -516,7 +515,7 @@ Runs in: `controller`.
 | V(1) | `Successfully deleted ClusterRoleBinding` | `bindDefinitionName`, `clusterRoleBindingName` |
 | V(1) | `Successfully deleted RoleBinding` | `bindDefinitionName`, `roleBindingName`, `namespace` |
 | V(1) | `Successfully deleted ServiceAccount` | `bindDefinitionName`, `serviceAccount`, `namespace` |
-| V(1) | `marking BindDefinition as stalled` | `bindDefinitionName`, `error` |
+| V(1) | `marking BindDefinition as failed` | `bindDefinitionName`, `stalled`, `error` |
 | V(2) | `ClusterRoleBinding already deleted` | `bindDefinitionName`, `clusterRoleBindingName` |
 | V(2) | `ClusterRoleBinding not found (already deleted)` | `bindDefinitionName`, `clusterRoleBindingName` |
 | V(2) | `RoleBinding already deleted during deletion attempt` | `bindDefinitionName`, `roleBindingName`, `namespace` |
@@ -561,14 +560,14 @@ Runs in: `controller`.
 | Level | Message | Keys |
 |-------|---------|------|
 | error | `failed to apply RBACPolicy status` | `rbacPolicy` |
-| error | `failed to apply Stalled status via SSA` | `rbacPolicy` |
+| error | `failed to apply failure status via SSA` | `rbacPolicy` |
 | error | `failed to list RestrictedBindDefinitions` | `rbacPolicy` |
 | error | `failed to list RestrictedRoleDefinitions` | `rbacPolicy` |
 | V(1) | `=== Reconcile END ===` | `rbacPolicy`, `duration` |
 | V(1) | `=== Reconcile START ===` | `rbacPolicy` |
 | V(1) | `RBACPolicy not found (deleted), skipping` | `rbacPolicy` |
 | V(1) | `Reconcile completed successfully` | `rbacPolicy` |
-| V(1) | `marking RBACPolicy as stalled` | `rbacPolicy`, `error` |
+| V(1) | `marking RBACPolicy as failed` | `rbacPolicy`, `stalled`, `error` |
 | V(2) | `bound resource count updated` | `rbacPolicy`, `restrictedBindDefinitions`, `restrictedRoleDefinitions`, `totalBound` |
 
 #### `internal/controller/authorization/restricted_helpers.go`
@@ -596,7 +595,7 @@ Runs in: `controller`.
 | error | `Expected *Namespace` | `got` |
 | error | `Expected *ServiceAccount` | `got` |
 | error | `failed to apply RestrictedBindDefinition status` | `name` |
-| error | `failed to apply Stalled status via SSA` | `name` |
+| error | `failed to apply failure status via SSA` | `name` |
 | error | `failed to apply status via SSA` | `name` |
 | error | `failed to deprovision during deletion` | `name` |
 | error | `failed to list RestrictedBindDefinitions by ServiceAccount namespace index` | `namespace` |
@@ -620,7 +619,7 @@ Runs in: `controller`.
 | V(1) | `conflict adding finalizer, requeuing` | `name` |
 | V(1) | `failed to verify live RestrictedBindDefinition generated ServiceAccount status` | `name`, `serviceAccount`, `namespace`, `error` |
 | V(1) | `finalizer removed, deletion complete` | `name` |
-| V(1) | `marking RestrictedBindDefinition as stalled` | `name`, `error`, `detail` |
+| V(1) | `marking RestrictedBindDefinition as failed` | `name`, `stalled`, `error` |
 | V(1) | `referenced role not found` | — |
 | V(1) | `skipping ServiceAccount adoption: DisableAdoption is true` | `serviceAccount`, `namespace` |
 | V(1) | `skipping ServiceAccount with spoofable ownerRef but no generated status record` | `namespace`, `name`, `rbd` |
@@ -638,7 +637,7 @@ Runs in: `controller`.
 |-------|---------|------|
 | error | `Expected *Namespace` | `got` |
 | error | `failed to apply RestrictedRoleDefinition status` | `name` |
-| error | `failed to apply Stalled status via SSA` | `name` |
+| error | `failed to apply failure status via SSA` | `name` |
 | error | `failed to apply status via SSA` | `name` |
 | error | `failed to list RestrictedRoleDefinitions by target namespace` | `namespace` |
 | error | `failed to list RestrictedRoleDefinitions for namespace` | `namespace` |
@@ -651,7 +650,7 @@ Runs in: `controller`.
 | V(1) | `RestrictedRoleDefinition not found (deleted), skipping` | `name` |
 | V(1) | `conflict adding finalizer, requeuing` | `name` |
 | V(1) | `finalizer removed, deletion complete` | `name` |
-| V(1) | `marking RestrictedRoleDefinition as stalled` | `name`, `error`, `detail` |
+| V(1) | `marking RestrictedRoleDefinition as failed` | `name`, `stalled`, `error` |
 | V(1) | `role ensured` | `name`, `targetRole`, `targetName` |
 | V(2) | `discovery and filtering complete` | `name`, `ruleCount` |
 | V(2) | `targetNamespace field index unavailable, falling back to full RestrictedRoleDefinition scan` | `namespace` |
@@ -754,7 +753,7 @@ Context keys added with `WithValues`: `bindDefinitionName`, `roleBinding`.
 | error | `Failed to delete role` | `roleDefinitionName`, `roleName` |
 | error | `Failed to get role before deletion` | `roleDefinitionName`, `roleName` |
 | error | `Failed to remove finalizer` | `roleDefinitionName` |
-| error | `failed to apply Stalled status via SSA` | `roleDefinitionName` |
+| error | `failed to apply failure status via SSA` | `roleDefinitionName` |
 | V(0) | `Skipping cleanup of invalid aggregateFrom target because it is not owned by this RoleDefinition` | `roleDefinitionName`, `clusterRole` |
 | V(0) | `Skipping deletion of target role because it is not owned by this RoleDefinition` | `roleDefinitionName`, `roleName`, `targetRole` |
 | V(0) | `Target role already exists without this RoleDefinition owner` | `roleName`, `targetRole`, `owner`, `ownerUID` |
@@ -762,7 +761,7 @@ Context keys added with `WithValues`: `bindDefinitionName`, `roleBinding`.
 | V(1) | `Role ensured successfully` | `roleDefinitionName`, `roleName` |
 | V(1) | `RoleDefinition deletion completed successfully` | `roleDefinitionName` |
 | V(1) | `RoleDefinition marked for deletion - cleaning up resources` | `roleDefinitionName`, `targetRole`, `targetName` |
-| V(1) | `marking RoleDefinition as stalled` | `roleDefinitionName`, `error` |
+| V(1) | `marking RoleDefinition as failed` | `roleDefinitionName`, `stalled`, `error` |
 | V(2) | `Adding finalizer to RoleDefinition` | `roleDefinitionName` |
 | V(2) | `Attempting to delete role` | `roleDefinitionName`, `roleName` |
 | V(2) | `Requeuing RoleDefinition deletion` | `roleDefinitionName` |

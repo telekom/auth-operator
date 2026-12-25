@@ -57,8 +57,7 @@ Indicates whether the resource's actual state matches its desired state.
 
 **Lifecycle**: Set to `False` at the start of every reconciliation
 (`MarkReconciling`). Promoted to `True` at the end if all steps succeed
-(`MarkReady`). Remains `False` if any step fails (`MarkStalled` or
-`MarkNotReady`).
+(`MarkReady`). Remains `False` if any step fails.
 
 A WebhookAuthorizer that is already Ready for its current generation stays
 `True` while it is re-validated, because the authorization webhook skips
@@ -67,29 +66,61 @@ authorizers that are not Ready. `Reconciling` is not set then either.
 ### Reconciling
 
 Abnormal-true condition — **present and True** when the controller is actively
-working; **absent** when idle.
+working or about to retry; **absent** when idle.
 
 | Status | Reason | Meaning |
 |--------|--------|---------|
 | `True` | `Progressing` | Controller is reconciling the resource |
+| `True` | `Retrying` | The last reconciliation failed and the controller retries it; the message names the kind of error |
 | *(deleted)* | — | Reconciliation complete or stalled |
 
-**Lifecycle**: Set via `MarkReconciling()` at the start of reconciliation.
+**Lifecycle**: Set via `MarkReconciling()` at the start of reconciliation, and
+again with reason `Retrying` when it fails with an error that can go away.
 Deleted when `MarkReady()` or `MarkStalled()` is called.
 
 ### Stalled
 
 Abnormal-true condition — **present and True** when the controller has
-encountered a persistent error; **absent** when healthy.
+encountered an error that a person has to fix; **absent** otherwise.
 
 | Status | Reason | Meaning |
 |--------|--------|---------|
-| `True` | `Error` | A reconciliation error occurred |
+| `True` | `Error` | Reconciliation failed and a retry cannot fix it |
 | `True` | `MissingRoleRefs` | BindDefinition only: `missing-role-policy: error` blocks reconciliation until the referenced roles exist |
 | *(deleted)* | — | Reconciliation succeeded or progressing |
 
 **Lifecycle**: Set via `MarkStalled()` on unrecoverable errors. Deleted when
 `MarkReady()` or `MarkReconciling()` is called.
+
+Tools that use kstatus, such as Helm and Flux, stop waiting for a resource as
+soon as it is `Stalled`. RoleDefinition, BindDefinition, RBACPolicy and the
+restricted kinds are therefore only `Stalled` when somebody has to act:
+
+| Error | Condition |
+|-------|-----------|
+| A role or binding with the target name belongs to someone else | `Stalled` |
+| Two entries of a RestrictedBindDefinition generate the same RoleBinding name | `Stalled` |
+| Invalid spec: selector, target role, `aggregateFrom`, constrained impersonation rules | `Stalled` |
+| The impersonation client for a restricted kind cannot be configured | `Stalled` |
+| The impersonated ServiceAccount of a restricted kind lacks permissions (`Forbidden`) | `Stalled` |
+| The referenced RBACPolicy is missing or being deleted | `Stalled` |
+| Missing roles with `missing-role-policy: error` | `Stalled` (`MissingRoleRefs`) |
+| The API server answers `Invalid` or `BadRequest` | `Stalled` |
+| Any other API error: `Forbidden`, `Conflict`, `TooManyRequests`, 5xx, timeout, connection or discovery failure | `Reconciling` (`Retrying`) |
+
+For the operator's own requests, `Forbidden` is retried because admission plugins also return it for a short time
+after a CRD was installed. If it persists, the resource stays `Retrying` and the
+message says `authorization denied`.
+
+If several requests fail in one attempt, the worst error decides. The message
+names the kind of error, for example `target is owned by someone else`,
+`too many API requests` or `API server error`; names and server responses are
+only in the operator log. `lastTransitionTime` stays the same while the status does
+not change, but any other change in the status can renew it, so an alert on a lasting
+`Retrying` needs its own waiting time (`for:` in Prometheus).
+
+An invalid selector in a restricted kind is reported as a policy violation, not
+as `Stalled`.
 
 ### State Machine
 
@@ -321,7 +352,7 @@ within about two minutes so that the restarted pod watches them.
 | `True` | `AuthOperatorRoleBindingsReconciled` | All required RoleBindings exist |
 
 Reasons are evaluated in the order above. **Failed** means an owning
-BindDefinition or RestrictedBindDefinition is `Stalled`, a
+BindDefinition or RestrictedBindDefinition is `Stalled` (not `Retrying`), a
 RestrictedBindDefinition reports policy violations, or two definitions generate
 the same RoleBinding name with different roles (for example target `team-edit`
 with role `view` and target `team` with role `edit-view`); it needs human
@@ -340,8 +371,9 @@ as **Pending**, since the roles can still be created. **Pending** means a
 required RoleBinding is missing, has the wrong roleRef or owner, lacks one of
 the definition's subjects (including ServiceAccounts a RestrictedBindDefinition
 skipped because they do not exist), its owner has not observed its latest
-generation, or the referenced Role/ClusterRole does not exist yet; it resolves
-on its own. An aggregated ClusterRole (for example from a RoleDefinition with
+generation, the owner failed and is `Retrying` (the RoleBinding may then still
+grant access to a removed subject), or the referenced Role/ClusterRole does not
+exist yet; it resolves on its own. An aggregated ClusterRole (for example from a RoleDefinition with
 `aggregateFrom`) also counts as missing while it has no rules but its fragments
 do, until Kubernetes has copied them. Creating or deleting a referenced Role or
 ClusterRole, an aggregated ClusterRole receiving or losing its rules or
@@ -462,14 +494,15 @@ NamespaceSelectorValid → RulesValid → PrincipalConfigured → Ready
 
 ## RBACPolicy Conditions
 
-RBACPolicy uses the standard kstatus conditions (`Ready`, `Stalled`).
+RBACPolicy uses the standard kstatus conditions (`Ready`, `Reconciling`,
+`Stalled`).
 
 ### Ready
 
 | Status | Reason | Message |
 |--------|--------|---------|
 | `True` | `Reconciled` | Reconciled successfully |
-| `False` | — | Set implicitly when Stalled is True |
+| `False` | — | Set implicitly when Reconciling or Stalled is True |
 
 ### Stalled
 
@@ -477,8 +510,9 @@ RBACPolicy uses the standard kstatus conditions (`Ready`, `Stalled`).
 |--------|--------|---------|
 | `True` | `Error` | An error occurred; check operator logs for details |
 
-**Lifecycle**: Set when the controller fails to list or evaluate restricted
-resources during reconciliation. Cleared on the next successful reconciliation.
+**Lifecycle**: Set when the API server rejects a request of the controller as
+invalid. Other failures to list restricted resources set `Reconciling` with
+reason `Retrying`. Cleared on the next successful reconciliation.
 
 ---
 
@@ -540,8 +574,9 @@ RBAC resources and marks the resource as non-ready:
 | `PolicyCompliant` | `False` | `ViolationsDetected` | violation details (up to 10) |
 | `Ready` | `False` | `Deprovisioned` | deprovisioned due to policy violations |
 
-If deprovision itself fails, the controller additionally sets `Stalled=True`
-to signal an operational error requiring investigation.
+If deprovision itself fails, the controller retries it and sets
+`Reconciling=True` with reason `Retrying`, or `Stalled=True` if the error needs
+a person.
 
 ### Reconciliation Sequence (RestrictedRoleDefinition)
 
@@ -628,15 +663,16 @@ from the API error and apply the resource again.
 
 | Condition | When True | Recommended Action |
 |-----------|----------|-------------------|
-| `Stalled` | Persistent error | Read the condition's `message` field for error details; fix the root cause and the operator will retry |
-| `Reconciling` | Active reconciliation | Normal — wait for completion; if stuck for >5 minutes, check controller logs |
+| `Stalled` | Error that needs a person | Read the condition's `message` field for error details; fix the root cause and the operator will retry |
+| `Reconciling` | Active reconciliation, or a retry (reason `Retrying`) | Normal — wait for completion; if stuck for >5 minutes, check the `message` field and the controller logs |
 | `ServiceAccountOwnershipTransferred` | A generated ServiceAccount is now externally managed | Verify the named field manager is expected; do not restore the BindDefinition owner reference while that manager owns the account |
 
 ### Monitoring Conditions via Metrics
 
 The operator exposes a `auth_operator_reconcile_total` counter with a `result`
 label. Possible values are `success`, `error`, `requeue`, `skipped`, `finalized`,
-and `degraded`. A rising `error` count correlates with `Stalled=True` conditions:
+and `degraded`. A rising `error` count correlates with `Stalled=True` conditions and
+with `Reconciling=True` conditions with reason `Retrying`:
 
 ```bash
 curl -s http://localhost:8080/metrics | grep auth_operator_reconcile_total

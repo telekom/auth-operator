@@ -37,8 +37,8 @@ func ownerRefForBindDefinition(bindDef *authorizationv1alpha1.BindDefinition) *m
 		"BindDefinition",
 		bindDef.Name,
 		bindDef.UID,
-		true, // controller
-		true, // blockOwnerDeletion
+		true,  // controller
+		false, // blockOwnerDeletion — the finalizer orders the cleanup, and `true` makes the API server look up the kind
 	)
 }
 
@@ -134,49 +134,25 @@ func ownerReferenceIdentity(owner metav1.Object) (apiVersion, kind string) {
 	return "", ""
 }
 
-// logStatusApplyError logs a status apply error without failing the operation.
-// This is used when the primary error is more important than the status apply failure.
-func logStatusApplyError(ctx context.Context, err error, resourceName string) {
-	if err != nil {
-		log.FromContext(ctx).Error(err, "failed to apply status (non-fatal)", "resource", resourceName)
-	}
-}
-
-// applyStatusNonFatal applies status via SSA and logs any error without failing.
-// This is used for helper functions that need to update status but shouldn't fail on status errors.
-func (r *BindDefinitionReconciler) applyStatusNonFatal(ctx context.Context, bindDef *authorizationv1alpha1.BindDefinition) {
-	if err := ssa.ApplyBindDefinitionStatus(ctx, r.client, bindDef); err != nil {
-		logStatusApplyError(ctx, err, bindDef.Name)
-	}
-}
-
-// markStalled marks the BindDefinition as stalled with the given error (kstatus pattern).
-// Uses SSA to apply the stalled condition atomically.
+// markFailed reports the given error in the BindDefinition status, see setFailureConditions.
 // The error is logged at debug level; callers log at the appropriate severity.
-func (r *BindDefinitionReconciler) markStalled(
+func (r *BindDefinitionReconciler) markFailed(
 	ctx context.Context,
 	bindDefinition *authorizationv1alpha1.BindDefinition,
 	err error,
 ) {
-	r.markStalledWithReason(ctx, bindDefinition,
-		authorizationv1alpha1.StalledReasonError, authorizationv1alpha1.StalledMessageError, err)
+	log.FromContext(ctx).V(1).Info("marking BindDefinition as failed",
+		"bindDefinitionName", bindDefinition.Name, "stalled", needsIntervention(err), "error", err)
+	setFailureConditions(bindDefinition, bindDefinition.Generation, err)
+	r.applyFailureStatus(ctx, bindDefinition)
 }
 
-// markStalledWithReason lets the namespace status controller tell recoverable stalls from failures.
-func (r *BindDefinitionReconciler) markStalledWithReason(
-	ctx context.Context,
-	bindDefinition *authorizationv1alpha1.BindDefinition,
-	reason authorizationv1alpha1.AuthZConditionReason,
-	message authorizationv1alpha1.AuthZConditionMessage,
-	err error,
-) {
-	logger := log.FromContext(ctx)
-	logger.V(1).Info("marking BindDefinition as stalled", "bindDefinitionName", bindDefinition.Name, "error", err)
-	conditions.MarkStalled(bindDefinition, bindDefinition.Generation, reason, message, "check operator logs for details")
+// applyFailureStatus persists the conditions of a failed reconcile.
+func (r *BindDefinitionReconciler) applyFailureStatus(ctx context.Context, bindDefinition *authorizationv1alpha1.BindDefinition) {
 	bindDefinition.Status.ObservedGeneration = bindDefinition.Generation
 	bindDefinition.Status.BindReconciled = false
-	if updateErr := ssa.ApplyBindDefinitionStatus(ctx, r.client, bindDefinition); updateErr != nil {
-		logger.Error(updateErr, "failed to apply Stalled status via SSA", "bindDefinitionName", bindDefinition.Name)
+	if err := ssa.ApplyBindDefinitionStatus(ctx, r.client, bindDefinition); err != nil {
+		log.FromContext(ctx).Error(err, "failed to apply failure status via SSA", "bindDefinitionName", bindDefinition.Name)
 	}
 }
 
@@ -511,7 +487,7 @@ func (r *BindDefinitionReconciler) resolveRoleBindingNamespaces(
 	seen := make(map[string]bool)
 	selectors, err := roleBinding.Selectors()
 	if err != nil {
-		return nil, fmt.Errorf("parse namespace selector: %w", err)
+		return nil, intervention(detailInvalidSpec, fmt.Errorf("parse namespace selector: %w", err))
 	}
 	for _, selector := range selectors {
 		namespaceList := &corev1.NamespaceList{}

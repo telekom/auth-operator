@@ -142,6 +142,43 @@ func TestRBD_Reconcile_ImpersonationFactoryError_MarksStalled(t *testing.T) {
 	g.Expect(conditions.IsStalled(&updated)).To(gomega.BeTrue())
 }
 
+func TestRBD_Reconcile_DeniedImpersonatedRequest_MarksStalled(t *testing.T) {
+	g := gomega.NewWithT(t)
+
+	pol := &authorizationv1alpha1.RBACPolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: "impersonation-denied-policy", Generation: 1},
+		Spec: authorizationv1alpha1.RBACPolicySpec{
+			Impersonation: &authorizationv1alpha1.ImpersonationConfig{
+				Enabled:           true,
+				ServiceAccountRef: &authorizationv1alpha1.SARef{Name: "rbac-applier", Namespace: "team-alpha"},
+			},
+		},
+	}
+	rbd := &authorizationv1alpha1.RestrictedBindDefinition{
+		ObjectMeta: metav1.ObjectMeta{Name: "impersonation-denied-rbd", Generation: 1},
+		Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+			PolicyRef:           authorizationv1alpha1.RBACPolicyReference{Name: pol.Name},
+			TargetName:          "impersonation-denied-target",
+			Subjects:            []rbacv1.Subject{{Kind: rbacv1.UserKind, Name: "alice", APIGroup: rbacv1.GroupName}},
+			ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{ClusterRoleRefs: []string{"view"}},
+		},
+	}
+	clusterRole := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: "view"}}
+
+	r, c := newRBDTestReconciler(rbdPolicyWithDefaultAllowances(pol), rbd, clusterRole)
+	r.restConfig = &rest.Config{Host: "https://cluster.local"}
+	r.impersonatedClientFactory = func(_ *rest.Config, _ *runtime.Scheme, _ string) (client.Client, error) {
+		return deniedWritesClient{c}, nil
+	}
+
+	_, err := r.Reconcile(rbdCtx(), ctrl.Request{NamespacedName: types.NamespacedName{Name: rbd.Name}})
+	g.Expect(apierrors.IsForbidden(err)).To(gomega.BeTrue(), "got %v", err)
+
+	var updated authorizationv1alpha1.RestrictedBindDefinition
+	g.Expect(c.Get(rbdCtx(), types.NamespacedName{Name: rbd.Name}, &updated)).To(gomega.Succeed())
+	g.Expect(conditions.IsStalled(&updated)).To(gomega.BeTrue())
+}
+
 func newRBDTestReconciler(objs ...client.Object) (*RestrictedBindDefinitionReconciler, client.Client) {
 	scheme := newTestScheme()
 	c := fake.NewClientBuilder().
@@ -2716,7 +2753,7 @@ func TestRBD_MarkStalled(t *testing.T) {
 	}
 
 	r, c := newRBDTestReconciler(rbd)
-	r.rbdMarkStalled(rbdCtx(), rbd, fmt.Errorf("test error"))
+	r.rbdMarkFailed(rbdCtx(), rbd, intervention("test detail", fmt.Errorf("test error")))
 
 	var updated authorizationv1alpha1.RestrictedBindDefinition
 	g.Expect(c.Get(rbdCtx(), types.NamespacedName{Name: "stall-rbd"}, &updated)).To(gomega.Succeed())
@@ -3921,7 +3958,7 @@ func TestRBD_ResolveNamespacesUsesLiveReader(t *testing.T) {
 	g.Expect(namespaces).To(gomega.BeEmpty())
 }
 
-func TestRBD_Reconcile_PolicySelectorListError_MarksStalledAndRemovesOwnedBindings(t *testing.T) {
+func TestRBD_Reconcile_PolicySelectorListError_IsRetriedAndRemovesOwnedBindings(t *testing.T) {
 	g := gomega.NewWithT(t)
 
 	pol := rbdPolicyWithDefaultAllowances(&authorizationv1alpha1.RBACPolicy{
@@ -3999,8 +4036,8 @@ func TestRBD_Reconcile_PolicySelectorListError_MarksStalledAndRemovesOwnedBindin
 
 	var updated authorizationv1alpha1.RestrictedBindDefinition
 	g.Expect(c.Get(rbdCtx(), types.NamespacedName{Name: rbd.Name}, &updated)).To(gomega.Succeed())
-	g.Expect(conditions.IsStalled(&updated)).To(gomega.BeTrue())
-	g.Expect(conditions.GetReason(&updated, conditions.StalledConditionType)).To(gomega.Equal(string(authorizationv1alpha1.StalledReasonError)))
+	g.Expect(conditions.IsStalled(&updated)).To(gomega.BeFalse(), "a failed API request is retried")
+	g.Expect(conditions.GetReason(&updated, conditions.ReconcilingConditionType)).To(gomega.Equal(string(authorizationv1alpha1.ReconcilingReasonRetrying)))
 	g.Expect(updated.Status.BindReconciled).To(gomega.BeFalse())
 }
 

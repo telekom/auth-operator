@@ -14,6 +14,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	metav1ac "k8s.io/client-go/applyconfigurations/meta/v1"
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -87,7 +88,7 @@ func TestHandlePolicyViolations_Success(t *testing.T) {
 			ControllerLabel: metrics.ControllerRestrictedBindDefinition,
 			ResourceKind:    "RestrictedBindDefinition",
 			Deprovision:     func(ctx context.Context) error { deprovisionCalled = true; return nil },
-			MarkStalled:     func(ctx context.Context, err error) {},
+			MarkFailed:      func(ctx context.Context, err error) {},
 			SetReconciled:   func(v bool) { reconciledValue = v },
 			ApplyStatus:     func(ctx context.Context) error { statusApplied = true; return nil },
 		})
@@ -117,7 +118,7 @@ func TestHandlePolicyViolations_DeprovisionError(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "dep-err-rbd", Generation: 1},
 	}
 
-	stalledCalled := false
+	markFailedCalled := false
 	violations := []policy.Violation{
 		{Field: "spec.subjects", Message: "invalid"},
 	}
@@ -128,14 +129,14 @@ func TestHandlePolicyViolations_DeprovisionError(t *testing.T) {
 			ControllerLabel: metrics.ControllerRestrictedBindDefinition,
 			ResourceKind:    "RestrictedBindDefinition",
 			Deprovision:     func(ctx context.Context) error { return errors.New("deprovision failed") },
-			MarkStalled:     func(ctx context.Context, err error) { stalledCalled = true },
+			MarkFailed:      func(ctx context.Context, err error) { markFailedCalled = true },
 			SetReconciled:   func(v bool) {},
 			ApplyStatus:     func(ctx context.Context) error { return nil },
 		})
 
 	g.Expect(err).To(gomega.HaveOccurred())
 	g.Expect(err.Error()).To(gomega.ContainSubstring("deprovision"))
-	g.Expect(stalledCalled).To(gomega.BeTrue())
+	g.Expect(markFailedCalled).To(gomega.BeTrue())
 }
 
 func TestMarkPolicyCompliant(t *testing.T) {
@@ -360,4 +361,15 @@ func TestCheckRestrictedRoleOwnership_NamespacedRole(t *testing.T) {
 		authorizationv1alpha1.DefinitionNamespacedRole, "ns-role", "test-ns")
 	g.Expect(err).To(gomega.HaveOccurred())
 	g.Expect(err.Error()).To(gomega.ContainSubstring("already controlled by"))
+}
+
+func TestOwnerRefsOfGeneratedRBACDoNotBlockOwnerDeletion(t *testing.T) {
+	g := gomega.NewWithT(t)
+	bd := &authorizationv1alpha1.BindDefinition{ObjectMeta: metav1.ObjectMeta{Name: "bd", UID: "bd-uid"}}
+	rd := &authorizationv1alpha1.RoleDefinition{ObjectMeta: metav1.ObjectMeta{Name: "rd", UID: "rd-uid"}}
+
+	for _, ref := range []*metav1ac.OwnerReferenceApplyConfiguration{ownerRefForBindDefinition(bd), ownerRefForRoleDefinition(rd)} {
+		g.Expect(*ref.Controller).To(gomega.BeTrue())
+		g.Expect(*ref.BlockOwnerDeletion).To(gomega.BeFalse(), *ref.Kind)
+	}
 }

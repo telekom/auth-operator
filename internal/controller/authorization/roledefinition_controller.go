@@ -266,7 +266,7 @@ func (r *RoleDefinitionReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	role, err := r.buildRoleObject(roleDefinition)
 	if err != nil {
 		logger.Error(err, "invalid RoleDefinition spec", "roleDefinitionName", roleDefinition.Name)
-		r.markStalled(ctx, roleDefinition, err)
+		r.markFailed(ctx, roleDefinition, intervention(detailInvalidSpec, err))
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRoleDefinition, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRoleDefinition, metrics.ErrorTypeValidation).Inc()
 		return ctrl.Result{}, err
@@ -297,7 +297,7 @@ func (r *RoleDefinitionReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	if err := r.ensureFinalizer(ctx, roleDefinition); err != nil {
 		logger.Error(err, "Failed to ensure finalizer",
 			"roleDefinition", roleDefinition.Name)
-		r.markStalled(ctx, roleDefinition, err)
+		r.markFailed(ctx, roleDefinition, err)
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRoleDefinition, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRoleDefinition, metrics.ErrorTypeAPI).Inc()
 		return ctrl.Result{}, err
@@ -310,12 +310,12 @@ func (r *RoleDefinitionReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 			logger.Error(err, "invalid stored aggregateFrom selector", "roleDefinitionName", roleDefinition.Name)
 			if cleanupErr := r.cleanupInvalidAggregateFromTarget(ctx, roleDefinition); cleanupErr != nil {
 				logger.Error(cleanupErr, "failed to clean up invalid aggregateFrom target", "roleDefinitionName", roleDefinition.Name)
-				r.markStalled(ctx, roleDefinition, err)
+				r.markFailed(ctx, roleDefinition, intervention(detailInvalidSpec, err))
 				metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRoleDefinition, metrics.ResultError).Inc()
 				metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRoleDefinition, metrics.ErrorTypeAPI).Inc()
 				return ctrl.Result{}, cleanupErr
 			}
-			r.markStalled(ctx, roleDefinition, err)
+			r.markFailed(ctx, roleDefinition, intervention(detailInvalidSpec, err))
 			metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRoleDefinition, metrics.ResultError).Inc()
 			metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRoleDefinition, metrics.ErrorTypeValidation).Inc()
 			return ctrl.Result{}, nil
@@ -352,7 +352,7 @@ func (r *RoleDefinitionReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	finalRules, err = appendConstrainedImpersonationRules(roleDefinition.Spec.ConstrainedImpersonation, finalRules)
 	if err != nil {
 		logger.Error(err, "Failed to build constrained impersonation rules", "roleDefinition", roleDefinition.Name)
-		r.markStalled(ctx, roleDefinition, err)
+		r.markFailed(ctx, roleDefinition, intervention(detailInvalidSpec, err))
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRoleDefinition, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRoleDefinition, metrics.ErrorTypeValidation).Inc()
 		return ctrl.Result{}, err
@@ -367,7 +367,7 @@ func (r *RoleDefinitionReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	if err := r.ensureRole(ctx, roleDefinition, finalRules); err != nil {
 		logger.Error(err, "Failed to ensure role",
 			"roleDefinition", roleDefinition.Name)
-		r.markStalled(ctx, roleDefinition, err)
+		r.markFailed(ctx, roleDefinition, err)
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRoleDefinition, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRoleDefinition, metrics.ErrorTypeAPI).Inc()
 		return ctrl.Result{}, err
@@ -451,7 +451,7 @@ func (r *RoleDefinitionReconciler) discoverAndFilterResources(
 	}
 	if err != nil {
 		logger.Error(err, "failed to get API resources", "roleDefinitionName", roleDefinition.Name)
-		r.markStalled(ctx, roleDefinition, err)
+		r.markFailed(ctx, roleDefinition, err)
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRoleDefinition, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRoleDefinition, metrics.ErrorTypeAPI).Inc()
 		return nil, ctrl.Result{}, err
@@ -461,7 +461,7 @@ func (r *RoleDefinitionReconciler) discoverAndFilterResources(
 	rulesByAPIGroupAndVerbs, err := r.filterAPIResourcesForRoleDefinition(ctx, roleDefinition, apiResources)
 	if err != nil {
 		logger.Error(err, "failed to filter API resources", "roleDefinitionName", roleDefinition.Name)
-		r.markStalled(ctx, roleDefinition, err)
+		r.markFailed(ctx, roleDefinition, err)
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRoleDefinition, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRoleDefinition, metrics.ErrorTypeInternal).Inc()
 		return nil, ctrl.Result{}, err

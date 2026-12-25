@@ -325,7 +325,7 @@ func TestRBACPolicy_MarkStalled(t *testing.T) {
 	}
 
 	r, c := newRBACPolicyTestReconciler(pol)
-	r.markStalled(rbacPolicyCtx(t), pol, fmt.Errorf("something failed"))
+	r.markFailed(rbacPolicyCtx(t), pol, intervention("test detail", fmt.Errorf("something failed")))
 
 	var updated authorizationv1alpha1.RBACPolicy
 	g.Expect(c.Get(rbacPolicyCtx(t), types.NamespacedName{Name: "stalled-policy"}, &updated)).To(gomega.Succeed())

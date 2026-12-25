@@ -42,8 +42,8 @@ func ownerRefForRoleDefinition(roleDefinition *authorizationv1alpha1.RoleDefinit
 		"RoleDefinition",
 		roleDefinition.Name,
 		roleDefinition.UID,
-		true, // controller
-		true, // blockOwnerDeletion
+		true,  // controller
+		false, // blockOwnerDeletion — the finalizer orders the cleanup, and `true` makes the API server look up the kind
 	)
 }
 
@@ -58,23 +58,21 @@ func buildRoleDefinitionResourceLabels(roleDefinition *authorizationv1alpha1.Rol
 	return helpers.BuildResourceLabels(sourceLabels)
 }
 
-// markStalled marks the RoleDefinition as stalled with the given error (kstatus pattern).
-// Uses SSA to apply the stalled condition atomically.
+// markFailed reports the given error in the RoleDefinition status, see setFailureConditions.
 // The error is logged at debug level; callers log at the appropriate severity.
-func (r *RoleDefinitionReconciler) markStalled(
+func (r *RoleDefinitionReconciler) markFailed(
 	ctx context.Context,
 	roleDefinition *authorizationv1alpha1.RoleDefinition,
 	err error,
 ) {
 	logger := log.FromContext(ctx)
-	logger.V(1).Info("marking RoleDefinition as stalled", "roleDefinitionName", roleDefinition.Name, "error", err)
-	// Copy status and apply stalled condition
-	conditions.MarkStalled(roleDefinition, roleDefinition.Generation,
-		authorizationv1alpha1.StalledReasonError, authorizationv1alpha1.StalledMessageError, "check operator logs for details")
+	logger.V(1).Info("marking RoleDefinition as failed",
+		"roleDefinitionName", roleDefinition.Name, "stalled", needsIntervention(err), "error", err)
+	setFailureConditions(roleDefinition, roleDefinition.Generation, err)
 	roleDefinition.Status.RoleReconciled = false
 	roleDefinition.Status.ObservedGeneration = roleDefinition.Generation
 	if updateErr := ssa.ApplyRoleDefinitionStatus(ctx, r.client, roleDefinition); updateErr != nil {
-		logger.Error(updateErr, "failed to apply Stalled status via SSA", "roleDefinitionName", roleDefinition.Name)
+		logger.Error(updateErr, "failed to apply failure status via SSA", "roleDefinitionName", roleDefinition.Name)
 	}
 }
 
@@ -499,8 +497,8 @@ func (r *RoleDefinitionReconciler) checkRoleOwnership(
 				authorizationv1alpha1.EventReasonOwnership, authorizationv1alpha1.EventActionReconcile,
 				"Target %s %s is already controlled by %s %s (UID: %s)",
 				roleDefinition.Spec.TargetRole, roleDefinition.Spec.TargetName, ref.Kind, ref.Name, ref.UID)
-			return fmt.Errorf("target %s %s is already controlled by %s %s (UID: %s)",
-				roleDefinition.Spec.TargetRole, roleDefinition.Spec.TargetName, ref.Kind, ref.Name, ref.UID)
+			return intervention(detailOwnershipConflict, fmt.Errorf("target %s %s is already controlled by %s %s (UID: %s)",
+				roleDefinition.Spec.TargetRole, roleDefinition.Spec.TargetName, ref.Kind, ref.Name, ref.UID))
 		}
 	}
 
@@ -513,8 +511,8 @@ func (r *RoleDefinitionReconciler) checkRoleOwnership(
 		authorizationv1alpha1.EventReasonOwnership, authorizationv1alpha1.EventActionReconcile,
 		"Target %s %s already exists and is not owned by RoleDefinition %s (UID: %s)",
 		roleDefinition.Spec.TargetRole, roleDefinition.Spec.TargetName, roleDefinition.GetName(), roleDefinition.GetUID())
-	return fmt.Errorf("target %s %s already exists and is not owned by RoleDefinition %s (UID: %s)",
-		roleDefinition.Spec.TargetRole, roleDefinition.Spec.TargetName, roleDefinition.GetName(), roleDefinition.GetUID())
+	return intervention(detailOwnershipConflict, fmt.Errorf("target %s %s already exists and is not owned by RoleDefinition %s (UID: %s)",
+		roleDefinition.Spec.TargetRole, roleDefinition.Spec.TargetName, roleDefinition.GetName(), roleDefinition.GetUID()))
 }
 
 // cleanupInvalidAggregateFromTarget removes a previously generated aggregating

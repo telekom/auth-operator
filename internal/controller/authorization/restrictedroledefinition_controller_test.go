@@ -460,7 +460,7 @@ func TestRRD_Reconcile_PolicyViolation(t *testing.T) {
 	g.Expect(c.Get(rrdCtx(), types.NamespacedName{Name: ownedRole.Name}, &deletedRole)).NotTo(Succeed())
 }
 
-func TestRRD_Reconcile_PolicyScopeSelectorGetError_MarksStalledAndRemovesOwnedRole(t *testing.T) {
+func TestRRD_Reconcile_PolicyScopeSelectorGetError_IsRetriedAndRemovesOwnedRole(t *testing.T) {
 	g := NewWithT(t)
 
 	pol := &authorizationv1alpha1.RBACPolicy{
@@ -537,8 +537,8 @@ func TestRRD_Reconcile_PolicyScopeSelectorGetError_MarksStalledAndRemovesOwnedRo
 
 	var updated authorizationv1alpha1.RestrictedRoleDefinition
 	g.Expect(c.Get(rrdCtx(), types.NamespacedName{Name: rrd.Name}, &updated)).To(Succeed())
-	g.Expect(conditions.IsStalled(&updated)).To(BeTrue())
-	g.Expect(conditions.GetReason(&updated, conditions.StalledConditionType)).To(Equal(string(authorizationv1alpha1.StalledReasonError)))
+	g.Expect(conditions.IsStalled(&updated)).To(BeFalse(), "a failed API request is retried")
+	g.Expect(conditions.GetReason(&updated, conditions.ReconcilingConditionType)).To(Equal(string(authorizationv1alpha1.ReconcilingReasonRetrying)))
 	g.Expect(updated.Status.RoleReconciled).To(BeFalse())
 }
 
@@ -964,7 +964,7 @@ func TestRRD_MarkStalled(t *testing.T) {
 	}
 
 	r, c := newRRDTestReconcilerFake(rrd)
-	r.rrdMarkStalled(rrdCtx(), rrd, fmt.Errorf("test err"))
+	r.rrdMarkFailed(rrdCtx(), rrd, intervention("test detail", fmt.Errorf("test err")))
 
 	var updated authorizationv1alpha1.RestrictedRoleDefinition
 	g.Expect(c.Get(rrdCtx(), types.NamespacedName{Name: "stall-rrd"}, &updated)).To(Succeed())
@@ -1974,6 +1974,56 @@ var _ = Describe("RestrictedRoleDefinition Controller", func() {
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: rrd.Name}, &updated)).To(Succeed())
 			Expect(updated.Status.RoleReconciled).To(BeTrue())
 			Expect(conditions.IsReady(&updated)).To(BeTrue())
+		})
+
+		It("should stall when the impersonated ServiceAccount may not write the role", func() {
+			Eventually(func() error {
+				_, err := resourceTracker.GetAPIResources()
+				return err
+			}, "30s", "1s").Should(Succeed())
+
+			suffix := time.Now().UnixNano()
+			pol := &authorizationv1alpha1.RBACPolicy{
+				ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("envtest-denied-policy-%d", suffix)},
+				Spec: authorizationv1alpha1.RBACPolicySpec{
+					AppliesTo:  authorizationv1alpha1.PolicyScope{Namespaces: []string{"*"}},
+					RoleLimits: &authorizationv1alpha1.RoleLimits{AllowClusterRoles: true},
+					Impersonation: &authorizationv1alpha1.ImpersonationConfig{
+						Enabled:           true,
+						ServiceAccountRef: &authorizationv1alpha1.SARef{Name: "rbac-applier", Namespace: "default"},
+					},
+				},
+			}
+			Expect(k8sClient.Create(ctx, pol)).To(Succeed())
+			defer func() { _ = k8sClient.Delete(ctx, pol) }()
+
+			rrd = &authorizationv1alpha1.RestrictedRoleDefinition{
+				ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("envtest-denied-rrd-%d", suffix)},
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: pol.Name},
+					TargetName: fmt.Sprintf("envtest-denied-role-%d", suffix),
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
+				},
+			}
+			Expect(k8sClient.Create(ctx, rrd)).To(Succeed())
+
+			var err error
+			reconciler, err = NewRestrictedRoleDefinitionReconciler(
+				k8sClient, scheme.Scheme, recorder, resourceTracker)
+			Expect(err).NotTo(HaveOccurred())
+			reconciler.restConfig = cfg
+			reconciler.impersonatedClientFactory = func(*rest.Config, *runtime.Scheme, string) (client.Client, error) {
+				return deniedWritesClient{k8sClient}, nil
+			}
+
+			_, err = reconciler.Reconcile(ctrllog.IntoContext(ctx, logger), reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: rrd.Name},
+			})
+			Expect(apierrors.IsForbidden(err)).To(BeTrue(), "got %v", err)
+
+			var updated authorizationv1alpha1.RestrictedRoleDefinition
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: rrd.Name}, &updated)).To(Succeed())
+			Expect(conditions.IsStalled(&updated)).To(BeTrue())
 		})
 
 		It("should stall and preserve an unowned target ClusterRole", func() {

@@ -268,35 +268,6 @@ func TestEnsureServiceAccountsReportsExternalFieldManager(t *testing.T) {
 	}
 }
 
-// TestLogStatusApplyError tests that logStatusApplyError handles nil and non-nil errors
-func TestLogStatusApplyError(t *testing.T) {
-	ctx := context.Background()
-
-	tests := []struct {
-		name     string
-		err      error
-		resource string
-	}{
-		{
-			name:     "nil error does nothing",
-			err:      nil,
-			resource: "test-resource",
-		},
-		{
-			name:     "non-nil error logs without panicking",
-			err:      errors.New("status apply failed"),
-			resource: "test-resource",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// Should not panic regardless of error value
-			logStatusApplyError(ctx, tt.err, tt.resource)
-		})
-	}
-}
-
 var _ = Describe("BindDefinition Helpers", func() {
 	ctx := context.Background()
 

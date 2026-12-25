@@ -191,7 +191,7 @@ var _ = Describe("SSA migration characterization", Label("ssa-migration"), func(
 		_, err = r.Reconcile(ctx, req)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(applies).To(Equal(1))
-		r.markStalled(ctx, policy, fmt.Errorf("characterized failure"))
+		r.markFailed(ctx, policy, intervention("test detail", fmt.Errorf("characterized failure")))
 		Expect(applies).To(Equal(2))
 		Expect(k8sClient.Get(ctx, req.NamespacedName, policy)).To(Succeed())
 		Expect(conditions.IsStalled(policy)).To(BeTrue())
@@ -286,31 +286,29 @@ var _ = Describe("SSA migration characterization", Label("ssa-migration"), func(
 				},
 			})
 			recorder := events.NewFakeRecorder(100)
+			failure := fmt.Errorf("characterized failure")
+			if operation == "stalled" {
+				failure = intervention("test detail", failure)
+			}
 			run := func() {
 				switch obj := obj.(type) {
 				case *authorizationv1alpha1.RoleDefinition:
 					r := &RoleDefinitionReconciler{client: c, recorder: recorder}
 					if operation == "deletion-failed" {
-						failure := fmt.Errorf("characterized failure")
 						_, err := r.markDeletionFailed(ctx, obj, failure)
 						Expect(err).To(MatchError(failure))
 					} else {
-						r.markStalled(ctx, obj, fmt.Errorf("characterized failure"))
+						r.markFailed(ctx, obj, failure)
 					}
 				case *authorizationv1alpha1.BindDefinition:
 					r := &BindDefinitionReconciler{client: c, recorder: recorder}
-					if operation == "nonfatal" {
-						conditions.MarkReady(obj, obj.Generation, "Characterized", "nonfatal")
-						r.applyStatusNonFatal(ctx, obj)
-					} else {
-						r.markStalled(ctx, obj, fmt.Errorf("characterized failure"))
-					}
+					r.markFailed(ctx, obj, failure)
 				case *authorizationv1alpha1.RestrictedRoleDefinition:
 					r := &RestrictedRoleDefinitionReconciler{client: c, recorder: recorder}
 					if operation == "apply-stalled" {
 						Expect(r.rrdApplyStatusAndMarkStalled(ctx, obj, "characterized failure")).To(Succeed())
 					} else {
-						r.rrdMarkStalled(ctx, obj, fmt.Errorf("characterized failure"))
+						r.rrdMarkFailed(ctx, obj, failure)
 					}
 				case *authorizationv1alpha1.RestrictedBindDefinition:
 					r := NewRestrictedBindDefinitionReconciler(c, scheme.Scheme, recorder)
@@ -331,7 +329,7 @@ var _ = Describe("SSA migration characterization", Label("ssa-migration"), func(
 						Expect(err).NotTo(HaveOccurred())
 						Expect(result.RequeueAfter).To(Equal(DefaultRequeueInterval))
 					default:
-						r.rbdMarkStalled(ctx, obj, fmt.Errorf("characterized failure"))
+						r.rbdMarkFailed(ctx, obj, failure)
 					}
 				}
 			}
@@ -342,8 +340,9 @@ var _ = Describe("SSA migration characterization", Label("ssa-migration"), func(
 			switch operation {
 			case "deletion-failed":
 				Expect(conditions.Get(getter, authorizationv1alpha1.DeleteCondition).Status).To(Equal(metav1.ConditionFalse))
-			case "nonfatal":
-				Expect(conditions.IsReady(getter)).To(BeTrue())
+			case "retrying":
+				Expect(conditions.IsStalled(getter)).To(BeFalse())
+				Expect(conditions.GetReason(getter, conditions.ReconcilingConditionType)).To(Equal(string(authorizationv1alpha1.ReconcilingReasonRetrying)))
 			case "skipped-sa", "missing-role", "missing-namespace":
 				Expect(conditions.IsReady(getter)).To(BeFalse())
 				Expect(conditions.Get(getter, conditions.ReadyConditionType).Status).To(Equal(metav1.ConditionFalse))
@@ -357,12 +356,15 @@ var _ = Describe("SSA migration characterization", Label("ssa-migration"), func(
 			Expect(obj.GetResourceVersion()).To(Equal(rv))
 		},
 		Entry("RoleDefinition stalled", "RoleDefinition", "stalled"),
+		Entry("RoleDefinition retrying", "RoleDefinition", "retrying"),
 		Entry("RoleDefinition deletion failed", "RoleDefinition", "deletion-failed"),
 		Entry("BindDefinition stalled", "BindDefinition", "stalled"),
-		Entry("BindDefinition nonfatal apply", "BindDefinition", "nonfatal"),
+		Entry("BindDefinition retrying", "BindDefinition", "retrying"),
 		Entry("RestrictedRoleDefinition stalled", "RestrictedRoleDefinition", "stalled"),
+		Entry("RestrictedRoleDefinition retrying", "RestrictedRoleDefinition", "retrying"),
 		Entry("RestrictedRoleDefinition apply stalled", "RestrictedRoleDefinition", "apply-stalled"),
 		Entry("RestrictedBindDefinition stalled", "RestrictedBindDefinition", "stalled"),
+		Entry("RestrictedBindDefinition retrying", "RestrictedBindDefinition", "retrying"),
 		Entry("RestrictedBindDefinition apply stalled", "RestrictedBindDefinition", "apply-stalled"),
 		Entry("RestrictedBindDefinition skipped ServiceAccounts", "RestrictedBindDefinition", "skipped-sa"),
 		Entry("RestrictedBindDefinition missing roles", "RestrictedBindDefinition", "missing-role"),

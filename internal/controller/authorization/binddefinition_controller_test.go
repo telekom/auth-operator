@@ -3220,7 +3220,7 @@ func TestMarkStalledBindDefinition(t *testing.T) {
 			Build()
 		r := &BindDefinitionReconciler{client: c, scheme: scheme, recorder: events.NewFakeRecorder(10)}
 
-		r.markStalled(ctx, bindDef, fmt.Errorf("test error"))
+		r.markFailed(ctx, bindDef, intervention("test detail", fmt.Errorf("test error")))
 
 		// Verify condition was set in-memory
 		g.Expect(bindDef.Status.ObservedGeneration).To(Equal(int64(3)))
@@ -3236,42 +3236,6 @@ func TestMarkStalledBindDefinition(t *testing.T) {
 		g.Expect(stalledFound).To(BeTrue(), "Stalled condition should be set")
 		g.Expect(appliedBindReconciled).NotTo(BeNil())
 		g.Expect(*appliedBindReconciled).To(BeFalse())
-	})
-}
-
-func TestApplyStatusNonFatal(t *testing.T) {
-	ctx := context.Background()
-
-	scheme := runtime.NewScheme()
-	_ = authorizationv1alpha1.AddToScheme(scheme)
-	_ = rbacv1.AddToScheme(scheme)
-	_ = corev1.AddToScheme(scheme)
-
-	t.Run("does not panic when status apply succeeds", func(t *testing.T) {
-		g := NewWithT(t)
-
-		bindDef := &authorizationv1alpha1.BindDefinition{
-			TypeMeta: metav1.TypeMeta{
-				APIVersion: authorizationv1alpha1.GroupVersion.String(),
-				Kind:       "BindDefinition",
-			},
-			ObjectMeta: metav1.ObjectMeta{Name: "nonfatal-bd", UID: "nonfatal-uid"},
-			Spec: authorizationv1alpha1.BindDefinitionSpec{
-				TargetName: "nonfatal",
-				Subjects:   []rbacv1.Subject{{Kind: "Group", Name: "g", APIGroup: rbacv1.GroupName}},
-			},
-		}
-
-		c := fake.NewClientBuilder().WithScheme(scheme).
-			WithObjects(bindDef).
-			WithStatusSubresource(bindDef).
-			Build()
-		r := &BindDefinitionReconciler{client: c, scheme: scheme, recorder: events.NewFakeRecorder(10)}
-
-		// Should not panic
-		g.Expect(func() {
-			r.applyStatusNonFatal(ctx, bindDef)
-		}).NotTo(Panic())
 	})
 }
 

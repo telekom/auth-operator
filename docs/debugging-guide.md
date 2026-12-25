@@ -66,11 +66,18 @@ Each CRD resource has status conditions indicating its health state.
 | `False` | `Reconciling` | Reconciliation in progress |
 | `False` | `Failed` | Error prevented reconciliation |
 
+### Reconciling Condition (Abnormal-True)
+
+| Status | Reason | Meaning |
+|--------|--------|---------|
+| `True` | `Progressing` | Reconciliation in progress |
+| `True` | `Retrying` | Last attempt failed, for example with an API error, and is retried |
+
 ### Stalled Condition (Abnormal-True)
 
 | Status | Reason | Meaning |
 |--------|--------|---------|
-| `True` | `Error` | Persistent error occurred |
+| `True` | `Error` | Error that a retry cannot fix |
 | `True` | `MissingDependency` | Required dependency missing |
 
 ### Check Conditions
@@ -78,6 +85,10 @@ Each CRD resource has status conditions indicating its health state.
 ```bash
 # Detailed condition view
 kubectl get roledefinition <name> -o jsonpath='{.status.conditions}' | jq .
+
+# Find resources whose last attempt failed and is retried
+kubectl get roledefinitions,binddefinitions,rbacpolicies,restrictedroledefinitions,restrictedbinddefinitions -A -o json | \
+  jq '.items[] | select(.status.conditions[]? | select(.type=="Reconciling" and .reason=="Retrying")) | .kind + "/" + .metadata.name'
 
 # Find stalled resources
 kubectl get roledefinitions -A -o json | \
@@ -217,7 +228,7 @@ kubectl scale deployment auth-operator-webhook-server -n auth-operator-system --
 kubectl get roledefinition <name> -o yaml
 
 # Look for error conditions
-kubectl get roledefinition <name> -o jsonpath='{.status.conditions[?(@.type=="Stalled")]}' | jq .
+kubectl get roledefinition <name> -o jsonpath='{.status.conditions[?(@.status=="True")]}' | jq .
 
 # Check controller logs for this resource
 kubectl logs -n auth-operator-system -l control-plane=controller-manager | grep <name>

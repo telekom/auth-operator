@@ -859,7 +859,7 @@ func TestRoleDefinitionMarkStalled(t *testing.T) {
 			Build()
 		r := &RoleDefinitionReconciler{client: c, scheme: s, recorder: events.NewFakeRecorder(10)}
 
-		r.markStalled(ctx, rd, fmt.Errorf("discovery error"))
+		r.markFailed(ctx, rd, intervention("test detail", fmt.Errorf("test error")))
 
 		// Verify condition was set in-memory
 		g.Expect(rd.Status.ObservedGeneration).To(Equal(int64(5)))
