@@ -90,6 +90,7 @@ var _ = Describe("Complex Feature Combinations", Ordered, Label("complex"), func
 		Expect(utils.WaitForDeploymentAvailable("control-plane=webhook-server", complexNamespace, complexDeployTimeout)).To(Succeed())
 		Expect(utils.WaitForPodsReady("control-plane=controller-manager", complexNamespace, complexDeployTimeout)).To(Succeed())
 		Expect(utils.WaitForPodsReady("control-plane=webhook-server", complexNamespace, complexDeployTimeout)).To(Succeed())
+		Expect(utils.WaitForWebhookReady(complexDeployTimeout)).To(Succeed())
 
 		By("Waiting for controller to be ready")
 		Eventually(func() error {

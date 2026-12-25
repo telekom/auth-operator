@@ -68,6 +68,7 @@ var _ = Describe("WebhookAuthorizer E2E", Ordered, Label("integration"), func() 
 		)
 		output, err := utils.Run(cmd)
 		Expect(err).NotTo(HaveOccurred(), "Helm install failed: %s", string(output))
+		Expect(utils.WaitForWebhookReady(deployTimeout)).To(Succeed())
 	})
 
 	AfterAll(func() {

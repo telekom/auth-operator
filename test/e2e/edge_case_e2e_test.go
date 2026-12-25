@@ -85,6 +85,7 @@ var _ = Describe("Edge Case - Deletion and Shared Resources", Ordered, Label("co
 		Expect(utils.WaitForDeploymentAvailable("control-plane=webhook-server", edgeCaseOperatorNS, deployTimeout)).To(Succeed())
 		Expect(utils.WaitForPodsReady("control-plane=controller-manager", edgeCaseOperatorNS, deployTimeout)).To(Succeed())
 		Expect(utils.WaitForPodsReady("control-plane=webhook-server", edgeCaseOperatorNS, deployTimeout)).To(Succeed())
+		Expect(utils.WaitForWebhookReady(deployTimeout)).To(Succeed())
 
 		By("Waiting for controller to be ready")
 		Eventually(func() error {
