@@ -259,6 +259,7 @@ listed. Keys that name only platform-defined resources (`bindDefinition`,
 | `roleBinding` | `tenant-pii` | `tenant-user` | `error` | Name of a RoleBinding in a namespace being deleted, which a tenant can have created |
 | `roleBindingName` | `tenant-pii` | `tenant-user` | `error` | Name of a generated RoleBinding, or of a tenant's RoleBinding in a namespace being deleted |
 | `missingRoleBindings` | `tenant-pii` | `tenant-user` | `V(0)` | Names of RoleBindings a namespace still waits for (at most 5); restricted definitions let tenants choose them |
+| `outdatedRoleBindings` | `tenant-pii` | `tenant-user` | `V(0)` | Names of RoleBindings a namespace no longer requires but still has (at most 5); restricted definitions let tenants choose them |
 | `failedDefinitions` | `tenant-pii` | `tenant-user` | `V(0)` | Kind and name of definitions that block a namespace (at most 5), including tenant-named RestrictedBindDefinitions |
 | `reference` | `tenant-pii` | `tenant-user` | `V(1)` | External ServiceAccount reference (`namespace/name`) |
 | `violations` | `tenant-pii` | `tenant-user` | `V(0)` | Policy violation texts; they quote namespace and role names |
@@ -551,9 +552,9 @@ Runs in: `controller`.
 | error | `failed to map ClusterRole to namespaces` | `clusterRole` |
 | error | `failed to map RBACPolicy to namespaces` | `rbacPolicy` |
 | error | `failed to map RestrictedBindDefinition to namespaces` | `restrictedBindDefinition` |
-| V(0) | `namespace RoleBindings condition changed` | `namespace`, `status`, `reason`, `missingRoleBindings`, `failedDefinitions` |
+| V(0) | `namespace RoleBindings condition changed` | `namespace`, `status`, `reason`, `missingRoleBindings`, `outdatedRoleBindings`, `failedDefinitions` |
 | V(0) | `namespace RoleBindings condition removed` | `namespace` |
-| V(2) | `namespace RoleBindings evaluated` | `namespace`, `reason`, `expectedCount`, `missingCount`, `failedCount` |
+| V(2) | `namespace RoleBindings evaluated` | `namespace`, `reason`, `expectedCount`, `missingCount`, `outdatedCount`, `failedCount` |
 
 #### `internal/controller/authorization/rbacpolicy_controller.go`
 

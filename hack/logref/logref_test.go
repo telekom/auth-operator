@@ -395,7 +395,7 @@ var notPersonalKeys = strings.Fields(`
 	labelCount latency legacyOwner logFormat matchedField matchedRule matchingNamespaces method
 	metrics-bind-address missingCount missingRoleRefCount missingRoles mode namespaceCount
 	namespaceStatusConcurrency newOwner
-	nodeKey observedGeneration oldOwner operation ownerError ownerUID phase policy policyRef port
+	nodeKey observedGeneration oldOwner operation outdatedCount ownerError ownerUID phase policy policyRef port
 	rateLimit rbCount rbIndex rbacPolicy rbacPolicyConcurrency removedLabel requestCount requeueAfter
 	requiredGVKs resource resourceType resourceVersion resourcesChecked resourcesSkipped
 	restrictedBindDefinitionConcurrency restrictedBindDefinitions restrictedRoleDefinitionConcurrency

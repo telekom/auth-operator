@@ -348,6 +348,7 @@ within about two minutes so that the restarted pod watches them.
 |--------|--------|---------|
 | `False` | `AuthOperatorRoleBindingsFailed` | *\<n\>* definition(s) selecting this namespace failed to reconcile |
 | `False` | `AuthOperatorRoleBindingsPending` | Waiting for *\<missing\>* of *\<required\>* required RoleBindings |
+| `False` | `AuthOperatorRoleBindingsPending` | Waiting for the removal of *\<n\>* RoleBindings that are no longer required |
 | `True` | `AuthOperatorRoleBindingsNotRequired` | No RoleBindings are required for this namespace |
 | `True` | `AuthOperatorRoleBindingsReconciled` | All required RoleBindings exist |
 
@@ -373,7 +374,13 @@ the definition's subjects (including ServiceAccounts a RestrictedBindDefinition
 skipped because they do not exist), its owner has not observed its latest
 generation, the owner failed and is `Retrying` (the RoleBinding may then still
 grant access to a removed subject), or the referenced Role/ClusterRole does not
-exist yet; it resolves on its own. An aggregated ClusterRole (for example from a RoleDefinition with
+exist yet. It also means that a RoleBinding of a definition still exists although
+no definition requires it any more, for example because the API server refused to
+delete it: it grants access until it is gone. **Pending** resolves on its own once
+the API server accepts the requests. If the RestrictedBindDefinition controller is
+disabled (`--restrictedbinddefinition-concurrency=0`), nothing creates or removes its
+RoleBindings, so the namespace stays **Pending** until you enable the controller or
+delete the leftover RoleBinding yourself. An aggregated ClusterRole (for example from a RoleDefinition with
 `aggregateFrom`) also counts as missing while it has no rules but its fragments
 do, until Kubernetes has copied them. Creating or deleting a referenced Role or
 ClusterRole, an aggregated ClusterRole receiving or losing its rules or
@@ -390,7 +397,8 @@ Messages contain counts only, because tenants choose the names of
 RestrictedBindDefinitions and their RoleBindings. Each change of the condition
 is recorded as an event regarding the namespace (`Warning` for Failed) and
 logged by the controller as `namespace RoleBindings condition changed` with the
-missing RoleBindings and failing definitions (at most 5 each). Namespaces are
+missing RoleBindings, outdated RoleBindings and failing definitions (at most 5
+each). Namespaces are
 cluster-scoped, so these events are stored in the `default` namespace, not in
 the namespace itself:
 

@@ -187,11 +187,16 @@ var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"
 		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(
 			haveReason(corev1.ConditionFalse, authorizationv1alpha1.RoleBindingsPendingReason))
 
-		By("reporting NotRequired after the namespace stops matching the selector")
+		By("staying Pending after the namespace stops matching the selector, while the RoleBinding still grants access")
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ns), current)).To(Succeed())
 		patch := client.MergeFrom(current.DeepCopy())
 		delete(current.Labels, selectorKey)
 		Expect(k8sClient.Patch(ctx, current, patch)).To(Succeed())
+		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(
+			HaveField("Message", Equal("Waiting for the removal of 1 RoleBindings that are no longer required")))
+
+		By("reporting NotRequired once the RoleBinding is gone")
+		Expect(k8sClient.Delete(ctx, rb)).To(Succeed())
 		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(
 			haveReason(corev1.ConditionTrue, authorizationv1alpha1.RoleBindingsNotRequiredReason))
 	})
