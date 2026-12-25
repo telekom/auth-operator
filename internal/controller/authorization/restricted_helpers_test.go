@@ -14,6 +14,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	metav1ac "k8s.io/client-go/applyconfigurations/meta/v1"
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -360,4 +361,15 @@ func TestCheckRestrictedRoleOwnership_NamespacedRole(t *testing.T) {
 		authorizationv1alpha1.DefinitionNamespacedRole, "ns-role", "test-ns")
 	g.Expect(err).To(gomega.HaveOccurred())
 	g.Expect(err.Error()).To(gomega.ContainSubstring("already controlled by"))
+}
+
+func TestOwnerRefsOfGeneratedRBACDoNotBlockOwnerDeletion(t *testing.T) {
+	g := gomega.NewWithT(t)
+	bd := &authorizationv1alpha1.BindDefinition{ObjectMeta: metav1.ObjectMeta{Name: "bd", UID: "bd-uid"}}
+	rd := &authorizationv1alpha1.RoleDefinition{ObjectMeta: metav1.ObjectMeta{Name: "rd", UID: "rd-uid"}}
+
+	for _, ref := range []*metav1ac.OwnerReferenceApplyConfiguration{ownerRefForBindDefinition(bd), ownerRefForRoleDefinition(rd)} {
+		g.Expect(*ref.Controller).To(gomega.BeTrue())
+		g.Expect(*ref.BlockOwnerDeletion).To(gomega.BeFalse(), *ref.Kind)
+	}
 }

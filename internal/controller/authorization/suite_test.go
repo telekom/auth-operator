@@ -94,6 +94,9 @@ var _ = BeforeSuite(func() {
 		_, _ = fmt.Fprintf(GinkgoWriter, "envtest kube-apiserver feature gates: %s\n", gates)
 	}
 
+	// Off by default in Kubernetes, but common on hardened clusters.
+	testEnv.ControlPlane.GetAPIServer().Configure().Append("enable-admission-plugins", "OwnerReferencesPermissionEnforcement")
+
 	cfg, err = testEnv.Start()
 	Expect(err).NotTo(HaveOccurred())
 	Expect(cfg).NotTo(BeNil())

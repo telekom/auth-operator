@@ -37,8 +37,8 @@ func ownerRefForBindDefinition(bindDef *authorizationv1alpha1.BindDefinition) *m
 		"BindDefinition",
 		bindDef.Name,
 		bindDef.UID,
-		true, // controller
-		true, // blockOwnerDeletion
+		true,  // controller
+		false, // blockOwnerDeletion — the finalizer orders the cleanup, and `true` makes the API server look up the kind
 	)
 }
 

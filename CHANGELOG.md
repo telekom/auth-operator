@@ -108,6 +108,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Creating a BindDefinition or RoleDefinition right after its CRD no longer
+  fails for up to 30 seconds with `cannot set blockOwnerDeletion in this case
+  because cannot find RESTMapping` on API servers that run the
+  `OwnerReferencesPermissionEnforcement` admission plugin. The owner references
+  on generated ClusterRoles, Roles, ClusterRoleBindings and RoleBindings now set
+  `blockOwnerDeletion: false`, as those of the restricted kinds already do. The
+  first reconcile after the upgrade updates each existing object once.
 - A healthy, unchanged WebhookAuthorizer no longer stops matching for up to 60
   seconds at a time. The periodic reconcile wrote `Ready=False` and could lose
   the following `Ready=True` write to a stale cache; meanwhile the authorization
