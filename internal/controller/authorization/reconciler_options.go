@@ -5,7 +5,12 @@
 package authorization
 
 import (
+	"time"
+
 	"go.opentelemetry.io/otel/trace"
+	"k8s.io/client-go/util/workqueue"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 )
 
 // tracerSetter is implemented by reconcilers that support OpenTelemetry tracing.
@@ -49,5 +54,18 @@ func WithCapabilityDetector(d capabilityDetector) ReconcilerOption {
 			return
 		}
 		setter.setCapabilityDetector(d)
+	}
+}
+
+// controllerOptions returns the options shared by the controllers of this package. Failed objects are
+// retried with the default exponential backoff, but at least once per DefaultRequeueInterval instead of
+// every 1000 seconds: a refused removal of access must not wait longer than any other drift.
+// Like the default of the priority queue, there is no overall limit: with many failing objects it
+// would delay retries beyond the interval.
+func controllerOptions(concurrency int) controller.TypedOptions[reconcile.Request] {
+	return controller.TypedOptions[reconcile.Request]{
+		MaxConcurrentReconciles: concurrency,
+		RateLimiter: workqueue.NewTypedItemExponentialFailureRateLimiter[reconcile.Request](
+			5*time.Millisecond, DefaultRequeueInterval),
 	}
 }
