@@ -114,6 +114,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   webhook skipped the authorizer, including its `deniedPrincipals` and
   `impersonationVerbPolicy: Deny`. An authorizer that is Ready for its current
   generation now stays Ready while it is re-validated.
+- A BindDefinition that keeps failing is retried with exponential backoff. The
+  controller reacted to its own status writes, so it started the next attempt at
+  once and sent hundreds of requests per second. Changes of the spec, labels and
+  annotations, deletion, and changes of generated ClusterRoleBindings and
+  RoleBindings are still handled at once. ServiceAccounts are corrected at the
+  next periodic reconcile, as before, and now so is a status or finalizer edited
+  by hand: within 60 seconds, or up to 5 minutes while referenced roles are
+  missing.
+- All RBAC controllers retry a failed object at least every 60 seconds. The
+  backoff grew to 1000 seconds, so a refused removal of access could stay in
+  place for up to 17 minutes after the cause was gone.
 
 ### Security
 
