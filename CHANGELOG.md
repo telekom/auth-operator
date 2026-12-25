@@ -89,12 +89,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   conflicting or timed out API request. They report `Reconciling=True` with the
   new reason `Retrying` and stay `Ready=False`. Helm and Flux therefore keep
   waiting instead of failing at once, and the namespace condition
-  `AuthOperatorRoleBindingsReady` no longer reports
-  `AuthOperatorRoleBindingsFailed` for such errors. `Stalled` remains for errors
+  `AuthOperatorRoleBindingsReady` reports `AuthOperatorRoleBindingsPending`
+  instead of `AuthOperatorRoleBindingsFailed` for such errors. `Stalled` remains for errors
   that need a person, such as ownership conflicts, invalid specs and missing
   permissions of an impersonated ServiceAccount. Alerts that match `Stalled`
   for API errors must also match the reason `Retrying`, or use
   `auth_operator_reconcile_total{result="error"}`, which is unchanged.
+  The condition message names the kind of error, also for ownership conflicts,
+  rate limiting and API server errors.
 - A BindDefinition blocked by `missing-role-policy: error` reports `Stalled`
   with reason `MissingRoleRefs` instead of `Error`.
 - `auth-operator` reports command errors (for example a missing kubeconfig)

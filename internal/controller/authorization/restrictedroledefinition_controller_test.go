@@ -964,7 +964,7 @@ func TestRRD_MarkStalled(t *testing.T) {
 	}
 
 	r, c := newRRDTestReconcilerFake(rrd)
-	r.rrdMarkFailed(rrdCtx(), rrd, interventionError{fmt.Errorf("test err")})
+	r.rrdMarkFailed(rrdCtx(), rrd, intervention("test detail", fmt.Errorf("test err")))
 
 	var updated authorizationv1alpha1.RestrictedRoleDefinition
 	g.Expect(c.Get(rrdCtx(), types.NamespacedName{Name: "stall-rrd"}, &updated)).To(Succeed())

@@ -2716,7 +2716,7 @@ func TestRBD_MarkStalled(t *testing.T) {
 	}
 
 	r, c := newRBDTestReconciler(rbd)
-	r.rbdMarkFailed(rbdCtx(), rbd, interventionError{fmt.Errorf("test error")})
+	r.rbdMarkFailed(rbdCtx(), rbd, intervention("test detail", fmt.Errorf("test error")))
 
 	var updated authorizationv1alpha1.RestrictedBindDefinition
 	g.Expect(c.Get(rbdCtx(), types.NamespacedName{Name: "stall-rbd"}, &updated)).To(gomega.Succeed())

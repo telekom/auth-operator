@@ -112,6 +112,15 @@ For the operator's own requests, `Forbidden` is retried because admission plugin
 after a CRD was installed. If it persists, the resource stays `Retrying` and the
 message says `authorization denied`.
 
+If several requests fail in one attempt, the worst error decides. The message
+names the kind of error, for example `target is owned by someone else`,
+`too many API requests` or `API server error`; names and server responses are
+only in the operator log. `lastTransitionTime` can change on every attempt, so an
+alert on a lasting `Retrying` needs its own waiting time (`for:` in Prometheus).
+
+An invalid selector in a restricted kind is reported as a policy violation, not
+as `Stalled`.
+
 ### State Machine
 
 ```
@@ -361,8 +370,9 @@ as **Pending**, since the roles can still be created. **Pending** means a
 required RoleBinding is missing, has the wrong roleRef or owner, lacks one of
 the definition's subjects (including ServiceAccounts a RestrictedBindDefinition
 skipped because they do not exist), its owner has not observed its latest
-generation, or the referenced Role/ClusterRole does not exist yet; it resolves
-on its own. An aggregated ClusterRole (for example from a RoleDefinition with
+generation, the owner failed and is `Retrying` (the RoleBinding may then still
+grant access to a removed subject), or the referenced Role/ClusterRole does not
+exist yet; it resolves on its own. An aggregated ClusterRole (for example from a RoleDefinition with
 `aggregateFrom`) also counts as missing while it has no rules but its fragments
 do, until Kubernetes has copied them. Creating or deleting a referenced Role or
 ClusterRole, an aggregated ClusterRole receiving or losing its rules or

@@ -267,7 +267,7 @@ func (r *RoleDefinitionReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	role, err := r.buildRoleObject(roleDefinition)
 	if err != nil {
 		logger.Error(err, "invalid RoleDefinition spec", "roleDefinitionName", roleDefinition.Name)
-		r.markFailed(ctx, roleDefinition, interventionError{err})
+		r.markFailed(ctx, roleDefinition, intervention(detailInvalidSpec, err))
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRoleDefinition, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRoleDefinition, metrics.ErrorTypeValidation).Inc()
 		return ctrl.Result{}, err
@@ -311,12 +311,12 @@ func (r *RoleDefinitionReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 			logger.Error(err, "invalid stored aggregateFrom selector", "roleDefinitionName", roleDefinition.Name)
 			if cleanupErr := r.cleanupInvalidAggregateFromTarget(ctx, roleDefinition); cleanupErr != nil {
 				logger.Error(cleanupErr, "failed to clean up invalid aggregateFrom target", "roleDefinitionName", roleDefinition.Name)
-				r.markFailed(ctx, roleDefinition, interventionError{err})
+				r.markFailed(ctx, roleDefinition, intervention(detailInvalidSpec, err))
 				metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRoleDefinition, metrics.ResultError).Inc()
 				metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRoleDefinition, metrics.ErrorTypeAPI).Inc()
 				return ctrl.Result{}, cleanupErr
 			}
-			r.markFailed(ctx, roleDefinition, interventionError{err})
+			r.markFailed(ctx, roleDefinition, intervention(detailInvalidSpec, err))
 			metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRoleDefinition, metrics.ResultError).Inc()
 			metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRoleDefinition, metrics.ErrorTypeValidation).Inc()
 			return ctrl.Result{}, nil
@@ -353,7 +353,7 @@ func (r *RoleDefinitionReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	finalRules, err = appendConstrainedImpersonationRules(roleDefinition.Spec.ConstrainedImpersonation, finalRules)
 	if err != nil {
 		logger.Error(err, "Failed to build constrained impersonation rules", "roleDefinition", roleDefinition.Name)
-		r.markFailed(ctx, roleDefinition, interventionError{err})
+		r.markFailed(ctx, roleDefinition, intervention(detailInvalidSpec, err))
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRoleDefinition, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRoleDefinition, metrics.ErrorTypeValidation).Inc()
 		return ctrl.Result{}, err

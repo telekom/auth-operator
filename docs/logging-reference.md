@@ -502,7 +502,6 @@ Runs in: `controller`.
 | error | `Unable to fetch RoleBinding from Kubernetes API` | `bindDefinitionName`, `namespace`, `roleBindingName` |
 | error | `Unable to fetch ServiceAccount from Kubernetes API` | `bindDefinitionName`, `serviceAccount`, `namespace` |
 | error | `failed to apply failure status via SSA` | `bindDefinitionName` |
-| error | `failed to apply status (non-fatal)` | `resource` |
 | V(1) | `Added referenced-by annotation to external ServiceAccount` | `serviceAccount`, `namespace`, `bindDefinition` |
 | V(1) | `Cannot delete ClusterRoleBinding - no OwnerRef` | `bindDefinitionName`, `clusterRoleBindingName` |
 | V(1) | `Cannot delete RoleBinding - no OwnerRef` | `bindDefinitionName`, `roleBindingName`, `namespace` |

@@ -6,7 +6,6 @@ package authorization
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -61,27 +60,6 @@ type ViolationHandlerConfig struct {
 // condition messages and Kubernetes events. The full list is always available in
 // status.policyViolations.
 const maxViolationsInMessage = 10
-
-func failureDetail(err error) string {
-	if err == nil {
-		return "check operator logs for details"
-	}
-
-	switch {
-	case apierrors.IsForbidden(err):
-		return "authorization denied (check operator logs for details)"
-	case apierrors.IsNotFound(err):
-		return "required resource not found (check operator logs for details)"
-	case apierrors.IsConflict(err):
-		return "resource update conflict (check operator logs for details)"
-	case errors.Is(err, context.DeadlineExceeded):
-		return "reconciliation timed out (check operator logs for details)"
-	case errors.Is(err, context.Canceled):
-		return "reconciliation canceled (check operator logs for details)"
-	default:
-		return "unexpected error (check operator logs for details)"
-	}
-}
 
 // handlePolicyViolations processes detected policy violations for a restricted resource.
 // It marks the resource as non-compliant via conditions and events, deprovisions
@@ -242,8 +220,8 @@ func checkRestrictedRoleOwnership(
 				authorizationv1alpha1.EventReasonOwnership, authorizationv1alpha1.EventActionReconcile,
 				"Target %s %s is already controlled by %s %s (UID: %s)",
 				targetRole, targetName, ref.Kind, ref.Name, ref.UID)
-			return interventionError{fmt.Errorf("target %s %s is already controlled by %s %s (UID: %s)",
-				targetRole, targetName, ref.Kind, ref.Name, ref.UID)}
+			return intervention(detailOwnershipConflict, fmt.Errorf("target %s %s is already controlled by %s %s (UID: %s)",
+				targetRole, targetName, ref.Kind, ref.Name, ref.UID))
 		}
 	}
 
@@ -256,8 +234,8 @@ func checkRestrictedRoleOwnership(
 		authorizationv1alpha1.EventReasonOwnership, authorizationv1alpha1.EventActionReconcile,
 		"Target %s %s already exists and is not owned by RestrictedRoleDefinition %s (UID: %s)",
 		targetRole, targetName, owner.GetName(), owner.GetUID())
-	return interventionError{fmt.Errorf("target %s %s already exists and is not owned by RestrictedRoleDefinition %s (UID: %s)",
-		targetRole, targetName, owner.GetName(), owner.GetUID())}
+	return intervention(detailOwnershipConflict, fmt.Errorf("target %s %s already exists and is not owned by RestrictedRoleDefinition %s (UID: %s)",
+		targetRole, targetName, owner.GetName(), owner.GetUID()))
 }
 
 func checkRestrictedBindingOwnership(
@@ -304,6 +282,6 @@ func checkRestrictedBindingOwnership(
 		authorizationv1alpha1.EventReasonOwnership, authorizationv1alpha1.EventActionReconcile,
 		"Target %s %s already exists and is not owned by RestrictedBindDefinition %s (UID: %s)",
 		targetKind, targetName, owner.GetName(), owner.GetUID())
-	return interventionError{fmt.Errorf("target %s %s already exists and is not owned by RestrictedBindDefinition %s (UID: %s)",
-		targetKind, targetName, owner.GetName(), owner.GetUID())}
+	return intervention(detailOwnershipConflict, fmt.Errorf("target %s %s already exists and is not owned by RestrictedBindDefinition %s (UID: %s)",
+		targetKind, targetName, owner.GetName(), owner.GetUID()))
 }

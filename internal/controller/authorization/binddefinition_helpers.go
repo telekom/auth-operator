@@ -134,22 +134,6 @@ func ownerReferenceIdentity(owner metav1.Object) (apiVersion, kind string) {
 	return "", ""
 }
 
-// logStatusApplyError logs a status apply error without failing the operation.
-// This is used when the primary error is more important than the status apply failure.
-func logStatusApplyError(ctx context.Context, err error, resourceName string) {
-	if err != nil {
-		log.FromContext(ctx).Error(err, "failed to apply status (non-fatal)", "resource", resourceName)
-	}
-}
-
-// applyStatusNonFatal applies status via SSA and logs any error without failing.
-// This is used for helper functions that need to update status but shouldn't fail on status errors.
-func (r *BindDefinitionReconciler) applyStatusNonFatal(ctx context.Context, bindDef *authorizationv1alpha1.BindDefinition) {
-	if err := ssa.ApplyBindDefinitionStatus(ctx, r.client, bindDef); err != nil {
-		logStatusApplyError(ctx, err, bindDef.Name)
-	}
-}
-
 // markFailed reports the given error in the BindDefinition status, see setFailureConditions.
 // The error is logged at debug level; callers log at the appropriate severity.
 func (r *BindDefinitionReconciler) markFailed(
@@ -503,7 +487,7 @@ func (r *BindDefinitionReconciler) resolveRoleBindingNamespaces(
 	seen := make(map[string]bool)
 	selectors, err := roleBinding.Selectors()
 	if err != nil {
-		return nil, interventionError{fmt.Errorf("parse namespace selector: %w", err)}
+		return nil, intervention(detailInvalidSpec, fmt.Errorf("parse namespace selector: %w", err))
 	}
 	for _, selector := range selectors {
 		namespaceList := &corev1.NamespaceList{}

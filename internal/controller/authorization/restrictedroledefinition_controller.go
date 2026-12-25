@@ -425,7 +425,7 @@ func (r *RestrictedRoleDefinitionReconciler) Reconcile(ctx context.Context, req 
 	// the policy's rule budget.
 	finalRules, err = appendConstrainedImpersonationRules(rrd.Spec.ConstrainedImpersonation, finalRules)
 	if err != nil {
-		r.rrdMarkFailed(ctx, rrd, interventionError{err})
+		r.rrdMarkFailed(ctx, rrd, intervention(detailInvalidSpec, err))
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRestrictedRoleDefinition, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRestrictedRoleDefinition, metrics.ErrorTypeValidation).Inc()
 		return ctrl.Result{}, err
@@ -449,14 +449,14 @@ func (r *RestrictedRoleDefinitionReconciler) Reconcile(ctx context.Context, req 
 	// Step 8: Ensure the target role exists.
 	applyClient, impersonatedUser, err := r.rrdResolveApplyClient(rbacPolicy)
 	if err != nil {
-		r.rrdMarkFailed(ctx, rrd, interventionError{err})
+		r.rrdMarkFailed(ctx, rrd, intervention(detailImpersonationConfig, err))
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRestrictedRoleDefinition, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRestrictedRoleDefinition, metrics.ErrorTypeAPI).Inc()
 		return ctrl.Result{}, fmt.Errorf("resolve apply client for RestrictedRoleDefinition %s: %w", rrd.Name, err)
 	}
 	r.rrdLogApplyIdentity(ctx, rrd.Name, rbacPolicy.Name, impersonatedUser)
-	if err := r.rrdEnsureRole(ctx, rrd, finalRules, applyClient); err != nil {
-		r.rrdMarkFailed(ctx, rrd, classifyApplyError(err, impersonatedUser))
+	if err := r.rrdEnsureRole(ctx, rrd, finalRules, markDeniedRequests(applyClient, impersonatedUser)); err != nil {
+		r.rrdMarkFailed(ctx, rrd, err)
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRestrictedRoleDefinition, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRestrictedRoleDefinition, metrics.ErrorTypeAPI).Inc()
 		return ctrl.Result{}, err

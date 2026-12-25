@@ -626,14 +626,14 @@ func (r *RestrictedBindDefinitionReconciler) Reconcile(ctx context.Context, req 
 	saCreationConfig := rbdSACreationConfig(rbacPolicy)
 	applyClient, impersonatedUser, err := r.rbdResolveApplyClient(rbacPolicy)
 	if err != nil {
-		r.rbdMarkFailed(ctx, rbd, interventionError{err})
+		r.rbdMarkFailed(ctx, rbd, intervention(detailImpersonationConfig, err))
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRestrictedBindDefinition, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRestrictedBindDefinition, metrics.ErrorTypeAPI).Inc()
 		return ctrl.Result{}, fmt.Errorf("resolve apply client for RestrictedBindDefinition %s: %w", rbd.Name, err)
 	}
 	r.rbdLogApplyIdentity(ctx, rbd.Name, rbacPolicy.Name, impersonatedUser)
-	if err := r.rbdReconcileResources(ctx, rbd, applyClient, saCreationConfig); err != nil {
-		r.rbdMarkFailed(ctx, rbd, classifyApplyError(err, impersonatedUser))
+	if err := r.rbdReconcileResources(ctx, rbd, markDeniedRequests(applyClient, impersonatedUser), saCreationConfig); err != nil {
+		r.rbdMarkFailed(ctx, rbd, err)
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRestrictedBindDefinition, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRestrictedBindDefinition, metrics.ErrorTypeAPI).Inc()
 		return ctrl.Result{}, err
@@ -1001,8 +1001,8 @@ func rbdRecordRoleBindingNameClaim(
 		if existing.roleKind == roleKind && existing.roleRef == roleRef {
 			return nil
 		}
-		return interventionError{fmt.Errorf("RoleBinding name collision for %s/%s: %s %q and %s %q generate the same binding name",
-			namespace, bindingName, existing.roleKind, existing.roleRef, roleKind, roleRef)}
+		return intervention(detailNameCollision, fmt.Errorf("RoleBinding name collision for %s/%s: %s %q and %s %q generate the same binding name",
+			namespace, bindingName, existing.roleKind, existing.roleRef, roleKind, roleRef))
 	}
 	claims[key] = rbdRoleBindingNameClaim{roleKind: roleKind, roleRef: roleRef}
 	return nil
@@ -1596,7 +1596,7 @@ func (r *RestrictedBindDefinitionReconciler) rbdResolveNamespaces(
 	for _, nsSelector := range binding.NamespaceSelector {
 		selector, err := metav1.LabelSelectorAsSelector(&nsSelector)
 		if err != nil {
-			return nil, interventionError{fmt.Errorf("parse namespace selector: %w", err)}
+			return nil, intervention(detailInvalidSpec, fmt.Errorf("parse namespace selector: %w", err))
 		}
 		nsList := &corev1.NamespaceList{}
 		if err := reader.List(ctx, nsList, client.MatchingLabelsSelector{Selector: selector}); err != nil {
@@ -1920,7 +1920,7 @@ func rbdSAAllowedCreationNamespace(
 	if hasSelectorCheck {
 		selector, err := metav1.LabelSelectorAsSelector(saCreationConfig.AllowedCreationNamespaceSelector)
 		if err != nil {
-			return false, interventionError{fmt.Errorf("parse ServiceAccount creation namespace selector: %w", err)}
+			return false, intervention(detailInvalidSpec, fmt.Errorf("parse ServiceAccount creation namespace selector: %w", err))
 		}
 		return selector.Matches(labels.Set(namespace.Labels)), nil
 	}

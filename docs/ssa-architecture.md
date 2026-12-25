@@ -31,7 +31,7 @@ pruning, status no-ops and empty-list cleanup, and optimistic-lock finalizer and
 ServiceAccount metadata patches under actual concurrent API-server writes.
 Controller status-helper entry points also run against the real status
 subresource, including restricted policy-violation callbacks, degraded binding
-conditions, stalled conditions, nonfatal status applies and deletion failures.
+conditions, stalled and retried conditions and deletion failures.
 Restricted RBAC and ServiceAccount paths intentionally **always apply** to
 re-evaluate authorization; ordinary BindDefinition and RoleDefinition paths
 can skip unchanged values. ServiceAccount applies are unforced: a competing

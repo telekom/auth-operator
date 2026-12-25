@@ -497,8 +497,8 @@ func (r *RoleDefinitionReconciler) checkRoleOwnership(
 				authorizationv1alpha1.EventReasonOwnership, authorizationv1alpha1.EventActionReconcile,
 				"Target %s %s is already controlled by %s %s (UID: %s)",
 				roleDefinition.Spec.TargetRole, roleDefinition.Spec.TargetName, ref.Kind, ref.Name, ref.UID)
-			return interventionError{fmt.Errorf("target %s %s is already controlled by %s %s (UID: %s)",
-				roleDefinition.Spec.TargetRole, roleDefinition.Spec.TargetName, ref.Kind, ref.Name, ref.UID)}
+			return intervention(detailOwnershipConflict, fmt.Errorf("target %s %s is already controlled by %s %s (UID: %s)",
+				roleDefinition.Spec.TargetRole, roleDefinition.Spec.TargetName, ref.Kind, ref.Name, ref.UID))
 		}
 	}
 
@@ -511,8 +511,8 @@ func (r *RoleDefinitionReconciler) checkRoleOwnership(
 		authorizationv1alpha1.EventReasonOwnership, authorizationv1alpha1.EventActionReconcile,
 		"Target %s %s already exists and is not owned by RoleDefinition %s (UID: %s)",
 		roleDefinition.Spec.TargetRole, roleDefinition.Spec.TargetName, roleDefinition.GetName(), roleDefinition.GetUID())
-	return interventionError{fmt.Errorf("target %s %s already exists and is not owned by RoleDefinition %s (UID: %s)",
-		roleDefinition.Spec.TargetRole, roleDefinition.Spec.TargetName, roleDefinition.GetName(), roleDefinition.GetUID())}
+	return intervention(detailOwnershipConflict, fmt.Errorf("target %s %s already exists and is not owned by RoleDefinition %s (UID: %s)",
+		roleDefinition.Spec.TargetRole, roleDefinition.Spec.TargetName, roleDefinition.GetName(), roleDefinition.GetUID()))
 }
 
 // cleanupInvalidAggregateFromTarget removes a previously generated aggregating

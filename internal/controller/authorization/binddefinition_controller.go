@@ -853,7 +853,6 @@ func (r *BindDefinitionReconciler) ensureClusterRoleBindings(
 		if err := r.checkBindingOwnership(ctx, bindDef, "ClusterRoleBinding", crbName, ""); err != nil {
 			conditions.MarkFalse(bindDef, authorizationv1alpha1.CreateCondition, bindDef.Generation,
 				authorizationv1alpha1.CreateReason, authorizationv1alpha1.CreateMessage)
-			r.applyStatusNonFatal(ctx, bindDef)
 			return err
 		}
 
@@ -880,7 +879,6 @@ func (r *BindDefinitionReconciler) ensureClusterRoleBindings(
 				"bindDefinitionName", bindDef.Name, "clusterRoleBindingName", crbName)
 			conditions.MarkFalse(bindDef, authorizationv1alpha1.CreateCondition, bindDef.Generation,
 				authorizationv1alpha1.CreateReason, authorizationv1alpha1.CreateMessage)
-			r.applyStatusNonFatal(ctx, bindDef)
 			return fmt.Errorf("ensure ClusterRoleBinding %s: %w", crbName, err)
 		}
 
@@ -908,8 +906,8 @@ func (r *BindDefinitionReconciler) ensureRoleBindings(
 	logger := log.FromContext(ctx)
 
 	if len(perRoleBindingNamespaces) != len(bindDef.Spec.RoleBindings) {
-		return interventionError{fmt.Errorf("perRoleBindingNamespaces length (%d) does not match RoleBindings length (%d)",
-			len(perRoleBindingNamespaces), len(bindDef.Spec.RoleBindings))}
+		return intervention(detailInternal, fmt.Errorf("perRoleBindingNamespaces length (%d) does not match RoleBindings length (%d)",
+			len(perRoleBindingNamespaces), len(bindDef.Spec.RoleBindings)))
 	}
 
 	for i, roleBinding := range bindDef.Spec.RoleBindings {
@@ -961,7 +959,6 @@ func (r *BindDefinitionReconciler) ensureSingleRoleBinding(
 	if err != nil {
 		conditions.MarkFalse(bindDef, authorizationv1alpha1.CreateCondition, bindDef.Generation,
 			authorizationv1alpha1.CreateReason, authorizationv1alpha1.CreateMessage)
-		r.applyStatusNonFatal(ctx, bindDef)
 		return err
 	}
 	if roleRefChangePending {
@@ -970,7 +967,6 @@ func (r *BindDefinitionReconciler) ensureSingleRoleBinding(
 	if err := r.checkBindingOwnership(ctx, bindDef, "RoleBinding", rbName, namespace); err != nil {
 		conditions.MarkFalse(bindDef, authorizationv1alpha1.CreateCondition, bindDef.Generation,
 			authorizationv1alpha1.CreateReason, authorizationv1alpha1.CreateMessage)
-		r.applyStatusNonFatal(ctx, bindDef)
 		return err
 	}
 
@@ -994,7 +990,6 @@ func (r *BindDefinitionReconciler) ensureSingleRoleBinding(
 			"bindDefinitionName", bindDef.Name, "roleBindingName", rbName, "namespace", namespace)
 		conditions.MarkFalse(bindDef, authorizationv1alpha1.CreateCondition, bindDef.Generation,
 			authorizationv1alpha1.CreateReason, authorizationv1alpha1.CreateMessage)
-		r.applyStatusNonFatal(ctx, bindDef)
 		return fmt.Errorf("ensure RoleBinding %s/%s: %w", namespace, rbName, err)
 	}
 
@@ -1049,8 +1044,8 @@ func (r *BindDefinitionReconciler) checkBindingOwnership(
 		authorizationv1alpha1.EventReasonOwnership, authorizationv1alpha1.EventActionReconcile,
 		"Target %s %s already exists and is not owned by BindDefinition %s (UID: %s)",
 		targetKind, targetName, bindDef.GetName(), bindDef.GetUID())
-	return interventionError{fmt.Errorf("target %s %s already exists and is not owned by BindDefinition %s (UID: %s)",
-		targetKind, targetName, bindDef.GetName(), bindDef.GetUID())}
+	return intervention(detailOwnershipConflict, fmt.Errorf("target %s %s already exists and is not owned by BindDefinition %s (UID: %s)",
+		targetKind, targetName, bindDef.GetName(), bindDef.GetUID()))
 }
 
 func (r *BindDefinitionReconciler) deleteOwnedRoleBindingOnRoleRefChange(
@@ -1098,14 +1093,14 @@ func bindDefinitionDesiredBindingKeys(
 
 	desiredRBs = make(map[string]struct{})
 	if len(perRoleBindingNamespaces) != len(bindDef.Spec.RoleBindings) {
-		return desiredCRBs, desiredRBs, interventionError{fmt.Errorf("perRoleBindingNamespaces length (%d) does not match RoleBindings length (%d)",
-			len(perRoleBindingNamespaces), len(bindDef.Spec.RoleBindings))}
+		return desiredCRBs, desiredRBs, intervention(detailInternal, fmt.Errorf("perRoleBindingNamespaces length (%d) does not match RoleBindings length (%d)",
+			len(perRoleBindingNamespaces), len(bindDef.Spec.RoleBindings)))
 	}
 
 	for i, roleBinding := range bindDef.Spec.RoleBindings {
 		if i >= len(perRoleBindingNamespaces) {
-			return desiredCRBs, desiredRBs, interventionError{fmt.Errorf("perRoleBindingNamespaces length (%d) does not match RoleBindings length (%d)",
-				len(perRoleBindingNamespaces), len(bindDef.Spec.RoleBindings))}
+			return desiredCRBs, desiredRBs, intervention(detailInternal, fmt.Errorf("perRoleBindingNamespaces length (%d) does not match RoleBindings length (%d)",
+				len(perRoleBindingNamespaces), len(bindDef.Spec.RoleBindings)))
 		}
 		targetNamespaces := perRoleBindingNamespaces[i] // #nosec G602 -- Length equality is checked above and guarded before this parallel-slice access.
 		for _, ns := range targetNamespaces {
