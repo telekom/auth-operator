@@ -371,6 +371,7 @@ var _ = Describe("Resilience - SSA Ownership Conflicts", Ordered, Label("complex
 		Expect(utils.WaitForDeploymentAvailable("control-plane=webhook-server", ssaResilienceNS, ssaDeployTimeout)).To(Succeed())
 		Expect(utils.WaitForPodsReady("control-plane=controller-manager", ssaResilienceNS, ssaDeployTimeout)).To(Succeed())
 		Expect(utils.WaitForPodsReady("control-plane=webhook-server", ssaResilienceNS, ssaDeployTimeout)).To(Succeed())
+		Expect(utils.WaitForWebhookReady(ssaDeployTimeout)).To(Succeed())
 	})
 
 	AfterAll(func() {

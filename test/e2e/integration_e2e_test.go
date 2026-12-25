@@ -101,6 +101,7 @@ var _ = Describe("Integration Tests - Complex Multi-CRD Scenarios", Ordered, Lab
 		By("Waiting for webhook pods and service endpoints")
 		Expect(utils.WaitForPodsReady("control-plane=webhook-server", integrationNamespace, deployTimeoutInt)).To(Succeed())
 		Expect(utils.WaitForServiceEndpoints(fmt.Sprintf("%s-webhook-service", integrationRelease), integrationNamespace, deployTimeoutInt)).To(Succeed())
+		Expect(utils.WaitForWebhookReady(deployTimeoutInt)).To(Succeed())
 	})
 
 	AfterAll(func() {
