@@ -1976,6 +1976,56 @@ var _ = Describe("RestrictedRoleDefinition Controller", func() {
 			Expect(conditions.IsReady(&updated)).To(BeTrue())
 		})
 
+		It("should stall when the impersonated ServiceAccount may not write the role", func() {
+			Eventually(func() error {
+				_, err := resourceTracker.GetAPIResources()
+				return err
+			}, "30s", "1s").Should(Succeed())
+
+			suffix := time.Now().UnixNano()
+			pol := &authorizationv1alpha1.RBACPolicy{
+				ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("envtest-denied-policy-%d", suffix)},
+				Spec: authorizationv1alpha1.RBACPolicySpec{
+					AppliesTo:  authorizationv1alpha1.PolicyScope{Namespaces: []string{"*"}},
+					RoleLimits: &authorizationv1alpha1.RoleLimits{AllowClusterRoles: true},
+					Impersonation: &authorizationv1alpha1.ImpersonationConfig{
+						Enabled:           true,
+						ServiceAccountRef: &authorizationv1alpha1.SARef{Name: "rbac-applier", Namespace: "default"},
+					},
+				},
+			}
+			Expect(k8sClient.Create(ctx, pol)).To(Succeed())
+			defer func() { _ = k8sClient.Delete(ctx, pol) }()
+
+			rrd = &authorizationv1alpha1.RestrictedRoleDefinition{
+				ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("envtest-denied-rrd-%d", suffix)},
+				Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+					PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: pol.Name},
+					TargetName: fmt.Sprintf("envtest-denied-role-%d", suffix),
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole,
+				},
+			}
+			Expect(k8sClient.Create(ctx, rrd)).To(Succeed())
+
+			var err error
+			reconciler, err = NewRestrictedRoleDefinitionReconciler(
+				k8sClient, scheme.Scheme, recorder, resourceTracker)
+			Expect(err).NotTo(HaveOccurred())
+			reconciler.restConfig = cfg
+			reconciler.impersonatedClientFactory = func(*rest.Config, *runtime.Scheme, string) (client.Client, error) {
+				return deniedWritesClient{k8sClient}, nil
+			}
+
+			_, err = reconciler.Reconcile(ctrllog.IntoContext(ctx, logger), reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: rrd.Name},
+			})
+			Expect(apierrors.IsForbidden(err)).To(BeTrue(), "got %v", err)
+
+			var updated authorizationv1alpha1.RestrictedRoleDefinition
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: rrd.Name}, &updated)).To(Succeed())
+			Expect(conditions.IsStalled(&updated)).To(BeTrue())
+		})
+
 		It("should stall and preserve an unowned target ClusterRole", func() {
 			By("waiting for ResourceTracker to be ready")
 			Eventually(func() bool {

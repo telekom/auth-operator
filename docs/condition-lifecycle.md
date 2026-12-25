@@ -115,8 +115,9 @@ message says `authorization denied`.
 If several requests fail in one attempt, the worst error decides. The message
 names the kind of error, for example `target is owned by someone else`,
 `too many API requests` or `API server error`; names and server responses are
-only in the operator log. `lastTransitionTime` can change on every attempt, so an
-alert on a lasting `Retrying` needs its own waiting time (`for:` in Prometheus).
+only in the operator log. `lastTransitionTime` stays the same while the status does
+not change, but any other change in the status can renew it, so an alert on a lasting
+`Retrying` needs its own waiting time (`for:` in Prometheus).
 
 An invalid selector in a restricted kind is reported as a policy violation, not
 as `Stalled`.

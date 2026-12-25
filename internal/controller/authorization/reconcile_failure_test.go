@@ -118,6 +118,19 @@ func TestMarkDeniedRequests(t *testing.T) {
 	g.Expect(requests(impersonated)).To(HaveEach(BeNil()))
 }
 
+// deniedWritesClient is an impersonated client whose user may not write RBAC objects.
+type deniedWritesClient struct{ client.Client }
+
+var errWriteDenied = apierrors.NewForbidden(schema.GroupResource{Group: rbacv1.GroupName, Resource: "rbacresources"}, "x", errors.New("denied"))
+
+func (deniedWritesClient) Apply(context.Context, runtime.ApplyConfiguration, ...client.ApplyOption) error {
+	return errWriteDenied
+}
+
+func (deniedWritesClient) Patch(context.Context, client.Object, client.Patch, ...client.PatchOption) error {
+	return errWriteDenied
+}
+
 // Helm and Flux stop waiting for a Stalled resource, so an API error that goes away on a later
 // attempt must not make a new BindDefinition Stalled.
 func TestReconcile_RetriedApplyErrorIsNotStalled(t *testing.T) {
