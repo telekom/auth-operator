@@ -516,6 +516,7 @@ func (r *BindDefinitionReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		"roleBindings", len(bindDefinition.Spec.RoleBindings))
 	missingRoleRefCount, err := r.reconcileResources(ctx, bindDefinition, activeNamespaces, perRoleBindingNamespaces)
 	if err != nil {
+		err = r.pruneAfterReconcileError(ctx, bindDefinition, perRoleBindingNamespaces, err)
 		return r.handleReconcileResourcesError(ctx, bindDefinition, missingRoleRefCount, err)
 	}
 	logger.V(2).Info("Resource reconciliation completed",
@@ -594,6 +595,31 @@ func (r *BindDefinitionReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		"requeueAfter", DefaultRequeueInterval)
 	metrics.ReconcileTotal.WithLabelValues(metrics.ControllerBindDefinition, metrics.ResultSuccess).Inc()
 	return ctrl.Result{RequeueAfter: DefaultRequeueInterval}, nil
+}
+
+// pruneAfterReconcileError removes outdated bindings although reconcileErr stopped the reconcile, so that a lasting
+// error in one binding does not keep access alive that the spec no longer grants. It returns the error to report.
+func (r *BindDefinitionReconciler) pruneAfterReconcileError(
+	ctx context.Context,
+	bindDefinition *authorizationv1alpha1.BindDefinition,
+	perRoleBindingNamespaces [][]corev1.Namespace,
+	reconcileErr error,
+) error {
+	if errors.Is(reconcileErr, ErrMissingRoleRefs) {
+		return reconcileErr // handleMissingRoleRefsError removes all bindings
+	}
+	desiredCRBs, desiredRBs, err := bindDefinitionDesiredBindingKeys(bindDefinition, perRoleBindingNamespaces)
+	if err != nil {
+		return errors.Join(reconcileErr, err)
+	}
+	if err := r.pruneStaleBindingResources(ctx, bindDefinition, desiredCRBs, desiredRBs, r.client); err != nil {
+		err = fmt.Errorf("prune stale bindings after reconcile error: %w", err)
+		if errors.Is(reconcileErr, errRoleBindingRecreatePending) {
+			return err // waiting for the recreation is no failure and would hide this one
+		}
+		return errors.Join(reconcileErr, err)
+	}
+	return reconcileErr
 }
 
 func (r *BindDefinitionReconciler) handleReconcileResourcesError(
@@ -1631,7 +1657,7 @@ func (r *BindDefinitionReconciler) clearGeneratedServiceAccountsStatus(
 func (r *BindDefinitionReconciler) reconcileDelete(
 	ctx context.Context,
 	bindDefinition *authorizationv1alpha1.BindDefinition,
-) (ctrl.Result, error) {
+) (result ctrl.Result, retErr error) {
 	logger := log.FromContext(ctx)
 	logger.V(1).Info("starting reconcileDelete",
 		"bindDefinition", bindDefinition.Name, "namespace", bindDefinition.Namespace)
@@ -1647,6 +1673,16 @@ func (r *BindDefinitionReconciler) reconcileDelete(
 	if err := r.applyStatus(ctx, bindDefinition); err != nil {
 		return ctrl.Result{}, fmt.Errorf("apply delete condition for BindDefinition %s: %w", bindDefinition.Name, err)
 	}
+
+	// One failing step must not keep the remaining bindings, which still grant access.
+	defer func() {
+		if retErr == nil {
+			return
+		}
+		if err := r.pruneStaleBindingResources(ctx, bindDefinition, nil, nil, r.client); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("delete remaining bindings of BindDefinition %s: %w", bindDefinition.Name, err))
+		}
+	}()
 
 	// Clean up tracking annotations from external ServiceAccounts
 	if err := r.cleanupExternalSAReferences(ctx, bindDefinition); err != nil {

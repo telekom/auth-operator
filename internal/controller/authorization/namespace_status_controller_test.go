@@ -715,10 +715,10 @@ func TestBuildRoleBindingsReadyConditionMessagesCarryCountsOnly(t *testing.T) {
 	g := NewWithT(t)
 
 	expected := map[string][]expectedRoleBinding{"rb-a": {{}}, "rb-b": {{}}, "rb-c": {{}}}
-	pending := buildRoleBindingsReadyCondition(expected, []string{"rb-b", "rb-c"}, nil)
+	pending := buildRoleBindingsReadyCondition(expected, []string{"rb-b", "rb-c"}, []string{"rb-old"}, nil)
 	g.Expect(pending.Message).To(Equal("Waiting for 2 of 3 required RoleBindings"))
 
-	failed := buildRoleBindingsReadyCondition(expected, []string{"rb-b"}, []string{"RestrictedBindDefinition/team/secret-name"})
+	failed := buildRoleBindingsReadyCondition(expected, []string{"rb-b"}, nil, []string{"RestrictedBindDefinition/team/secret-name"})
 	g.Expect(failed.Message).To(Equal("1 definition(s) selecting this namespace failed to reconcile"))
 	g.Expect(failed.Message).NotTo(ContainSubstring("secret-name"))
 }

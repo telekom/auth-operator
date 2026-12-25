@@ -1,0 +1,217 @@
+// SPDX-FileCopyrightText: 2026 Deutsche Telekom AG
+//
+// SPDX-License-Identifier: Apache-2.0
+
+package authorization
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/events"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+
+	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
+	"github.com/telekom/auth-operator/pkg/conditions"
+)
+
+// newRefusalFixture returns a BindDefinition controller whose API server refuses to delete the named bindings.
+func newRefusalFixture(refused map[string]bool, objs ...client.Object) (*BindDefinitionReconciler, client.Client) {
+	c := fake.NewClientBuilder().WithScheme(newTestScheme()).WithObjects(objs...).
+		WithStatusSubresource(&authorizationv1alpha1.BindDefinition{}, &corev1.Namespace{}).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				if refused[obj.GetName()] {
+					return errWriteDenied
+				}
+				return c.Delete(ctx, obj, opts...)
+			},
+		}).Build()
+	return &BindDefinitionReconciler{client: c, scheme: newTestScheme(), recorder: events.NewFakeRecorder(100)}, c
+}
+
+func ownedRoleBinding(name string) *rbacv1.RoleBinding {
+	rb := nsStatusTestRoleBinding(testBindDefinitionControllerOwnerRef("tenant-bd", "bd-uid"))
+	rb.Name = name
+	return rb
+}
+
+func reconcileTenantBD(r *BindDefinitionReconciler) error {
+	_, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Name: "tenant-bd"}})
+	return err
+}
+
+func roleBindingNames(g *WithT, c client.Client) []string {
+	list := &rbacv1.RoleBindingList{}
+	g.Expect(c.List(context.Background(), list)).To(Succeed())
+	names := make([]string, 0, len(list.Items))
+	for i := range list.Items {
+		names = append(names, list.Items[i].Name)
+	}
+	return names
+}
+
+// While the API server refuses to delete a RoleBinding that is no longer required, the binding still grants access.
+// The namespace must not be reported as done until it is gone.
+func TestNamespaceStatusReconcileRefusedBindingRemovalIsPending(t *testing.T) {
+	t.Parallel()
+	now := metav1.Now()
+	tests := map[string]func(*authorizationv1alpha1.BindDefinition){
+		"namespace no longer selected": func(bd *authorizationv1alpha1.BindDefinition) {
+			bd.Spec.RoleBindings[0].NamespaceSelector[0].MatchLabels = map[string]string{"tenant": "other"}
+		},
+		"definition being deleted": func(bd *authorizationv1alpha1.BindDefinition) { bd.DeletionTimestamp = &now },
+	}
+	for name, change := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := NewWithT(t)
+			ctx := context.Background()
+			bd := nsStatusTestBindDefinition()
+			bd.Finalizers = []string{authorizationv1alpha1.BindDefinitionFinalizer}
+			change(bd)
+			rb := ownedRoleBinding("tenant-edit-binding")
+			refused := map[string]bool{rb.Name: true}
+			definitions, c := newRefusalFixture(refused, bd, rb, nsStatusTestNamespaceObj(true), nsStatusTestClusterRole())
+			namespaces := newTestNamespaceStatusReconciler(c, false)
+			condition := func() (*metav1.Condition, reconcile.Result) {
+				result, err := namespaces.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}})
+				g.Expect(err).NotTo(HaveOccurred())
+				ns := &corev1.Namespace{}
+				g.Expect(c.Get(ctx, types.NamespacedName{Name: nsStatusTestNamespace}, ns)).To(Succeed())
+				return conditions.Get(conditions.NewNamespaceWrapper(ns), authorizationv1alpha1.RoleBindingsReadyCondition), result
+			}
+
+			g.Expect(apierrors.IsForbidden(reconcileTenantBD(definitions))).To(BeTrue())
+			cond, result := condition()
+			g.Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+			g.Expect(cond.Reason).To(Equal(string(authorizationv1alpha1.RoleBindingsPendingReason)))
+			g.Expect(cond.Message).To(Equal("Waiting for the removal of 1 RoleBindings that are no longer required"))
+			g.Expect(result.RequeueAfter).To(Equal(namespaceStatusPendingRequeueBase))
+
+			refused[rb.Name] = false
+			g.Expect(reconcileTenantBD(definitions)).To(Succeed())
+			g.Expect(roleBindingNames(g, c)).To(BeEmpty())
+			cond, _ = condition()
+			g.Expect(cond.Status).To(Equal(metav1.ConditionTrue))
+			g.Expect(cond.Reason).To(Equal(string(authorizationv1alpha1.RoleBindingsNotRequiredReason)))
+		})
+	}
+}
+
+func TestNamespaceStatusReconcileOutdatedRoleBindings(t *testing.T) {
+	t.Parallel()
+	restricted := metav1.OwnerReference{
+		APIVersion: authorizationv1alpha1.GroupVersion.String(), Kind: authorizationv1alpha1.RestrictedBindDefinitionKind,
+		Name: "gone", UID: "gone-uid", Controller: new(true),
+	}
+	outdatedRestricted := nsStatusTestRoleBinding(restricted)
+	outdatedRestricted.Name = "outdated"
+	foreign := nsStatusTestRoleBinding(metav1.OwnerReference{APIVersion: "example.com/v1", Kind: "BindDefinition", Name: "x", UID: "x", Controller: new(true)})
+	foreign.Name = "foreign"
+
+	tests := []struct {
+		name              string
+		includeRestricted bool
+		extra             client.Object
+		want              authorizationv1alpha1.AuthZConditionReason
+	}{
+		{"role removed from the definition", false, ownedRoleBinding("outdated"), authorizationv1alpha1.RoleBindingsPendingReason},
+		{"owned by a RestrictedBindDefinition", true, outdatedRestricted, authorizationv1alpha1.RoleBindingsPendingReason},
+		{"RestrictedBindDefinitions not evaluated", false, outdatedRestricted, authorizationv1alpha1.RoleBindingsReconciledReason},
+		{"not managed by the operator", true, foreign, authorizationv1alpha1.RoleBindingsReconciledReason},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ns, _ := reconcileNamespaceStatus(t, tt.includeRestricted, nsStatusTestNamespaceObj(true), nsStatusTestBindDefinition(),
+				nsStatusTestClusterRole(), ownedRoleBinding("tenant-edit-binding"), tt.extra.DeepCopyObject().(client.Object))
+			NewWithT(t).Expect(namespaceCondition(ns, authorizationv1alpha1.RoleBindingsReadyCondition).Reason).To(Equal(string(tt.want)))
+		})
+	}
+}
+
+// A binding that somebody else owns fails every attempt. Access that the spec no longer grants must go away anyway.
+func TestReconcile_LastingErrorDoesNotKeepOutdatedBindings(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+	bd := nsStatusTestBindDefinition()
+	conflicting := ownedRoleBinding("tenant-edit-binding")
+	conflicting.OwnerReferences = nil
+	r, c := newRefusalFixture(nil, bd, conflicting, ownedRoleBinding("outdated"), nsStatusTestNamespaceObj(true), nsStatusTestClusterRole())
+
+	g.Expect(reconcileTenantBD(r)).To(MatchError(ContainSubstring("not owned by BindDefinition")))
+	g.Expect(roleBindingNames(g, c)).To(ConsistOf("tenant-edit-binding"))
+
+	updated := &authorizationv1alpha1.BindDefinition{}
+	g.Expect(c.Get(context.Background(), client.ObjectKeyFromObject(bd), updated)).To(Succeed())
+	g.Expect(conditions.IsStalled(updated)).To(BeTrue())
+}
+
+// Waiting for the recreation of a binding is no failure, but a refused removal at the same time is.
+func TestReconcile_RefusedRemovalDuringRoleRefChangeIsReported(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+	changed := ownedRoleBinding("tenant-edit-binding")
+	changed.RoleRef.Name = "previous"
+	r, _ := newRefusalFixture(map[string]bool{"outdated": true}, nsStatusTestBindDefinition(), changed, ownedRoleBinding("outdated"),
+		nsStatusTestNamespaceObj(true), nsStatusTestClusterRole())
+
+	g.Expect(apierrors.IsForbidden(reconcileTenantBD(r))).To(BeTrue())
+}
+
+func TestReconcileDelete_OneRefusedRemovalDoesNotKeepOtherBindings(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+	now := metav1.Now()
+	bd := nsStatusTestBindDefinition()
+	bd.DeletionTimestamp = &now
+	bd.Finalizers = []string{authorizationv1alpha1.BindDefinitionFinalizer}
+	bd.Spec.RoleBindings[0].ClusterRoleRefs = []string{"edit", "view"}
+	r, c := newRefusalFixture(map[string]bool{"tenant-edit-binding": true}, bd,
+		ownedRoleBinding("tenant-edit-binding"), ownedRoleBinding("tenant-view-binding"), ownedRoleBinding("outdated"),
+		nsStatusTestNamespaceObj(true))
+
+	g.Expect(apierrors.IsForbidden(reconcileTenantBD(r))).To(BeTrue())
+	g.Expect(roleBindingNames(g, c)).To(ConsistOf("tenant-edit-binding"))
+	g.Expect(c.Get(context.Background(), client.ObjectKeyFromObject(bd), bd)).To(Succeed(), "the finalizer stays until all are gone")
+}
+
+func TestRBD_ReconcileResources_ServiceAccountErrorDoesNotKeepOutdatedBindings(t *testing.T) {
+	g := NewWithT(t)
+	rbd := &authorizationv1alpha1.RestrictedBindDefinition{
+		ObjectMeta: metav1.ObjectMeta{Name: "tenant-rbd", UID: "rbd-uid", Generation: 1},
+		Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+			TargetName: "tenant",
+			Subjects:   []rbacv1.Subject{{Kind: rbacv1.ServiceAccountKind, Name: "app", Namespace: nsStatusTestNamespace}},
+		},
+	}
+	outdated := nsStatusTestRoleBinding(metav1.OwnerReference{
+		APIVersion: authorizationv1alpha1.GroupVersion.String(), Kind: authorizationv1alpha1.RestrictedBindDefinitionKind,
+		Name: rbd.Name, UID: rbd.UID, Controller: new(true),
+	})
+	r, c := newRBDTestReconciler(rbd, outdated, nsStatusTestNamespaceObj(true))
+	errServiceAccount := errors.New("no ServiceAccounts today")
+	failing := interceptor.NewClient(c.(client.WithWatch), interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*corev1.ServiceAccount); ok {
+				return errServiceAccount
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	})
+	r.client = failing
+
+	g.Expect(r.rbdReconcileResources(rbdCtx(), rbd, failing, &authorizationv1alpha1.SACreationConfig{AllowAutoCreate: true})).To(MatchError(errServiceAccount))
+	g.Expect(roleBindingNames(g, c)).To(BeEmpty())
+}

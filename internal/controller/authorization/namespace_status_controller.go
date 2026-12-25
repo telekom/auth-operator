@@ -432,26 +432,27 @@ func (r *NamespaceStatusReconciler) Reconcile(ctx context.Context, req reconcile
 	if err != nil {
 		return reconcile.Result{}, err
 	}
-	missing, err := r.unsatisfiedRoleBindings(ctx, ns.Name, expected)
+	missing, outdated, err := r.compareRoleBindings(ctx, ns.Name, expected)
 	if err != nil {
 		return reconcile.Result{}, err
 	}
-	cond := buildRoleBindingsReadyCondition(expected, missing, failed)
+	cond := buildRoleBindingsReadyCondition(expected, missing, outdated, failed)
 	changed, err := r.applyConditionIfChanged(ctx, ns, cond)
 	if err != nil {
 		return reconcile.Result{}, err
 	}
 	if changed {
-		r.reportConditionChange(ctx, ns, cond, missing, failed)
+		r.reportConditionChange(ctx, ns, cond, missing, outdated, failed)
 	}
 	logger.V(2).Info("namespace RoleBindings evaluated",
 		"namespace", ns.Name, "reason", cond.Reason,
-		"expectedCount", len(expected), "missingCount", len(missing), "failedCount", len(failed))
+		"expectedCount", len(expected), "missingCount", len(missing),
+		"outdatedCount", len(outdated), "failedCount", len(failed))
 
 	switch {
 	case len(failed) > 0:
 		outcome = metrics.ResultDegraded
-	case len(missing) > 0:
+	case len(missing) > 0 || len(outdated) > 0:
 		outcome = metrics.ResultRequeue
 		return reconcile.Result{RequeueAfter: namespaceStatusPendingBackoff(ns)}, nil
 	}
@@ -473,7 +474,7 @@ func namespaceStatusPendingBackoff(ns *corev1.Namespace) time.Duration {
 
 // reportConditionChange records an event on the namespace and logs which bindings or definitions are involved.
 func (r *NamespaceStatusReconciler) reportConditionChange(
-	ctx context.Context, ns *corev1.Namespace, cond *metav1.Condition, missing, failed []string,
+	ctx context.Context, ns *corev1.Namespace, cond *metav1.Condition, missing, outdated, failed []string,
 ) {
 	eventType := corev1.EventTypeNormal
 	if cond.Reason == string(authorizationv1alpha1.RoleBindingsFailedReason) {
@@ -484,7 +485,8 @@ func (r *NamespaceStatusReconciler) reportConditionChange(
 	}
 	log.FromContext(ctx).Info("namespace RoleBindings condition changed",
 		"namespace", ns.Name, "status", cond.Status, "reason", cond.Reason,
-		"missingRoleBindings", summarizeNames(missing), "failedDefinitions", summarizeNames(failed))
+		"missingRoleBindings", summarizeNames(missing), "outdatedRoleBindings", summarizeNames(outdated),
+		"failedDefinitions", summarizeNames(failed))
 }
 
 func (r *NamespaceStatusReconciler) expectedRoleBindings(ctx context.Context, ns *corev1.Namespace) (
@@ -626,17 +628,24 @@ func definitionNeedsIntervention(def conditions.Getter) bool {
 		stalled.Reason != string(authorizationv1alpha1.StalledReasonMissingRoleRefs)
 }
 
-func (r *NamespaceStatusReconciler) unsatisfiedRoleBindings(ctx context.Context, nsName string, expected map[string][]expectedRoleBinding) ([]string, error) {
+// compareRoleBindings returns the names of the expected RoleBindings that are not ready and of the outdated ones:
+// RoleBindings of a definition that no definition requires any more, which grant access until they are removed.
+func (r *NamespaceStatusReconciler) compareRoleBindings(
+	ctx context.Context, nsName string, expected map[string][]expectedRoleBinding,
+) (missing, outdated []string, err error) {
 	rbList := &rbacv1.RoleBindingList{}
 	if err := r.client.List(ctx, rbList, client.InNamespace(nsName)); err != nil {
-		return nil, fmt.Errorf("list RoleBindings in %s: %w", nsName, err)
+		return nil, nil, fmt.Errorf("list RoleBindings in %s: %w", nsName, err)
 	}
 	existing := make(map[string]*rbacv1.RoleBinding, len(rbList.Items))
 	for i := range rbList.Items {
-		existing[rbList.Items[i].Name] = &rbList.Items[i]
+		rb := &rbList.Items[i]
+		existing[rb.Name] = rb
+		if _, ok := expected[rb.Name]; !ok && r.managesRoleBinding(rb) {
+			outdated = append(outdated, rb.Name)
+		}
 	}
 
-	var missing []string
 	for name, claims := range expected {
 		rb, ok := existing[name]
 		if !ok || slices.ContainsFunc(claims, func(c expectedRoleBinding) bool { return !roleBindingSatisfies(rb, c) }) {
@@ -646,14 +655,21 @@ func (r *NamespaceStatusReconciler) unsatisfiedRoleBindings(ctx context.Context,
 		// A binding to a role that does not exist or has no rules yet grants nothing, so it is not ready yet.
 		roleReady, err := r.roleReady(ctx, nsName, claims[0].RoleRef)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if !roleReady {
 			missing = append(missing, name)
 		}
 	}
 	slices.Sort(missing)
-	return missing, nil
+	slices.Sort(outdated)
+	return missing, outdated, nil
+}
+
+// managesRoleBinding reports whether a definition this controller evaluates owns the RoleBinding.
+func (r *NamespaceStatusReconciler) managesRoleBinding(rb *rbacv1.RoleBinding) bool {
+	return isControlledByBindDefinitionKind(rb) &&
+		(r.includeRestricted || metav1.GetControllerOf(rb).Kind == authorizationv1alpha1.BindDefinitionKind)
 }
 
 func (r *NamespaceStatusReconciler) roleReady(ctx context.Context, nsName string, roleRef rbacv1.RoleRef) (bool, error) {
@@ -771,7 +787,7 @@ func (r *NamespaceStatusReconciler) removeCondition(ctx context.Context, ns *cor
 
 // buildRoleBindingsReadyCondition evaluates Failed, Pending, NotRequired and Reconciled in that order.
 // Messages carry counts only; names are logged because tenants choose restricted definition names.
-func buildRoleBindingsReadyCondition(expected map[string][]expectedRoleBinding, missing, failed []string) *metav1.Condition {
+func buildRoleBindingsReadyCondition(expected map[string][]expectedRoleBinding, missing, outdated, failed []string) *metav1.Condition {
 	cond := &metav1.Condition{
 		Type:   string(authorizationv1alpha1.RoleBindingsReadyCondition),
 		Status: metav1.ConditionFalse,
@@ -783,6 +799,9 @@ func buildRoleBindingsReadyCondition(expected map[string][]expectedRoleBinding, 
 	case len(missing) > 0:
 		cond.Reason = string(authorizationv1alpha1.RoleBindingsPendingReason)
 		cond.Message = fmt.Sprintf(string(authorizationv1alpha1.RoleBindingsPendingMessage), len(missing), len(expected))
+	case len(outdated) > 0:
+		cond.Reason = string(authorizationv1alpha1.RoleBindingsPendingReason)
+		cond.Message = fmt.Sprintf(string(authorizationv1alpha1.RoleBindingsRemovalPendingMessage), len(outdated))
 	case len(expected) == 0:
 		cond.Status = metav1.ConditionTrue
 		cond.Reason = string(authorizationv1alpha1.RoleBindingsNotRequiredReason)

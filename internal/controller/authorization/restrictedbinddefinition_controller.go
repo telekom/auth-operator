@@ -806,7 +806,12 @@ func (r *RestrictedBindDefinitionReconciler) rbdReconcileResources(
 ) (retErr error) {
 	effectiveSubjects, err := r.rbdReconcileServiceAccounts(ctx, rbd, applyClient, saCreationConfig)
 	if err != nil {
-		return err
+		// A ServiceAccount error must not keep bindings that the spec no longer grants.
+		desiredCRBs, desiredRBs, _, keysErr := r.rbdDesiredBindingKeys(ctx, rbd)
+		if keysErr != nil {
+			return errors.Join(err, keysErr)
+		}
+		return errors.Join(err, r.rbdPruneStaleResources(ctx, rbd, desiredCRBs, desiredRBs, r.client))
 	}
 	return r.rbdReconcileBindings(ctx, rbd, effectiveSubjects, applyClient)
 }
