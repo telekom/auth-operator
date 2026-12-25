@@ -85,7 +85,7 @@ func (g *clientLabelGetter) GetRoleLabels(ctx context.Context, namespace, name s
 func (g *clientLabelGetter) ListNamespacesBySelector(ctx context.Context, selector *metav1.LabelSelector) ([]string, error) {
 	sel, err := metav1.LabelSelectorAsSelector(selector)
 	if err != nil {
-		return nil, fmt.Errorf("parse namespace selector: %w", err)
+		return nil, interventionError{fmt.Errorf("parse namespace selector: %w", err)}
 	}
 	nsList := &corev1.NamespaceList{}
 	if err := g.reader.List(ctx, nsList, client.MatchingLabelsSelector{Selector: sel}); err != nil {

@@ -29,17 +29,21 @@ const (
 const (
 	// ReconcilingReasonProgressing indicates the controller is making progress.
 	ReconcilingReasonProgressing AuthZConditionReason = "Progressing"
+	// ReconcilingReasonRetrying indicates the last reconciliation failed and the controller retries it.
+	ReconcilingReasonRetrying AuthZConditionReason = "Retrying"
 )
 
 // Reconciling condition messages.
 const (
 	// ReconcilingMessageProgressing is the message when the controller is progressing.
 	ReconcilingMessageProgressing AuthZConditionMessage = "Controller is reconciling the resource"
+	// ReconcilingMessageRetrying is the message format when a failed reconciliation is retried.
+	ReconcilingMessageRetrying AuthZConditionMessage = "Reconciliation failed and is being retried: %s"
 )
 
 // Stalled condition reasons.
 const (
-	// StalledReasonError indicates an error occurred during reconciliation.
+	// StalledReasonError indicates an error that a retry cannot fix.
 	StalledReasonError AuthZConditionReason = "Error"
 	// StalledReasonMissingRoleRefs indicates missing-role-policy=error blocks reconciliation until the roles exist.
 	StalledReasonMissingRoleRefs AuthZConditionReason = "MissingRoleRefs"

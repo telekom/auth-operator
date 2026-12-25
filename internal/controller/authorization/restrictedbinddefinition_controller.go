@@ -179,7 +179,7 @@ func (r *RestrictedBindDefinitionReconciler) rbdEvaluatePolicy(
 		ControllerLabel: metrics.ControllerRestrictedBindDefinition,
 		ResourceKind:    "RestrictedBindDefinition",
 		Deprovision:     cfg.Deprovision,
-		MarkStalled:     cfg.MarkStalled,
+		MarkFailed:      cfg.MarkFailed,
 		SetReconciled:   func(v bool) { rbd.Status.BindReconciled = v },
 		ApplyStatus:     func(ctx context.Context) error { return ssa.ApplyRestrictedBindDefinitionStatus(ctx, r.client, rbd) },
 	})
@@ -205,7 +205,7 @@ func (r *RestrictedBindDefinitionReconciler) rbdPolicyLifecycleConfig(rbd *autho
 			rbdClearDeprovisionedStatus(rbd)
 			return nil
 		},
-		MarkStalled: func(ctx context.Context, err error) { r.rbdMarkStalled(ctx, rbd, err) },
+		MarkFailed: func(ctx context.Context, err error) { r.rbdMarkFailed(ctx, rbd, err) },
 		ApplyStatusAndMarkStalled: func(ctx context.Context, msg string) error {
 			return r.rbdApplyStatusAndMarkStalled(ctx, rbd, msg)
 		},
@@ -570,7 +570,7 @@ func (r *RestrictedBindDefinitionReconciler) Reconcile(ctx context.Context, req 
 				logger.V(1).Info("conflict adding finalizer, requeuing", "name", rbd.Name)
 				return ctrl.Result{Requeue: true}, nil //nolint:staticcheck // SA1019: keep rate-limited backoff on finalizer conflicts; RequeueAfter is a fixed delay
 			}
-			r.rbdMarkStalled(ctx, rbd, err)
+			r.rbdMarkFailed(ctx, rbd, err)
 			metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRestrictedBindDefinition, metrics.ResultError).Inc()
 			metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRestrictedBindDefinition, metrics.ErrorTypeAPI).Inc()
 			return ctrl.Result{}, fmt.Errorf("add finalizer to RestrictedBindDefinition %s: %w", rbd.Name, err)
@@ -603,7 +603,7 @@ func (r *RestrictedBindDefinitionReconciler) Reconcile(ctx context.Context, req 
 	// created later with broader permissions.
 	missingRoles, err := r.rbdValidateRoleReferences(ctx, rbd)
 	if err != nil {
-		r.rbdMarkStalled(ctx, rbd, err)
+		r.rbdMarkFailed(ctx, rbd, err)
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRestrictedBindDefinition, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRestrictedBindDefinition, metrics.ErrorTypeAPI).Inc()
 		return ctrl.Result{}, err
@@ -616,7 +616,7 @@ func (r *RestrictedBindDefinitionReconciler) Reconcile(ctx context.Context, req 
 
 	missingTargetNamespaces, err := r.rbdFindMissingTargetNamespaces(ctx, rbd)
 	if err != nil {
-		r.rbdMarkStalled(ctx, rbd, err)
+		r.rbdMarkFailed(ctx, rbd, err)
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRestrictedBindDefinition, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRestrictedBindDefinition, metrics.ErrorTypeAPI).Inc()
 		return ctrl.Result{}, err
@@ -626,14 +626,14 @@ func (r *RestrictedBindDefinitionReconciler) Reconcile(ctx context.Context, req 
 	saCreationConfig := rbdSACreationConfig(rbacPolicy)
 	applyClient, impersonatedUser, err := r.rbdResolveApplyClient(rbacPolicy)
 	if err != nil {
-		r.rbdMarkStalled(ctx, rbd, err)
+		r.rbdMarkFailed(ctx, rbd, interventionError{err})
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRestrictedBindDefinition, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRestrictedBindDefinition, metrics.ErrorTypeAPI).Inc()
 		return ctrl.Result{}, fmt.Errorf("resolve apply client for RestrictedBindDefinition %s: %w", rbd.Name, err)
 	}
 	r.rbdLogApplyIdentity(ctx, rbd.Name, rbacPolicy.Name, impersonatedUser)
 	if err := r.rbdReconcileResources(ctx, rbd, applyClient, saCreationConfig); err != nil {
-		r.rbdMarkStalled(ctx, rbd, err)
+		r.rbdMarkFailed(ctx, rbd, classifyApplyError(err, impersonatedUser))
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRestrictedBindDefinition, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRestrictedBindDefinition, metrics.ErrorTypeAPI).Inc()
 		return ctrl.Result{}, err
@@ -676,7 +676,7 @@ func (r *RestrictedBindDefinitionReconciler) rbdFetchPolicy(
 			result, retErr := r.rbdHandleMissingPolicy(ctx, rbd)
 			return nil, result, true, retErr
 		}
-		r.rbdMarkStalled(ctx, rbd, err)
+		r.rbdMarkFailed(ctx, rbd, err)
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRestrictedBindDefinition, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRestrictedBindDefinition, metrics.ErrorTypeAPI).Inc()
 		return nil, ctrl.Result{}, false, fmt.Errorf("fetch RBACPolicy %s: %w", rbd.Spec.PolicyRef.Name, err)
@@ -737,7 +737,7 @@ func (r *RestrictedBindDefinitionReconciler) rbdHandleMissingRoleRefs(
 ) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 	if err := r.rbdDeprovision(ctx, rbd, r.client); err != nil {
-		r.rbdMarkStalled(ctx, rbd, err)
+		r.rbdMarkFailed(ctx, rbd, err)
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRestrictedBindDefinition, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRestrictedBindDefinition, metrics.ErrorTypeAPI).Inc()
 		return ctrl.Result{}, fmt.Errorf("deprovision RestrictedBindDefinition %s after missing role refs: %w", rbd.Name, err)
@@ -1001,8 +1001,8 @@ func rbdRecordRoleBindingNameClaim(
 		if existing.roleKind == roleKind && existing.roleRef == roleRef {
 			return nil
 		}
-		return fmt.Errorf("RoleBinding name collision for %s/%s: %s %q and %s %q generate the same binding name",
-			namespace, bindingName, existing.roleKind, existing.roleRef, roleKind, roleRef)
+		return interventionError{fmt.Errorf("RoleBinding name collision for %s/%s: %s %q and %s %q generate the same binding name",
+			namespace, bindingName, existing.roleKind, existing.roleRef, roleKind, roleRef)}
 	}
 	claims[key] = rbdRoleBindingNameClaim{roleKind: roleKind, roleRef: roleRef}
 	return nil
@@ -1596,7 +1596,7 @@ func (r *RestrictedBindDefinitionReconciler) rbdResolveNamespaces(
 	for _, nsSelector := range binding.NamespaceSelector {
 		selector, err := metav1.LabelSelectorAsSelector(&nsSelector)
 		if err != nil {
-			return nil, fmt.Errorf("parse namespace selector: %w", err)
+			return nil, interventionError{fmt.Errorf("parse namespace selector: %w", err)}
 		}
 		nsList := &corev1.NamespaceList{}
 		if err := reader.List(ctx, nsList, client.MatchingLabelsSelector{Selector: selector}); err != nil {
@@ -1704,21 +1704,19 @@ func (r *RestrictedBindDefinitionReconciler) reconcileDelete(
 	return nil
 }
 
-// rbdMarkStalled marks the RestrictedBindDefinition as stalled.
-func (r *RestrictedBindDefinitionReconciler) rbdMarkStalled(
+// rbdMarkFailed reports the given error in the RestrictedBindDefinition status, see setFailureConditions.
+func (r *RestrictedBindDefinitionReconciler) rbdMarkFailed(
 	ctx context.Context,
 	rbd *authorizationv1alpha1.RestrictedBindDefinition,
 	err error,
 ) {
 	logger := log.FromContext(ctx)
-	detail := stalledErrorDetail(err)
-	logger.V(1).Info("marking RestrictedBindDefinition as stalled", "name", rbd.Name, "error", err, "detail", detail)
-	conditions.MarkStalled(rbd, rbd.Generation,
-		authorizationv1alpha1.StalledReasonError, authorizationv1alpha1.StalledMessageError, detail)
+	logger.V(1).Info("marking RestrictedBindDefinition as failed", "name", rbd.Name, "stalled", needsIntervention(err), "error", err)
+	setFailureConditions(rbd, rbd.Generation, err)
 	rbd.Status.BindReconciled = false
 	rbd.Status.ObservedGeneration = rbd.Generation
 	if updateErr := ssa.ApplyRestrictedBindDefinitionStatus(ctx, r.client, rbd); updateErr != nil {
-		logger.Error(updateErr, "failed to apply Stalled status via SSA", "name", rbd.Name)
+		logger.Error(updateErr, "failed to apply failure status via SSA", "name", rbd.Name)
 	}
 }
 
@@ -1922,7 +1920,7 @@ func rbdSAAllowedCreationNamespace(
 	if hasSelectorCheck {
 		selector, err := metav1.LabelSelectorAsSelector(saCreationConfig.AllowedCreationNamespaceSelector)
 		if err != nil {
-			return false, fmt.Errorf("parse ServiceAccount creation namespace selector: %w", err)
+			return false, interventionError{fmt.Errorf("parse ServiceAccount creation namespace selector: %w", err)}
 		}
 		return selector.Matches(labels.Set(namespace.Labels)), nil
 	}

@@ -77,7 +77,7 @@ type restrictedPolicyLifecycleConfig struct {
 
 	Evaluate                  func(context.Context, *authorizationv1alpha1.RBACPolicy) ([]policy.Violation, error)
 	Deprovision               func(context.Context) error
-	MarkStalled               func(context.Context, error)
+	MarkFailed                func(context.Context, error)
 	ApplyStatusAndMarkStalled func(context.Context, string) error
 	SetPolicyViolations       func([]string)
 	MarkPolicyCompliantFalse  func(reason authorizationv1alpha1.AuthZConditionReason, message authorizationv1alpha1.AuthZConditionMessage, arg string)
@@ -103,7 +103,7 @@ func evaluateRestrictedPolicy(
 			err = errors.Join(err, fmt.Errorf("deprovision after policy selector evaluation failure: %w", deprovisionErr))
 		}
 		markPolicyEvaluationError(obj, obj.GetGeneration(), err)
-		cfg.MarkStalled(ctx, err)
+		cfg.MarkFailed(ctx, err)
 		metrics.ReconcileTotal.WithLabelValues(cfg.ControllerLabel, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(cfg.ControllerLabel, metrics.ErrorTypeAPI).Inc()
 		return nil, true, fmt.Errorf("evaluate policy selectors for %s %s: %w", cfg.ResourceKind, cfg.ResourceName, err)
@@ -139,7 +139,7 @@ func handleMissingRestrictedPolicy(
 	metrics.SetPolicyViolationsActive(cfg.ControllerLabel, cfg.ResourceName, 1)
 
 	if err := cfg.Deprovision(ctx); err != nil {
-		cfg.MarkStalled(ctx, err)
+		cfg.MarkFailed(ctx, err)
 		metrics.ReconcileTotal.WithLabelValues(cfg.ControllerLabel, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(cfg.ControllerLabel, metrics.ErrorTypeAPI).Inc()
 		return ctrl.Result{}, fmt.Errorf("deprovision %s %s after missing policy %s: %w", cfg.ResourceKind, cfg.ResourceName, cfg.PolicyRefName, err)
@@ -176,7 +176,7 @@ func handleDeletingRestrictedPolicy(
 		"Referenced RBACPolicy %q is being deleted", cfg.PolicyRefName)
 
 	if err := cfg.Deprovision(ctx); err != nil {
-		cfg.MarkStalled(ctx, err)
+		cfg.MarkFailed(ctx, err)
 		metrics.ReconcileTotal.WithLabelValues(cfg.ControllerLabel, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(cfg.ControllerLabel, metrics.ErrorTypeAPI).Inc()
 		return ctrl.Result{}, fmt.Errorf("deprovision %s %s after deleting policy %s: %w", cfg.ResourceKind, cfg.ResourceName, cfg.PolicyRefName, err)

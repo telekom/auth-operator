@@ -402,7 +402,7 @@ var notPersonalKeys = strings.Fields(`
 	restrictedRoleDefinitions result roleBindingCount roleBindingIndex roleBindingSpecCount roleBindings
 	roleDefinition roleDefinitionConcurrency roleDefinitionCount roleDefinitionName ruleCount rulesCount
 	samplingRate selectedPolicy selector selectorCount selectorIndex serverVersion skipUpdateLabelChecks
-	skippedCount status strictSANamespaceOwnership subjectCount subjects targetConfigMap targetRole
+	skippedCount stalled status strictSANamespaceOwnership subjectCount subjects targetConfigMap targetRole
 	tdgMigration timeout totalBindDefinitions totalBound totalNamespaces trackerResyncInterval
 	trackerSyncInterval usage userKey verb verbosity version violationCount webhook webhookAuthorizer
 	webhookAuthorizerConcurrency

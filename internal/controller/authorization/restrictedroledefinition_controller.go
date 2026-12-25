@@ -188,7 +188,7 @@ func (r *RestrictedRoleDefinitionReconciler) rrdEvaluatePolicy(
 		ControllerLabel: metrics.ControllerRestrictedRoleDefinition,
 		ResourceKind:    "RestrictedRoleDefinition",
 		Deprovision:     cfg.Deprovision,
-		MarkStalled:     cfg.MarkStalled,
+		MarkFailed:      cfg.MarkFailed,
 		SetReconciled:   func(v bool) { rrd.Status.RoleReconciled = v },
 		ApplyStatus:     func(ctx context.Context) error { return ssa.ApplyRestrictedRoleDefinitionStatus(ctx, r.client, rrd) },
 	})
@@ -210,7 +210,7 @@ func (r *RestrictedRoleDefinitionReconciler) rrdPolicyLifecycleConfig(rrd *autho
 		Deprovision: func(ctx context.Context) error {
 			return r.rrdDeprovision(ctx, rrd, r.client)
 		},
-		MarkStalled: func(ctx context.Context, err error) { r.rrdMarkStalled(ctx, rrd, err) },
+		MarkFailed: func(ctx context.Context, err error) { r.rrdMarkFailed(ctx, rrd, err) },
 		ApplyStatusAndMarkStalled: func(ctx context.Context, msg string) error {
 			return r.rrdApplyStatusAndMarkStalled(ctx, rrd, msg)
 		},
@@ -366,7 +366,7 @@ func (r *RestrictedRoleDefinitionReconciler) Reconcile(ctx context.Context, req 
 				logger.V(1).Info("conflict adding finalizer, requeuing", "name", rrd.Name)
 				return ctrl.Result{Requeue: true}, nil //nolint:staticcheck // SA1019: keep rate-limited backoff on finalizer conflicts; RequeueAfter is a fixed delay
 			}
-			r.rrdMarkStalled(ctx, rrd, err)
+			r.rrdMarkFailed(ctx, rrd, err)
 			metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRestrictedRoleDefinition, metrics.ResultError).Inc()
 			metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRestrictedRoleDefinition, metrics.ErrorTypeAPI).Inc()
 			return ctrl.Result{}, fmt.Errorf("add finalizer to RestrictedRoleDefinition %s: %w", rrd.Name, err)
@@ -379,7 +379,7 @@ func (r *RestrictedRoleDefinitionReconciler) Reconcile(ctx context.Context, req 
 		if apierrors.IsNotFound(err) {
 			return r.rrdHandleMissingPolicy(ctx, rrd)
 		}
-		r.rrdMarkStalled(ctx, rrd, err)
+		r.rrdMarkFailed(ctx, rrd, err)
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRestrictedRoleDefinition, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRestrictedRoleDefinition, metrics.ErrorTypeAPI).Inc()
 		return ctrl.Result{}, fmt.Errorf("fetch RBACPolicy %s: %w", rrd.Spec.PolicyRef.Name, err)
@@ -404,7 +404,7 @@ func (r *RestrictedRoleDefinitionReconciler) Reconcile(ctx context.Context, req 
 			err = errors.Join(err, fmt.Errorf("deprovision after role discovery failure: %w", deprovisionErr))
 		}
 		markPolicyEvaluationError(rrd, rrd.Generation, err)
-		r.rrdMarkStalled(ctx, rrd, err)
+		r.rrdMarkFailed(ctx, rrd, err)
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRestrictedRoleDefinition, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRestrictedRoleDefinition, metrics.ErrorTypeAPI).Inc()
 		return ctrl.Result{}, err
@@ -425,7 +425,7 @@ func (r *RestrictedRoleDefinitionReconciler) Reconcile(ctx context.Context, req 
 	// the policy's rule budget.
 	finalRules, err = appendConstrainedImpersonationRules(rrd.Spec.ConstrainedImpersonation, finalRules)
 	if err != nil {
-		r.rrdMarkStalled(ctx, rrd, err)
+		r.rrdMarkFailed(ctx, rrd, interventionError{err})
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRestrictedRoleDefinition, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRestrictedRoleDefinition, metrics.ErrorTypeValidation).Inc()
 		return ctrl.Result{}, err
@@ -439,7 +439,7 @@ func (r *RestrictedRoleDefinitionReconciler) Reconcile(ctx context.Context, req 
 			ControllerLabel: metrics.ControllerRestrictedRoleDefinition,
 			ResourceKind:    "RestrictedRoleDefinition",
 			Deprovision:     func(ctx context.Context) error { return r.rrdDeprovision(ctx, rrd, r.client) },
-			MarkStalled:     func(ctx context.Context, err error) { r.rrdMarkStalled(ctx, rrd, err) },
+			MarkFailed:      func(ctx context.Context, err error) { r.rrdMarkFailed(ctx, rrd, err) },
 			SetReconciled:   func(v bool) { rrd.Status.RoleReconciled = v },
 			ApplyStatus:     func(ctx context.Context) error { return ssa.ApplyRestrictedRoleDefinitionStatus(ctx, r.client, rrd) },
 		})
@@ -449,14 +449,14 @@ func (r *RestrictedRoleDefinitionReconciler) Reconcile(ctx context.Context, req 
 	// Step 8: Ensure the target role exists.
 	applyClient, impersonatedUser, err := r.rrdResolveApplyClient(rbacPolicy)
 	if err != nil {
-		r.rrdMarkStalled(ctx, rrd, err)
+		r.rrdMarkFailed(ctx, rrd, interventionError{err})
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRestrictedRoleDefinition, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRestrictedRoleDefinition, metrics.ErrorTypeAPI).Inc()
 		return ctrl.Result{}, fmt.Errorf("resolve apply client for RestrictedRoleDefinition %s: %w", rrd.Name, err)
 	}
 	r.rrdLogApplyIdentity(ctx, rrd.Name, rbacPolicy.Name, impersonatedUser)
 	if err := r.rrdEnsureRole(ctx, rrd, finalRules, applyClient); err != nil {
-		r.rrdMarkStalled(ctx, rrd, err)
+		r.rrdMarkFailed(ctx, rrd, classifyApplyError(err, impersonatedUser))
 		metrics.ReconcileTotal.WithLabelValues(metrics.ControllerRestrictedRoleDefinition, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(metrics.ControllerRestrictedRoleDefinition, metrics.ErrorTypeAPI).Inc()
 		return ctrl.Result{}, err
@@ -901,21 +901,19 @@ func (r *RestrictedRoleDefinitionReconciler) rrdHandleDeletion(
 	return nil
 }
 
-// rrdMarkStalled marks the RestrictedRoleDefinition as stalled.
-func (r *RestrictedRoleDefinitionReconciler) rrdMarkStalled(
+// rrdMarkFailed reports the given error in the RestrictedRoleDefinition status, see setFailureConditions.
+func (r *RestrictedRoleDefinitionReconciler) rrdMarkFailed(
 	ctx context.Context,
 	rrd *authorizationv1alpha1.RestrictedRoleDefinition,
 	err error,
 ) {
 	logger := log.FromContext(ctx)
-	detail := stalledErrorDetail(err)
-	logger.V(1).Info("marking RestrictedRoleDefinition as stalled", "name", rrd.Name, "error", err, "detail", detail)
-	conditions.MarkStalled(rrd, rrd.Generation,
-		authorizationv1alpha1.StalledReasonError, authorizationv1alpha1.StalledMessageError, detail)
+	logger.V(1).Info("marking RestrictedRoleDefinition as failed", "name", rrd.Name, "stalled", needsIntervention(err), "error", err)
+	setFailureConditions(rrd, rrd.Generation, err)
 	rrd.Status.RoleReconciled = false
 	rrd.Status.ObservedGeneration = rrd.Generation
 	if updateErr := ssa.ApplyRestrictedRoleDefinitionStatus(ctx, r.client, rrd); updateErr != nil {
-		logger.Error(updateErr, "failed to apply Stalled status via SSA", "name", rrd.Name)
+		logger.Error(updateErr, "failed to apply failure status via SSA", "name", rrd.Name)
 	}
 }
 

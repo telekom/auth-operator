@@ -460,7 +460,7 @@ func TestRRD_Reconcile_PolicyViolation(t *testing.T) {
 	g.Expect(c.Get(rrdCtx(), types.NamespacedName{Name: ownedRole.Name}, &deletedRole)).NotTo(Succeed())
 }
 
-func TestRRD_Reconcile_PolicyScopeSelectorGetError_MarksStalledAndRemovesOwnedRole(t *testing.T) {
+func TestRRD_Reconcile_PolicyScopeSelectorGetError_IsRetriedAndRemovesOwnedRole(t *testing.T) {
 	g := NewWithT(t)
 
 	pol := &authorizationv1alpha1.RBACPolicy{
@@ -537,8 +537,8 @@ func TestRRD_Reconcile_PolicyScopeSelectorGetError_MarksStalledAndRemovesOwnedRo
 
 	var updated authorizationv1alpha1.RestrictedRoleDefinition
 	g.Expect(c.Get(rrdCtx(), types.NamespacedName{Name: rrd.Name}, &updated)).To(Succeed())
-	g.Expect(conditions.IsStalled(&updated)).To(BeTrue())
-	g.Expect(conditions.GetReason(&updated, conditions.StalledConditionType)).To(Equal(string(authorizationv1alpha1.StalledReasonError)))
+	g.Expect(conditions.IsStalled(&updated)).To(BeFalse(), "a failed API request is retried")
+	g.Expect(conditions.GetReason(&updated, conditions.ReconcilingConditionType)).To(Equal(string(authorizationv1alpha1.ReconcilingReasonRetrying)))
 	g.Expect(updated.Status.RoleReconciled).To(BeFalse())
 }
 
@@ -964,7 +964,7 @@ func TestRRD_MarkStalled(t *testing.T) {
 	}
 
 	r, c := newRRDTestReconcilerFake(rrd)
-	r.rrdMarkStalled(rrdCtx(), rrd, fmt.Errorf("test err"))
+	r.rrdMarkFailed(rrdCtx(), rrd, interventionError{fmt.Errorf("test err")})
 
 	var updated authorizationv1alpha1.RestrictedRoleDefinition
 	g.Expect(c.Get(rrdCtx(), types.NamespacedName{Name: "stall-rrd"}, &updated)).To(Succeed())

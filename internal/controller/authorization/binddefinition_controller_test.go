@@ -3220,7 +3220,7 @@ func TestMarkStalledBindDefinition(t *testing.T) {
 			Build()
 		r := &BindDefinitionReconciler{client: c, scheme: scheme, recorder: events.NewFakeRecorder(10)}
 
-		r.markStalled(ctx, bindDef, fmt.Errorf("test error"))
+		r.markFailed(ctx, bindDef, interventionError{fmt.Errorf("test error")})
 
 		// Verify condition was set in-memory
 		g.Expect(bindDef.Status.ObservedGeneration).To(Equal(int64(3)))

@@ -49,8 +49,8 @@ type ViolationHandlerConfig struct {
 	ResourceKind string
 	// Deprovision removes all managed RBAC resources.
 	Deprovision func(context.Context) error
-	// MarkStalled marks the resource as stalled with an error.
-	MarkStalled func(context.Context, error)
+	// MarkFailed reports an error in the resource status.
+	MarkFailed func(context.Context, error)
 	// SetReconciled sets the type-specific reconciled status field.
 	SetReconciled func(bool)
 	// ApplyStatus applies the current status via SSA.
@@ -62,7 +62,7 @@ type ViolationHandlerConfig struct {
 // status.policyViolations.
 const maxViolationsInMessage = 10
 
-func stalledErrorDetail(err error) string {
+func failureDetail(err error) string {
 	if err == nil {
 		return "check operator logs for details"
 	}
@@ -124,7 +124,7 @@ func handlePolicyViolations(
 
 	// Deprovision: delete all owned RBAC resources.
 	if err := cfg.Deprovision(ctx); err != nil {
-		cfg.MarkStalled(ctx, err)
+		cfg.MarkFailed(ctx, err)
 		metrics.ReconcileTotal.WithLabelValues(cfg.ControllerLabel, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(cfg.ControllerLabel, metrics.ErrorTypeAPI).Inc()
 		return ctrl.Result{}, fmt.Errorf("deprovision %s %s: %w", cfg.ResourceKind, runtimeObj.GetName(), err)
@@ -132,8 +132,7 @@ func handlePolicyViolations(
 
 	cfg.SetReconciled(false)
 	// Policy violations are a user-facing configuration issue, not an operator
-	// malfunction, so we set Ready=False rather than Stalled=True. Stalled is
-	// reserved for transient infrastructure errors (e.g. API server failures).
+	// malfunction, so we set Ready=False rather than Stalled=True.
 	conditions.MarkFalse(obj, conditions.ReadyConditionType, generation,
 		authorizationv1alpha1.DeprovisionedReason, "deprovisioned due to policy violations")
 	conditions.Delete(obj, conditions.ReconcilingConditionType)
@@ -151,7 +150,7 @@ func handlePolicyViolations(
 // because policy evaluation depended on data the controller could not read.
 func markPolicyEvaluationError(obj conditions.Setter, generation int64, err error) {
 	conditions.MarkFalse(obj, authorizationv1alpha1.PolicyCompliantCondition, generation,
-		authorizationv1alpha1.StalledReasonError, authorizationv1alpha1.StalledMessageError, stalledErrorDetail(err))
+		authorizationv1alpha1.StalledReasonError, authorizationv1alpha1.StalledMessageError, failureDetail(err))
 }
 
 // markPolicyCompliant marks a restricted resource as policy-compliant and records an event.
@@ -243,8 +242,8 @@ func checkRestrictedRoleOwnership(
 				authorizationv1alpha1.EventReasonOwnership, authorizationv1alpha1.EventActionReconcile,
 				"Target %s %s is already controlled by %s %s (UID: %s)",
 				targetRole, targetName, ref.Kind, ref.Name, ref.UID)
-			return fmt.Errorf("target %s %s is already controlled by %s %s (UID: %s)",
-				targetRole, targetName, ref.Kind, ref.Name, ref.UID)
+			return interventionError{fmt.Errorf("target %s %s is already controlled by %s %s (UID: %s)",
+				targetRole, targetName, ref.Kind, ref.Name, ref.UID)}
 		}
 	}
 
@@ -257,8 +256,8 @@ func checkRestrictedRoleOwnership(
 		authorizationv1alpha1.EventReasonOwnership, authorizationv1alpha1.EventActionReconcile,
 		"Target %s %s already exists and is not owned by RestrictedRoleDefinition %s (UID: %s)",
 		targetRole, targetName, owner.GetName(), owner.GetUID())
-	return fmt.Errorf("target %s %s already exists and is not owned by RestrictedRoleDefinition %s (UID: %s)",
-		targetRole, targetName, owner.GetName(), owner.GetUID())
+	return interventionError{fmt.Errorf("target %s %s already exists and is not owned by RestrictedRoleDefinition %s (UID: %s)",
+		targetRole, targetName, owner.GetName(), owner.GetUID())}
 }
 
 func checkRestrictedBindingOwnership(
@@ -305,6 +304,6 @@ func checkRestrictedBindingOwnership(
 		authorizationv1alpha1.EventReasonOwnership, authorizationv1alpha1.EventActionReconcile,
 		"Target %s %s already exists and is not owned by RestrictedBindDefinition %s (UID: %s)",
 		targetKind, targetName, owner.GetName(), owner.GetUID())
-	return fmt.Errorf("target %s %s already exists and is not owned by RestrictedBindDefinition %s (UID: %s)",
-		targetKind, targetName, owner.GetName(), owner.GetUID())
+	return interventionError{fmt.Errorf("target %s %s already exists and is not owned by RestrictedBindDefinition %s (UID: %s)",
+		targetKind, targetName, owner.GetName(), owner.GetUID())}
 }

@@ -88,7 +88,7 @@ func TestHandlePolicyViolations_Success(t *testing.T) {
 			ControllerLabel: metrics.ControllerRestrictedBindDefinition,
 			ResourceKind:    "RestrictedBindDefinition",
 			Deprovision:     func(ctx context.Context) error { deprovisionCalled = true; return nil },
-			MarkStalled:     func(ctx context.Context, err error) {},
+			MarkFailed:      func(ctx context.Context, err error) {},
 			SetReconciled:   func(v bool) { reconciledValue = v },
 			ApplyStatus:     func(ctx context.Context) error { statusApplied = true; return nil },
 		})
@@ -118,7 +118,7 @@ func TestHandlePolicyViolations_DeprovisionError(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "dep-err-rbd", Generation: 1},
 	}
 
-	stalledCalled := false
+	markFailedCalled := false
 	violations := []policy.Violation{
 		{Field: "spec.subjects", Message: "invalid"},
 	}
@@ -129,14 +129,14 @@ func TestHandlePolicyViolations_DeprovisionError(t *testing.T) {
 			ControllerLabel: metrics.ControllerRestrictedBindDefinition,
 			ResourceKind:    "RestrictedBindDefinition",
 			Deprovision:     func(ctx context.Context) error { return errors.New("deprovision failed") },
-			MarkStalled:     func(ctx context.Context, err error) { stalledCalled = true },
+			MarkFailed:      func(ctx context.Context, err error) { markFailedCalled = true },
 			SetReconciled:   func(v bool) {},
 			ApplyStatus:     func(ctx context.Context) error { return nil },
 		})
 
 	g.Expect(err).To(gomega.HaveOccurred())
 	g.Expect(err.Error()).To(gomega.ContainSubstring("deprovision"))
-	g.Expect(stalledCalled).To(gomega.BeTrue())
+	g.Expect(markFailedCalled).To(gomega.BeTrue())
 }
 
 func TestMarkPolicyCompliant(t *testing.T) {

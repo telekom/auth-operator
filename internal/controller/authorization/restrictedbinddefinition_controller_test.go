@@ -2716,7 +2716,7 @@ func TestRBD_MarkStalled(t *testing.T) {
 	}
 
 	r, c := newRBDTestReconciler(rbd)
-	r.rbdMarkStalled(rbdCtx(), rbd, fmt.Errorf("test error"))
+	r.rbdMarkFailed(rbdCtx(), rbd, interventionError{fmt.Errorf("test error")})
 
 	var updated authorizationv1alpha1.RestrictedBindDefinition
 	g.Expect(c.Get(rbdCtx(), types.NamespacedName{Name: "stall-rbd"}, &updated)).To(gomega.Succeed())
@@ -3921,7 +3921,7 @@ func TestRBD_ResolveNamespacesUsesLiveReader(t *testing.T) {
 	g.Expect(namespaces).To(gomega.BeEmpty())
 }
 
-func TestRBD_Reconcile_PolicySelectorListError_MarksStalledAndRemovesOwnedBindings(t *testing.T) {
+func TestRBD_Reconcile_PolicySelectorListError_IsRetriedAndRemovesOwnedBindings(t *testing.T) {
 	g := gomega.NewWithT(t)
 
 	pol := rbdPolicyWithDefaultAllowances(&authorizationv1alpha1.RBACPolicy{
@@ -3999,8 +3999,8 @@ func TestRBD_Reconcile_PolicySelectorListError_MarksStalledAndRemovesOwnedBindin
 
 	var updated authorizationv1alpha1.RestrictedBindDefinition
 	g.Expect(c.Get(rbdCtx(), types.NamespacedName{Name: rbd.Name}, &updated)).To(gomega.Succeed())
-	g.Expect(conditions.IsStalled(&updated)).To(gomega.BeTrue())
-	g.Expect(conditions.GetReason(&updated, conditions.StalledConditionType)).To(gomega.Equal(string(authorizationv1alpha1.StalledReasonError)))
+	g.Expect(conditions.IsStalled(&updated)).To(gomega.BeFalse(), "a failed API request is retried")
+	g.Expect(conditions.GetReason(&updated, conditions.ReconcilingConditionType)).To(gomega.Equal(string(authorizationv1alpha1.ReconcilingReasonRetrying)))
 	g.Expect(updated.Status.BindReconciled).To(gomega.BeFalse())
 }
 
