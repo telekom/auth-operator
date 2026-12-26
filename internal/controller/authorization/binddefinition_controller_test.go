@@ -4910,7 +4910,7 @@ func TestReconcileDeleteRefetchError(t *testing.T) {
 	g.Expect(err.Error()).To(ContainSubstring("injected refetch error"))
 }
 
-func TestDeleteAllCRBsWithStatusError(t *testing.T) {
+func TestDeleteAllClusterRoleBindingsDeleteError(t *testing.T) {
 	g := NewWithT(t)
 	ctx := context.Background()
 	s := runtime.NewScheme()

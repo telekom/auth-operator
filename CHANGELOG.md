@@ -170,8 +170,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A deleted BindDefinition no longer disappears while the API server refuses to
   delete one of its outdated bindings. It stays until the API server
   has accepted the deletion of all its bindings.
-- The `Deleted` condition of a BindDefinition or RoleDefinition says why a
-  deletion does not finish. If the cleanup fails, it is `False` and the message
+- The `Deleted` condition of a BindDefinition or RoleDefinition says why the
+  cleanup does not finish. If the cleanup fails, it is `False` and the message
   names the kind of error, for example `authorization denied`. A refused outdated
   binding left it `True` before, and a refused binding of the spec gave `False`
   without a reason. The condition stays `False` during retries instead of
