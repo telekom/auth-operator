@@ -75,12 +75,12 @@ type restrictedPolicyLifecycleConfig struct {
 	ControllerLabel string
 	Recorder        events.EventRecorder
 
-	Evaluate                  func(context.Context, *authorizationv1alpha1.RBACPolicy) ([]policy.Violation, error)
-	Deprovision               func(context.Context) error
-	MarkFailed                func(context.Context, error)
-	ApplyStatusAndMarkStalled func(context.Context, string) error
-	SetPolicyViolations       func([]string)
-	MarkPolicyCompliantFalse  func(reason authorizationv1alpha1.AuthZConditionReason, message authorizationv1alpha1.AuthZConditionMessage, arg string)
+	Evaluate                   func(context.Context, *authorizationv1alpha1.RBACPolicy) ([]policy.Violation, error)
+	Deprovision                func(context.Context) error
+	MarkFailed                 func(context.Context, error)
+	ApplyStatusAndMarkRetrying func(context.Context, string) error
+	SetPolicyViolations        func([]string)
+	MarkPolicyCompliantFalse   func(reason authorizationv1alpha1.AuthZConditionReason, message authorizationv1alpha1.AuthZConditionMessage, arg string)
 }
 
 // RestrictedPolicyObject combines client.Object and conditions.Setter.
@@ -145,10 +145,10 @@ func handleMissingRestrictedPolicy(
 		return ctrl.Result{}, fmt.Errorf("deprovision %s %s after missing policy %s: %w", cfg.ResourceKind, cfg.ResourceName, cfg.PolicyRefName, err)
 	}
 
-	if err := cfg.ApplyStatusAndMarkStalled(ctx, "policy not found"); err != nil {
+	if err := cfg.ApplyStatusAndMarkRetrying(ctx, "policy not found"); err != nil {
 		metrics.ReconcileTotal.WithLabelValues(cfg.ControllerLabel, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(cfg.ControllerLabel, metrics.ErrorTypeAPI).Inc()
-		return ctrl.Result{}, fmt.Errorf("apply stalled status for %s %s after missing policy %s: %w", cfg.ResourceKind, cfg.ResourceName, cfg.PolicyRefName, err)
+		return ctrl.Result{}, fmt.Errorf("apply retrying status for %s %s after missing policy %s: %w", cfg.ResourceKind, cfg.ResourceName, cfg.PolicyRefName, err)
 	}
 	metrics.ReconcileTotal.WithLabelValues(cfg.ControllerLabel, metrics.ResultDegraded).Inc()
 	return ctrl.Result{RequeueAfter: DefaultRequeueInterval}, nil
@@ -182,10 +182,10 @@ func handleDeletingRestrictedPolicy(
 		return ctrl.Result{}, fmt.Errorf("deprovision %s %s after deleting policy %s: %w", cfg.ResourceKind, cfg.ResourceName, cfg.PolicyRefName, err)
 	}
 
-	if err := cfg.ApplyStatusAndMarkStalled(ctx, "policy deleting"); err != nil {
+	if err := cfg.ApplyStatusAndMarkRetrying(ctx, "policy deleting"); err != nil {
 		metrics.ReconcileTotal.WithLabelValues(cfg.ControllerLabel, metrics.ResultError).Inc()
 		metrics.ReconcileErrors.WithLabelValues(cfg.ControllerLabel, metrics.ErrorTypeAPI).Inc()
-		return ctrl.Result{}, fmt.Errorf("apply stalled status for %s %s after deleting policy %s: %w", cfg.ResourceKind, cfg.ResourceName, cfg.PolicyRefName, err)
+		return ctrl.Result{}, fmt.Errorf("apply retrying status for %s %s after deleting policy %s: %w", cfg.ResourceKind, cfg.ResourceName, cfg.PolicyRefName, err)
 	}
 
 	metrics.ReconcileTotal.WithLabelValues(cfg.ControllerLabel, metrics.ResultDegraded).Inc()

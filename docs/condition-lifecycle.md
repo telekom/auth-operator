@@ -86,7 +86,6 @@ encountered an error that a person has to fix; **absent** otherwise.
 | Status | Reason | Meaning |
 |--------|--------|---------|
 | `True` | `Error` | Reconciliation failed and a retry cannot fix it |
-| `True` | `MissingRoleRefs` | BindDefinition only: `missing-role-policy: error` blocks reconciliation until the referenced roles exist |
 | *(deleted)* | — | Reconciliation succeeded or progressing |
 
 **Lifecycle**: Set via `MarkStalled()` on unrecoverable errors. Deleted when
@@ -103,14 +102,21 @@ restricted kinds are therefore only `Stalled` when somebody has to act:
 | Invalid spec: selector, target role, `aggregateFrom`, constrained impersonation rules | `Stalled` |
 | The impersonation client for a restricted kind cannot be configured | `Stalled` |
 | The impersonated ServiceAccount of a restricted kind lacks permissions (`Forbidden`) | `Stalled` |
-| The referenced RBACPolicy is missing or being deleted | `Stalled` |
-| Missing roles with `missing-role-policy: error` | `Stalled` (`MissingRoleRefs`) |
 | The API server answers `Invalid` or `BadRequest` | `Stalled` |
+| The referenced RBACPolicy is missing or being deleted | `Reconciling` (`Retrying`) |
+| Missing roles with `missing-role-policy: error` | `Reconciling` (`Retrying`) |
 | Any other API error: `Forbidden`, `Conflict`, `TooManyRequests`, 5xx, timeout, connection or discovery failure | `Reconciling` (`Retrying`) |
 
 For the operator's own requests, `Forbidden` is retried because admission plugins also return it for a short time
 after a CRD was installed. If it persists, the resource stays `Retrying` and the
 message says `authorization denied`.
+
+A missing role or RBACPolicy can still arrive, for example when a role is deleted
+and created again, and the definition then recovers without a change to it. The
+admission webhooks reject a new definition in this state. The operator
+has removed the bindings or the role of the definition by then. If the role or
+the RBACPolicy never arrives, Helm and Flux report the failure when their
+timeout ends, not at once.
 
 If several requests fail in one attempt, the worst error decides. The message
 names the kind of error, for example `target is owned by someone else`,
@@ -262,8 +268,8 @@ Reports whether all referenced ClusterRoles and Roles exist in the cluster.
 (the default), the operator still creates bindings but marks the resource as
 not fully healthy. This allows partial progress while surfacing the missing
 dependency. When the policy is set to `error`, reconciliation is blocked,
-no bindings are created until the missing roles are resolved, and a
-BindDefinition reports `Stalled` with reason `MissingRoleRefs`. When the policy
+existing bindings are removed, none are created until the missing roles exist,
+and the BindDefinition reports `Reconciling` with reason `Retrying`. When the policy
 is set to `ignore`, validation is skipped entirely and the condition is set
 to `Unknown`.
 
@@ -366,8 +372,8 @@ re-evaluates it. A
 RestrictedBindDefinition only counts for namespaces inside its
 RBACPolicy's `appliesTo` scope, and not at all while that policy is missing or
 being deleted, so a tenant cannot block another tenant's namespace. A
-BindDefinition that is `Stalled` with reason `MissingRoleRefs`
-(`missing-role-policy: error` while referenced roles do not exist yet) counts
+BindDefinition blocked by `missing-role-policy: error`, because referenced roles
+do not exist yet, is `Retrying` and counts
 as **Pending**, since the roles can still be created. **Pending** means a
 required RoleBinding is missing, has the wrong roleRef or owner, lacks one of
 the definition's subjects (including ServiceAccounts a RestrictedBindDefinition

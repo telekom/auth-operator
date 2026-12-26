@@ -474,7 +474,8 @@ func TestRBD_Reconcile_PolicyNotFound(t *testing.T) {
 	g.Expect(c.Get(rbdCtx(), types.NamespacedName{Name: "test-rbd"}, &updated)).To(gomega.Succeed())
 	g.Expect(updated.Status.PolicyViolations).To(gomega.HaveLen(1))
 	g.Expect(updated.Status.PolicyViolations[0]).To(gomega.ContainSubstring("missing-policy"))
-	g.Expect(conditions.IsStalled(&updated)).To(gomega.BeTrue())
+	g.Expect(isRetrying(&updated)).To(gomega.BeTrue())
+	g.Expect(conditions.IsStalled(&updated)).To(gomega.BeFalse())
 	g.Expect(policyViolationsMetricValue(t, metrics.ControllerRestrictedBindDefinition)).To(gomega.Equal(beforePolicyViolations + 1))
 
 	var deletedCRB rbacv1.ClusterRoleBinding
@@ -522,7 +523,7 @@ func TestRBD_Reconcile_PolicyNotFoundReturnsStatusApplyError(t *testing.T) {
 		NamespacedName: types.NamespacedName{Name: rbd.Name},
 	})
 	g.Expect(err).To(gomega.HaveOccurred())
-	g.Expect(err.Error()).To(gomega.ContainSubstring("stalled status"))
+	g.Expect(err.Error()).To(gomega.ContainSubstring("retrying status"))
 	g.Expect(err.Error()).To(gomega.ContainSubstring("status apply failed"))
 	g.Expect(reconcileErrorCount(t, metrics.ControllerRestrictedBindDefinition)).To(gomega.Equal(before + 1))
 }
@@ -706,7 +707,8 @@ func TestRBD_Reconcile_DeletingPolicyDeprovisions(t *testing.T) {
 	var updated authorizationv1alpha1.RestrictedBindDefinition
 	g.Expect(c.Get(rbdCtx(), types.NamespacedName{Name: rbd.Name}, &updated)).To(gomega.Succeed())
 	g.Expect(updated.Status.PolicyViolations).To(gomega.ConsistOf("policy \"deleting-policy\" is being deleted"))
-	g.Expect(conditions.IsStalled(&updated)).To(gomega.BeTrue())
+	g.Expect(isRetrying(&updated)).To(gomega.BeTrue())
+	g.Expect(conditions.IsStalled(&updated)).To(gomega.BeFalse())
 	g.Expect(policyViolationsMetricValue(t, metrics.ControllerRestrictedBindDefinition)).To(gomega.Equal(beforePolicyViolations + 1))
 }
 

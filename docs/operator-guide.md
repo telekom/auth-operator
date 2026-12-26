@@ -213,6 +213,7 @@ The auth-operator consists of two main components:
 | RoleDefinition | 60 seconds | Drift protection, CRD discovery |
 | BindDefinition | 60 seconds | Drift protection |
 | BindDefinition (missing refs) | 10s → 5min (exponential backoff) | Recovery with reduced API load |
+| BindDefinition (missing refs, `missing-role-policy: error`) | 10s | Create the removed bindings soon after the roles exist |
 | Any resource after an error | 5ms → 60s (exponential backoff) | Retry, for example of a refused change |
 
 Changes of a BindDefinition's spec, labels or annotations, its deletion, and
@@ -312,7 +313,7 @@ the assignment.
 
 | Annotation | Values | Default | Description |
 |-----------|--------|---------|-------------|
-| `authorization.t-caas.telekom.com/missing-role-policy` | `warn`, `error`, `ignore` | `warn` | Controls behavior when referenced roles don't exist. `warn`: create bindings, surface warning in status. `error`: block binding creation, set condition False. `ignore`: skip validation entirely, set condition Unknown. |
+| `authorization.t-caas.telekom.com/missing-role-policy` | `warn`, `error`, `ignore` | `warn` | Controls behavior when referenced roles don't exist. `warn`: create bindings, surface warning in status. `error`: remove existing bindings, create none and retry until the roles exist, set condition False. `ignore`: skip validation entirely, set condition Unknown. |
 
 ### Authorization Before Binding
 

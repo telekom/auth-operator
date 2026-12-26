@@ -58,7 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`AuthOperatorRoleBindingsNotRequired`). It is `False` with
   `AuthOperatorRoleBindingsPending` while bindings, subjects or roles are still
   missing, and with `AuthOperatorRoleBindingsFailed` when an owning definition
-  is stalled (other than by `missing-role-policy: error`), violates its
+  is stalled, violates its
   RBACPolicy, or collides with another definition's RoleBinding name. Messages
   carry counts only; the controller logs the names. RestrictedBindDefinitions
   only count inside their RBACPolicy's `appliesTo` scope, and their policy
@@ -97,8 +97,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `auth_operator_reconcile_total{result="error"}`, which is unchanged.
   The condition message names the kind of error, also for ownership conflicts,
   rate limiting and API server errors.
-- A BindDefinition blocked by `missing-role-policy: error` reports `Stalled`
-  with reason `MissingRoleRefs` instead of `Error`.
+- **BREAKING:** A BindDefinition blocked by `missing-role-policy: error`, and a
+  RestrictedRoleDefinition or RestrictedBindDefinition whose RBACPolicy is
+  missing or being deleted, report `Reconciling=True` with reason `Retrying`
+  instead of `Stalled`. They recover without a change once the roles or the
+  policy exist. Helm and Flux therefore wait for them and report a role or
+  policy that never arrives only when their timeout ends. As before, the
+  bindings and roles of these definitions are removed meanwhile. Alerts that
+  match `Stalled` for these cases must also match `Retrying`. The Stalled reason
+  `MissingRoleRefs`, which only release candidates of v0.5.0 had, is no longer
+  set.
 - `auth-operator` reports command errors (for example a missing kubeconfig)
   as an error log line, `command failed`, instead of cobra's `Error:` text
   and usage.

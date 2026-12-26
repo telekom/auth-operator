@@ -111,7 +111,7 @@ Each label corresponds to a dedicated Kind cluster:
 | `setup` | `auth-operator-e2e` | Dev | Prerequisites |
 | `helm` | `auth-operator-e2e-helm` | Helm | Chart validation |
 | `addon-namespaces` | `auth-operator-e2e-helm` | Dedicated Helm release | Add-on admission, RBAC isolation, ServiceAccount inheritance, migration and deletion |
-| `namespace-status` | `auth-operator-e2e-helm` | Dedicated Helm release | `AuthOperatorRoleBindingsReady` gate: Pending/Reconciled/NotRequired/Failed, RBACPolicy scope, skipped ServiceAccounts, `MissingRoleRefs`, Roles, aggregated ClusterRoles, selection changes, duplicate RoleBinding names, terminating namespaces, metrics, owner label removal, disabling and cleanup script |
+| `namespace-status` | `auth-operator-e2e-helm` | Dedicated Helm release | `AuthOperatorRoleBindingsReady` gate: Pending/Reconciled/NotRequired/Failed, RBACPolicy scope, skipped ServiceAccounts, `missing-role-policy: error`, Roles, aggregated ClusterRoles, selection changes, duplicate RoleBinding names, terminating namespaces, metrics, owner label removal, disabling and cleanup script |
 | `flux` | `auth-operator-e2e-helm` | Dedicated Helm release + Flux | Flux Kustomization `healthCheckExprs` and `dependsOn` gated on `AuthOperatorRoleBindingsReady` |
 | `creator-tracking` | `auth-operator-e2e-creator-tracking` | Helm | Creator and contributor annotations on stable and beta Kubernetes APIs |
 | `dev` | `auth-operator-e2e-dev` | Kustomize | Manifest validation |
