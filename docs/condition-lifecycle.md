@@ -174,6 +174,12 @@ Set when the operator detects a deletion timestamp and begins cleanup.
 | Status | Reason | Message |
 |--------|--------|---------|
 | `True` | `TriggeredDelete` | Reconciling deletion request |
+| `False` | `TriggeredDelete` | failed to clean up managed resource: *\<kind of error\>* (check operator logs for details) |
+
+The condition becomes `False` when the cleanup fails, for example because the API
+server refuses to delete a binding. It stays `False` while the operator retries, and
+the object keeps its finalizer. It is `True` again once the cleanup has succeeded.
+The restricted kinds do not have this condition.
 
 **Applies to**: RoleDefinition, BindDefinition
 

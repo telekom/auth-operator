@@ -150,11 +150,11 @@ func (r *RoleDefinitionReconciler) handleDeletion(
 		"roleDefinitionName", roleDefinition.Name, "targetRole", roleDefinition.Spec.TargetRole,
 		"targetName", roleDefinition.Spec.TargetName)
 
-	conditions.MarkTrue(roleDefinition, authorizationv1alpha1.DeleteCondition, roleDefinition.Generation,
-		authorizationv1alpha1.DeleteReason, authorizationv1alpha1.DeleteMessage)
-	if err := ssa.ApplyRoleDefinitionStatus(ctx, r.client, roleDefinition); err != nil {
-		logger.Error(err, "Failed to apply DeleteCondition status", "roleDefinitionName", roleDefinition.Name)
-		return ctrl.Result{}, err
+	// A retry keeps the reason why the last attempt failed.
+	if conditions.Get(roleDefinition, authorizationv1alpha1.DeleteCondition) == nil {
+		if err := r.applyDeletedCondition(ctx, roleDefinition); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
 	r.recorder.Eventf(roleDefinition, nil, corev1.EventTypeWarning, authorizationv1alpha1.EventReasonDeletion, authorizationv1alpha1.EventActionDelete,
@@ -193,12 +193,33 @@ func (r *RoleDefinitionReconciler) handleDeletion(
 				"roleDefinitionName", roleDefinition.Name, "roleName", roleDefinition.Spec.TargetName)
 			return r.markDeletionFailed(ctx, roleDefinition, err)
 		} else {
+			if err := r.applyDeletedCondition(ctx, roleDefinition); err != nil {
+				return ctrl.Result{}, err
+			}
 			logger.V(2).Info("Requeuing RoleDefinition deletion", "roleDefinitionName", roleDefinition.Name)
 			return ctrl.Result{RequeueAfter: time.Second}, nil
 		}
 	}
 
+	// Another finalizer can still keep the object, so the reason of an earlier failure must go.
+	if err := r.applyDeletedCondition(ctx, roleDefinition); err != nil {
+		return ctrl.Result{}, err
+	}
 	return r.removeRoleDefinitionFinalizer(ctx, roleDefinition)
+}
+
+// applyDeletedCondition reports that the deletion makes progress. An unchanged status is not written again.
+func (r *RoleDefinitionReconciler) applyDeletedCondition(
+	ctx context.Context,
+	roleDefinition *authorizationv1alpha1.RoleDefinition,
+) error {
+	conditions.MarkTrue(roleDefinition, authorizationv1alpha1.DeleteCondition, roleDefinition.Generation,
+		authorizationv1alpha1.DeleteReason, authorizationv1alpha1.DeleteMessage)
+	if err := ssa.ApplyRoleDefinitionStatus(ctx, r.client, roleDefinition); err != nil {
+		log.FromContext(ctx).Error(err, "Failed to apply DeleteCondition status", "roleDefinitionName", roleDefinition.Name)
+		return fmt.Errorf("apply delete condition for RoleDefinition %s: %w", roleDefinition.Name, err)
+	}
+	return nil
 }
 
 func (r *RoleDefinitionReconciler) markDeletionFailed(
@@ -207,12 +228,12 @@ func (r *RoleDefinitionReconciler) markDeletionFailed(
 	err error,
 ) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
-	// Use a generic message in the condition to avoid leaking internal
+	// Name only the kind of error in the condition to avoid leaking internal
 	// error details (e.g. server responses, resource paths) to CRD
 	// consumers who may not have elevated RBAC. The full error is
 	// logged by the caller for operator administrators.
 	conditions.MarkFalse(roleDefinition, authorizationv1alpha1.DeleteCondition, roleDefinition.Generation,
-		authorizationv1alpha1.DeleteReason, "failed to clean up managed resource (check operator logs for details)")
+		authorizationv1alpha1.DeleteReason, "failed to clean up managed resource: %s", failureDetail(err))
 	if updateErr := ssa.ApplyRoleDefinitionStatus(ctx, r.client, roleDefinition); updateErr != nil {
 		logger.Error(updateErr, "Failed to apply status after deletion error",
 			"roleDefinitionName", roleDefinition.Name)

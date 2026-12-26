@@ -3239,7 +3239,7 @@ func TestMarkStalledBindDefinition(t *testing.T) {
 	})
 }
 
-func TestDeleteRoleBindingWithStatusUpdate(t *testing.T) {
+func TestDeleteRoleBindingMissingAndOwned(t *testing.T) {
 	ctx := context.Background()
 
 	scheme := runtime.NewScheme()
@@ -3268,7 +3268,7 @@ func TestDeleteRoleBindingWithStatusUpdate(t *testing.T) {
 			Build()
 		r := &BindDefinitionReconciler{client: c, scheme: scheme, recorder: events.NewFakeRecorder(10)}
 
-		err := r.deleteRoleBindingWithStatusUpdate(ctx, bindDef, "view", "test-ns")
+		_, err := r.deleteRoleBinding(ctx, bindDef, "view", "test-ns")
 		g.Expect(err).NotTo(HaveOccurred())
 	})
 
@@ -3306,7 +3306,7 @@ func TestDeleteRoleBindingWithStatusUpdate(t *testing.T) {
 			Build()
 		r := &BindDefinitionReconciler{client: c, scheme: scheme, recorder: events.NewFakeRecorder(10)}
 
-		err := r.deleteRoleBindingWithStatusUpdate(ctx, bindDef, "view", "test-ns")
+		_, err := r.deleteRoleBinding(ctx, bindDef, "view", "test-ns")
 		g.Expect(err).NotTo(HaveOccurred())
 
 		// Verify RoleBinding was deleted
@@ -4910,7 +4910,7 @@ func TestReconcileDeleteRefetchError(t *testing.T) {
 	g.Expect(err.Error()).To(ContainSubstring("injected refetch error"))
 }
 
-func TestDeleteAllCRBsWithStatusError(t *testing.T) {
+func TestDeleteAllClusterRoleBindingsDeleteError(t *testing.T) {
 	g := NewWithT(t)
 	ctx := context.Background()
 	s := runtime.NewScheme()
@@ -4958,7 +4958,7 @@ func TestDeleteAllCRBsWithStatusError(t *testing.T) {
 	g.Expect(err.Error()).To(ContainSubstring("deleteAllClusterRoleBindings"))
 }
 
-func TestDeleteRoleBindingWithStatusUpdateError(t *testing.T) {
+func TestDeleteRoleBindingDeleteError(t *testing.T) {
 	g := NewWithT(t)
 	ctx := context.Background()
 	s := runtime.NewScheme()
@@ -4999,12 +4999,12 @@ func TestDeleteRoleBindingWithStatusUpdateError(t *testing.T) {
 		}).Build()
 	r := &BindDefinitionReconciler{client: c, scheme: s, recorder: events.NewFakeRecorder(10)}
 
-	err := r.deleteRoleBindingWithStatusUpdate(ctx, bd, "view", "ns1")
+	_, err := r.deleteRoleBinding(ctx, bd, "view", "ns1")
 	g.Expect(err).To(HaveOccurred())
 	g.Expect(err.Error()).To(ContainSubstring("RoleBinding"))
 }
 
-func TestDeleteRoleBindingWithStatusUpdateStatusError(t *testing.T) {
+func TestReconcileDeleteReportsDeleteAndStatusError(t *testing.T) {
 	g := NewWithT(t)
 	ctx := context.Background()
 	s := runtime.NewScheme()
@@ -5048,9 +5048,12 @@ func TestDeleteRoleBindingWithStatusUpdateStatusError(t *testing.T) {
 		}).Build()
 	r := &BindDefinitionReconciler{client: c, scheme: s, recorder: events.NewFakeRecorder(10)}
 
-	err := r.deleteRoleBindingWithStatusUpdate(ctx, bd, "edit", "ns1")
-	g.Expect(err).To(HaveOccurred())
-	g.Expect(err.Error()).To(ContainSubstring("apply status after RoleBinding deletion failure"))
+	// An earlier attempt has set the condition, so the first status write is the one after the failure.
+	conditions.MarkTrue(bd, authorizationv1alpha1.DeleteCondition, bd.Generation,
+		authorizationv1alpha1.DeleteReason, authorizationv1alpha1.DeleteMessage)
+	_, err := r.reconcileDelete(ctx, bd)
+	g.Expect(err).To(MatchError(ContainSubstring("injected RB delete error")))
+	g.Expect(err).To(MatchError(ContainSubstring("apply failed deletion status for BindDefinition rb-both-err-bd: ")))
 }
 
 // TestApplyServiceAccountError covers the path where the SSA Apply fails.
@@ -5083,7 +5086,7 @@ func TestApplyServiceAccountError(t *testing.T) {
 }
 
 // TestDeleteAllRoleBindingsRoleRefError covers the error return path
-// when deleteRoleBindingWithStatusUpdate fails for a RoleRef.
+// when deleteRoleBinding fails for a RoleRef.
 func TestDeleteAllRoleBindingsRoleRefError(t *testing.T) {
 	ctx := context.Background()
 	g := NewWithT(t)
