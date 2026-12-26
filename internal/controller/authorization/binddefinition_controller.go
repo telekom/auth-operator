@@ -1669,10 +1669,13 @@ func (r *BindDefinitionReconciler) reconcileDelete(
 
 	deleteBindDefinitionMetricSeries(bindDefinition.Name)
 
-	conditions.MarkTrue(bindDefinition, authorizationv1alpha1.DeleteCondition, bindDefinition.Generation,
-		authorizationv1alpha1.DeleteReason, authorizationv1alpha1.DeleteMessage)
-	if err := r.applyStatus(ctx, bindDefinition); err != nil {
-		return ctrl.Result{}, fmt.Errorf("apply delete condition for BindDefinition %s: %w", bindDefinition.Name, err)
+	// A retry keeps the reason why the last attempt failed.
+	if conditions.Get(bindDefinition, authorizationv1alpha1.DeleteCondition) == nil {
+		conditions.MarkTrue(bindDefinition, authorizationv1alpha1.DeleteCondition, bindDefinition.Generation,
+			authorizationv1alpha1.DeleteReason, authorizationv1alpha1.DeleteMessage)
+		if err := r.applyStatus(ctx, bindDefinition); err != nil {
+			return ctrl.Result{}, fmt.Errorf("apply delete condition for BindDefinition %s: %w", bindDefinition.Name, err)
+		}
 	}
 
 	err := r.deleteSpecResources(ctx, bindDefinition)
@@ -1681,10 +1684,17 @@ func (r *BindDefinitionReconciler) reconcileDelete(
 		err = errors.Join(err, fmt.Errorf("delete remaining bindings of BindDefinition %s: %w", bindDefinition.Name, pruneErr))
 	}
 	if err != nil {
+		conditions.MarkFalse(bindDefinition, authorizationv1alpha1.DeleteCondition, bindDefinition.Generation,
+			authorizationv1alpha1.DeleteReason, "failed to clean up managed resource: %s", failureDetail(err))
+		if statusErr := r.applyStatus(ctx, bindDefinition); statusErr != nil {
+			err = errors.Join(err, fmt.Errorf("apply failed deletion status for BindDefinition %s: %w", bindDefinition.Name, statusErr))
+		}
 		return ctrl.Result{}, err
 	}
 
-	// Mark finalizer as removed (DeleteCondition already set at start of deletion)
+	// The cleanup is done, also if an earlier attempt failed. Another finalizer can still keep the object.
+	conditions.MarkTrue(bindDefinition, authorizationv1alpha1.DeleteCondition, bindDefinition.Generation,
+		authorizationv1alpha1.DeleteReason, authorizationv1alpha1.DeleteMessage)
 	conditions.MarkFalse(bindDefinition, authorizationv1alpha1.FinalizerCondition, bindDefinition.Generation,
 		authorizationv1alpha1.FinalizerReason, authorizationv1alpha1.FinalizerMessage)
 	if err := r.applyStatus(ctx, bindDefinition); err != nil {
@@ -1861,11 +1871,6 @@ func (r *BindDefinitionReconciler) deleteAllClusterRoleBindings(
 
 		result, err := r.deleteClusterRoleBinding(ctx, bindDef, clusterRoleRef)
 		if err != nil {
-			conditions.MarkFalse(bindDef, authorizationv1alpha1.DeleteCondition, bindDef.Generation,
-				authorizationv1alpha1.DeleteReason, authorizationv1alpha1.DeleteMessage)
-			if errStatus := r.applyStatus(ctx, bindDef); errStatus != nil {
-				return fmt.Errorf("apply status after ClusterRoleBinding %s deletion failure: %w", clusterRoleRef, errStatus)
-			}
 			return fmt.Errorf("deleteAllClusterRoleBindings: %w", err)
 		}
 		logger.V(3).Info("ClusterRoleBinding delete result",
@@ -1901,36 +1906,18 @@ func (r *BindDefinitionReconciler) deleteAllRoleBindings(
 
 			// Delete RoleBindings for ClusterRoleRefs
 			for _, clusterRoleRef := range roleBinding.ClusterRoleRefs {
-				if err := r.deleteRoleBindingWithStatusUpdate(ctx, bindDef, clusterRoleRef, ns.Name); err != nil {
+				if _, err := r.deleteRoleBinding(ctx, bindDef, clusterRoleRef, ns.Name); err != nil {
 					return fmt.Errorf("deleteAllRoleBindings: namespace %s, clusterRoleRef %s: %w", ns.Name, clusterRoleRef, err)
 				}
 			}
 
 			// Delete RoleBindings for RoleRefs
 			for _, roleRef := range roleBinding.RoleRefs {
-				if err := r.deleteRoleBindingWithStatusUpdate(ctx, bindDef, roleRef, ns.Name); err != nil {
+				if _, err := r.deleteRoleBinding(ctx, bindDef, roleRef, ns.Name); err != nil {
 					return fmt.Errorf("deleteAllRoleBindings: namespace %s, roleRef %s: %w", ns.Name, roleRef, err)
 				}
 			}
 		}
-	}
-	return nil
-}
-
-// deleteRoleBindingWithStatusUpdate deletes a RoleBinding and updates status on error.
-func (r *BindDefinitionReconciler) deleteRoleBindingWithStatusUpdate(
-	ctx context.Context,
-	bindDef *authorizationv1alpha1.BindDefinition,
-	roleRef, namespace string,
-) error {
-	_, err := r.deleteRoleBinding(ctx, bindDef, roleRef, namespace)
-	if err != nil {
-		conditions.MarkFalse(bindDef, authorizationv1alpha1.DeleteCondition, bindDef.Generation,
-			authorizationv1alpha1.DeleteReason, authorizationv1alpha1.DeleteMessage)
-		if errStatus := r.applyStatus(ctx, bindDef); errStatus != nil {
-			return fmt.Errorf("apply status after RoleBinding deletion failure: %w", errStatus)
-		}
-		return err
 	}
 	return nil
 }
