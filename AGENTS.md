@@ -51,6 +51,8 @@ test/e2e/                      Ginkgo E2E tests
 15. **YAGNI and standard tools**: Implement only behavior demonstrated by a regression test; avoid speculative abstractions or broad rewrites. Use Go standard-library helpers and existing Kubernetes/client-go APIs for normalization and managed-field inspection. Run existing `make fmt vet lint`, `make test`, and the relevant isolated kind E2E suite; do not add custom linters or duplicate shared helpers.
 16. **Reuse upstream libraries before writing helpers**: Follow the decision order and candidates below. Custom code is the last resort; repeated cross-repository glue belongs in `telekom/t-caas-go-library`, not duplicated here.
 17. **API module**: `api/` is the separate Go module `github.com/telekom/auth-operator/api`. Never import root-module packages (`pkg/`, `internal/`, `cmd/`, `test/`) from `api/`, tests included; a nested module must not depend on its parent. `api/go.mod` declares minimum versions and is maintained by hand (Dependabot only updates the root module); run `go -C api mod tidy && go mod tidy` after dependency changes. Releases are tag-only: pushing `vX.Y.Z` makes CI create `api/vX.Y.Z`; the root `require …/api v0.0.0` plus `replace => ./api` never changes.
+18. **Ownership checks**: When an ownership check accepts more objects, put the condition into one shared predicate and check every other caller of the old one: helpers before the apply, prune and delete.
+19. **Empty lists and server-side apply**: Apply does not clear `rules` or `subjects` that are empty in the desired state when another field manager set them. Test this through `Reconcile` on a real API server (envtest); the fake client hides it.
 
 ## Reuse upstream libraries before writing helpers
 

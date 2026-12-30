@@ -1512,7 +1512,7 @@ func (r *RestrictedBindDefinitionReconciler) rbdDeleteOwnedRoleBindingOnRoleRefC
 	if err := r.ownershipReader().Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, existing); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	if !hasControllerOwnerRef(existing, rbd) || existing.RoleRef == desiredRoleRef {
+	if !ownedOrRestored(existing, rbd) || existing.RoleRef == desiredRoleRef {
 		return nil
 	}
 	if err := deleteClient.Delete(ctx, existing); err != nil && !apierrors.IsNotFound(err) {
@@ -1536,7 +1536,7 @@ func (r *RestrictedBindDefinitionReconciler) rbdClearClusterRoleBindingSubjectsI
 	if err := r.ownershipReader().Get(ctx, types.NamespacedName{Name: name}, existing); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	if !hasControllerOwnerRef(existing, rbd) {
+	if !ownedOrRestored(existing, rbd) {
 		return nil
 	}
 	if len(existing.Subjects) == 0 {
@@ -1565,7 +1565,7 @@ func (r *RestrictedBindDefinitionReconciler) rbdClearRoleBindingSubjectsIfEmpty(
 	if err := r.ownershipReader().Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, existing); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	if !hasControllerOwnerRef(existing, rbd) {
+	if !ownedOrRestored(existing, rbd) {
 		return nil
 	}
 	if len(existing.Subjects) == 0 {

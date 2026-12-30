@@ -505,7 +505,7 @@ func (r *RoleDefinitionReconciler) checkRoleOwnership(
 		return fmt.Errorf("check existing %s %s: %w", roleDefinition.Spec.TargetRole, key, err)
 	}
 
-	if hasControllerOwnerRef(existing, roleDefinition) || lostOwnerRef(existing, roleDefinition) {
+	if ownedOrRestored(existing, roleDefinition) {
 		return nil
 	}
 
@@ -584,7 +584,7 @@ func (r *RoleDefinitionReconciler) clearAggregationRuleIfSet(
 	if err := r.client.Get(ctx, client.ObjectKey{Name: roleDefinition.Spec.TargetName}, existing); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	if !hasControllerOwnerRef(existing, roleDefinition) {
+	if !ownedOrRestored(existing, roleDefinition) {
 		return nil
 	}
 	if existing.AggregationRule != nil {
@@ -614,7 +614,7 @@ func (r *RoleDefinitionReconciler) clearRulesOnAggregationTransition(
 	if err := r.client.Get(ctx, client.ObjectKey{Name: roleDefinition.Spec.TargetName}, existing); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	if !hasControllerOwnerRef(existing, roleDefinition) {
+	if !ownedOrRestored(existing, roleDefinition) {
 		return nil
 	}
 	// Only clear if the role currently has rules but no aggregation rule yet
@@ -641,7 +641,7 @@ func (r *RoleDefinitionReconciler) clearClusterRoleRulesIfEmpty(
 	if err := r.client.Get(ctx, client.ObjectKey{Name: roleDefinition.Spec.TargetName}, existing); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	if !hasControllerOwnerRef(existing, roleDefinition) {
+	if !ownedOrRestored(existing, roleDefinition) {
 		return nil
 	}
 	if len(existing.Rules) == 0 {
@@ -670,7 +670,7 @@ func (r *RoleDefinitionReconciler) clearRoleRulesIfEmpty(
 	if err := r.client.Get(ctx, key, existing); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	if !hasControllerOwnerRef(existing, roleDefinition) {
+	if !ownedOrRestored(existing, roleDefinition) {
 		return nil
 	}
 	if len(existing.Rules) == 0 {

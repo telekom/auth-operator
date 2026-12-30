@@ -335,11 +335,15 @@ it. Each attempt stops at the first such object, and the order of namespaces is
 not fixed, so bindings in other namespaces can come late. The event names the
 object.
 
-- **After a restore from a backup** no action is necessary. The restored object
-  has no owner reference, but still has the label
+- **After a restore from a backup** the operator takes over a role or binding
+  that the definition still generates. The restored object has no owner
+  reference, but still has the label
   `app.kubernetes.io/managed-by=auth-operator` and the `source-kind` and
-  `source-name` annotations of the definition. The operator applies the
-  definition and owns the object again.
+  `source-name` annotations of the definition. The operator sets rules, subjects
+  and owner reference again, and recreates a RoleBinding that has another
+  `roleRef`. Two things stay incomplete after a restore: the cleanup skips
+  objects without an owner, and restored ServiceAccounts without an owner count
+  as external, so the operator does not manage them.
 - **In all other cases** find out who created the object, then delete or rename
   it, or change `targetName`. The operator retries at least every 60 seconds.
 

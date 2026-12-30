@@ -1056,7 +1056,7 @@ func (r *BindDefinitionReconciler) checkBindingOwnership(
 		}
 		return fmt.Errorf("check existing %s %v: %w", targetKind, key, err)
 	}
-	if hasControllerOwnerRef(existing, bindDef) || lostOwnerRef(existing, bindDef) {
+	if ownedOrRestored(existing, bindDef) {
 		return nil
 	}
 
@@ -1085,7 +1085,7 @@ func (r *BindDefinitionReconciler) deleteOwnedRoleBindingOnRoleRefChange(
 	if err := r.ownershipReader().Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, existing); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
-	if !hasControllerOwnerRef(existing, bindDef) || existing.RoleRef == desiredRoleRef {
+	if !ownedOrRestored(existing, bindDef) || existing.RoleRef == desiredRoleRef {
 		return false, nil
 	}
 	if !existing.DeletionTimestamp.IsZero() {

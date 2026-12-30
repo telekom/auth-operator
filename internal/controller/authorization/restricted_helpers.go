@@ -207,7 +207,7 @@ func checkRestrictedRoleOwnership(
 		return fmt.Errorf("check existing %s %v: %w", targetRole, key, err)
 	}
 
-	if hasControllerOwnerRef(existing, owner) || lostOwnerRef(existing, owner) {
+	if ownedOrRestored(existing, owner) {
 		return nil
 	}
 
@@ -268,7 +268,7 @@ func checkRestrictedBindingOwnership(
 		return fmt.Errorf("check existing %s %v: %w", targetKind, key, err)
 	}
 
-	if hasControllerOwnerRef(existing, owner) || lostOwnerRef(existing, owner) {
+	if ownedOrRestored(existing, owner) {
 		return nil
 	}
 

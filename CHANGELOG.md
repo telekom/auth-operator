@@ -134,9 +134,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   RoleBindings again after a restore from a backup. Velero restores them without
   owner references. The operator then reported an ownership conflict that did
   not end, and each attempt stopped at the first such RoleBinding, so bindings
-  in other namespaces came late. The operator now applies the definition to an object that has no
-  owner and carries its own label and source annotations for this definition.
-  Other existing objects are still refused.
+  in other namespaces came late. The operator now takes over an object that has
+  no owner and carries its own label and source annotations for this definition.
+  It recreates a RoleBinding that has another `roleRef`. Other existing objects
+  are still refused, and restored ServiceAccounts without an owner count as
+  external.
 - Creating a BindDefinition or RoleDefinition right after its CRD no longer
   fails for up to 30 seconds with `cannot set blockOwnerDeletion in this case
   because cannot find RESTMapping` on API servers that run the

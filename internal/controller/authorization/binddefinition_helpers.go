@@ -72,8 +72,8 @@ func hasControllerOwnerRef(obj, owner metav1.Object) bool {
 
 // lostOwnerRef reports whether obj was generated for owner and only its ownerReferences are gone.
 // A restore from a backup does this: Velero keeps labels and annotations but not ownerReferences.
-// Applying the desired state then makes obj owned again. Annotations are user-writable, but that
-// gives nothing away: the apply replaces the subjects or rules with those of the definition.
+// The label and the annotations are user-writable, so this is a hint and not a proof. Do not use
+// it for ServiceAccounts: without an owner reference they count as external.
 func lostOwnerRef(obj, owner metav1.Object) bool {
 	_, kind := ownerReferenceIdentity(owner)
 	return len(obj.GetOwnerReferences()) == 0 &&
@@ -81,6 +81,15 @@ func lostOwnerRef(obj, owner metav1.Object) bool {
 		obj.GetLabels()[helpers.ManagedByLabelStandard] == helpers.ManagedByValue &&
 		obj.GetAnnotations()[helpers.SourceKindAnnotation] == kind &&
 		obj.GetAnnotations()[helpers.SourceNameAnnotation] == owner.GetName()
+}
+
+// ownedOrRestored reports whether the operator may write obj for owner: owner controls it, or it
+// lost its owner references. The ownership checks and the helpers that prepare the apply must use
+// the same predicate. The apply alone does not take an object over completely: it cannot change a
+// roleRef or remove an aggregationRule, and it does not clear rules or subjects that are empty in
+// the desired state.
+func ownedOrRestored(obj, owner metav1.Object) bool {
+	return hasControllerOwnerRef(obj, owner) || lostOwnerRef(obj, owner)
 }
 
 func removeOwnerRef(obj, owner metav1.Object) bool {
