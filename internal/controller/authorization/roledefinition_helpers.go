@@ -187,14 +187,15 @@ func (r *RoleDefinitionReconciler) handleDeletion(
 			roleDefinition.Spec.TargetRole, roleDefinition.Spec.TargetName, roleDefinition.GetName(), roleDefinition.GetUID())
 	default:
 		deleted, err := deleteWhile(ctx, r.client, r.ownershipReader(), role, mayDelete)
-		if apierrors.IsNotFound(err) {
+		switch {
+		case apierrors.IsNotFound(err):
 			logger.V(2).Info("Role disappeared before deletion - removing finalizer",
 				"roleDefinitionName", roleDefinition.Name, "roleName", roleDefinition.Spec.TargetName)
-		} else if err != nil {
+		case err != nil:
 			logger.Error(err, "Failed to delete role",
 				"roleDefinitionName", roleDefinition.Name, "roleName", roleDefinition.Spec.TargetName)
 			return r.markDeletionFailed(ctx, roleDefinition, err)
-		} else if deleted {
+		case deleted:
 			if err := r.applyDeletedCondition(ctx, roleDefinition); err != nil {
 				return ctrl.Result{}, err
 			}

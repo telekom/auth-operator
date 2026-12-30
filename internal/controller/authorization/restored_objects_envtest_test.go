@@ -369,7 +369,7 @@ var _ = Describe("Objects restored without owner references", func() {
 		obj.SetManagedFields([]metav1.ManagedFieldsEntry{{
 			Manager: manager, Operation: metav1.ManagedFieldsOperationApply,
 			APIVersion: rbacv1.SchemeGroupVersion.String(), FieldsType: "FieldsV1",
-			FieldsV1: &metav1.FieldsV1{Raw: []byte(`{"f:metadata":{"f:labels":{"f:app.kubernetes.io/managed-by":{}}}}`)},
+			FieldsV1: metav1.NewFieldsV1(`{"f:metadata":{"f:labels":{"f:app.kubernetes.io/managed-by":{}}}}`),
 		}})
 	}
 	// Each case changes one property that marks the object as generated for the definition.
