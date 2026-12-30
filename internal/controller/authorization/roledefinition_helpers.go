@@ -505,7 +505,7 @@ func (r *RoleDefinitionReconciler) checkRoleOwnership(
 		return fmt.Errorf("check existing %s %s: %w", roleDefinition.Spec.TargetRole, key, err)
 	}
 
-	if hasControllerOwnerRef(existing, roleDefinition) {
+	if hasControllerOwnerRef(existing, roleDefinition) || lostOwnerRef(existing, roleDefinition) {
 		return nil
 	}
 

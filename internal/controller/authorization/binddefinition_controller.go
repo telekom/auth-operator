@@ -1056,7 +1056,7 @@ func (r *BindDefinitionReconciler) checkBindingOwnership(
 		}
 		return fmt.Errorf("check existing %s %v: %w", targetKind, key, err)
 	}
-	if hasControllerOwnerRef(existing, bindDef) {
+	if hasControllerOwnerRef(existing, bindDef) || lostOwnerRef(existing, bindDef) {
 		return nil
 	}
 

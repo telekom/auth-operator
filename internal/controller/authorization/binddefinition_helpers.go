@@ -70,6 +70,19 @@ func hasControllerOwnerRef(obj, owner metav1.Object) bool {
 	return hasOwnerRefMatching(obj, owner, true)
 }
 
+// lostOwnerRef reports whether obj was generated for owner and only its ownerReferences are gone.
+// A restore from a backup does this: Velero keeps labels and annotations but not ownerReferences.
+// Applying the desired state then makes obj owned again. Annotations are user-writable, but that
+// gives nothing away: the apply replaces the subjects or rules with those of the definition.
+func lostOwnerRef(obj, owner metav1.Object) bool {
+	_, kind := ownerReferenceIdentity(owner)
+	return len(obj.GetOwnerReferences()) == 0 &&
+		kind != "" && owner.GetName() != "" &&
+		obj.GetLabels()[helpers.ManagedByLabelStandard] == helpers.ManagedByValue &&
+		obj.GetAnnotations()[helpers.SourceKindAnnotation] == kind &&
+		obj.GetAnnotations()[helpers.SourceNameAnnotation] == owner.GetName()
+}
+
 func removeOwnerRef(obj, owner metav1.Object) bool {
 	ownerUID := owner.GetUID()
 	ownerAPIVersion, ownerKind := ownerReferenceIdentity(owner)
