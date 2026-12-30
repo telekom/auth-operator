@@ -13,11 +13,14 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
@@ -55,6 +58,42 @@ var _ = Describe("Objects restored without owner references", func() {
 		result, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: name}})
 		Expect(err).NotTo(HaveOccurred())
 		return result
+	}
+	// beforeDelete runs change on the live object right before the first delete of each object.
+	beforeDelete := func(change func(client.Object)) client.WithWatch {
+		seen := map[string]bool{}
+		return interceptor.NewClient(k8sClient, interceptor.Funcs{
+			Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				key := fmt.Sprintf("%T/%s/%s", obj, obj.GetNamespace(), obj.GetName())
+				if !seen[key] {
+					seen[key] = true
+					live := obj.DeepCopyObject().(client.Object)
+					get(live)
+					change(live)
+				}
+				return c.Delete(ctx, obj, opts...)
+			},
+		})
+	}
+	removeAnnotations := func(obj client.Object) {
+		GinkgoHelper()
+		obj.SetAnnotations(nil)
+		Expect(k8sClient.Update(ctx, obj)).To(Succeed())
+	}
+	replaceByForeign := func(obj client.Object) {
+		GinkgoHelper()
+		Expect(k8sClient.Delete(ctx, obj)).To(Succeed())
+		obj.SetUID("")
+		obj.SetResourceVersion("")
+		obj.SetManagedFields(nil)
+		obj.SetLabels(nil)
+		obj.SetAnnotations(nil)
+		Expect(k8sClient.Create(ctx, obj, client.FieldOwner("kubectl-create"))).To(Succeed())
+	}
+	addLabel := func(obj client.Object) {
+		GinkgoHelper()
+		obj.GetLabels()["example.com/note"] = "changed"
+		Expect(k8sClient.Update(ctx, obj)).To(Succeed())
 	}
 	startedTracker := func() *discovery.ResourceTracker {
 		GinkgoHelper()
@@ -104,6 +143,61 @@ var _ = Describe("Objects restored without owner references", func() {
 		Expect(rb.Subjects).To(Equal(bd.Spec.Subjects))
 		Expect(hasControllerOwnerRef(rb, bd)).To(BeTrue())
 	})
+
+	DescribeTable("checks a RoleBinding with another roleRef again when it changes before the delete",
+		func(change func(client.Object), recreated bool) {
+			c := beforeDelete(change)
+			subjects := []rbacv1.Subject{{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "team"}}
+			bindings := []authorizationv1alpha1.NamespaceBinding{{Namespace: name, RoleRefs: []string{"my-role"}}}
+			create(&rbacv1.Role{ObjectMeta: metav1.ObjectMeta{Name: "my-role", Namespace: name}})
+			create(rbdPolicyWithDefaultAllowances(&authorizationv1alpha1.RBACPolicy{
+				ObjectMeta: metav1.ObjectMeta{Name: name},
+				Spec:       authorizationv1alpha1.RBACPolicySpec{AppliesTo: authorizationv1alpha1.PolicyScope{Namespaces: []string{"*"}}},
+			}))
+			create(&authorizationv1alpha1.BindDefinition{
+				ObjectMeta: metav1.ObjectMeta{Name: name},
+				Spec:       authorizationv1alpha1.BindDefinitionSpec{TargetName: name, Subjects: subjects, RoleBindings: bindings},
+			})
+			create(&authorizationv1alpha1.RestrictedBindDefinition{
+				ObjectMeta: metav1.ObjectMeta{Name: name},
+				Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+					PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: name},
+					TargetName: name + "-r", Subjects: subjects, RoleBindings: bindings,
+				},
+			})
+			for _, tc := range []struct {
+				kind, target string
+				r            reconcile.Reconciler
+			}{
+				{"BindDefinition", name, &BindDefinitionReconciler{client: c, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100)}},
+				{"RestrictedBindDefinition", name + "-r", &RestrictedBindDefinitionReconciler{client: c, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100)}},
+			} {
+				By(tc.kind)
+				rb := &rbacv1.RoleBinding{
+					ObjectMeta: restoredMeta(helpers.BuildBindingName(tc.target, "my-role"), name, tc.kind, name),
+					RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "my-role"},
+					Subjects:   oldSubjects,
+				}
+				create(rb)
+				request := ctrl.Request{NamespacedName: client.ObjectKey{Name: name}}
+				_, err := tc.r.Reconcile(ctx, request)
+				if recreated {
+					Expect(err).NotTo(HaveOccurred())
+					run(tc.r)
+					get(rb)
+					Expect(rb.RoleRef.Kind).To(Equal("Role"))
+					continue
+				}
+				Expect(err).To(MatchError(ContainSubstring("is not owned by")))
+				get(rb)
+				Expect(rb.RoleRef.Kind).To(Equal("ClusterRole"))
+				Expect(rb.Subjects).To(Equal(oldSubjects))
+			}
+		},
+		Entry("annotations removed", removeAnnotations, false),
+		Entry("replaced by a foreign object", replaceByForeign, false),
+		Entry("other change", addLabel, true),
+	)
 
 	It("takes over the bindings of a RestrictedBindDefinition in one pass", func() {
 		create(rbdPolicyWithDefaultAllowances(&authorizationv1alpha1.RBACPolicy{
@@ -170,7 +264,17 @@ var _ = Describe("Objects restored without owner references", func() {
 				Spec:       authorizationv1alpha1.RoleDefinitionSpec{TargetRole: targetRole, TargetName: name},
 			}
 			change(&rd.Spec)
-			r := &RoleDefinitionReconciler{client: k8sClient, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100)}
+			// The cache does not show the restored role yet.
+			lagging := interceptor.NewClient(k8sClient, interceptor.Funcs{
+				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					switch obj.(type) {
+					case *rbacv1.ClusterRole, *rbacv1.Role:
+						return apierrors.NewNotFound(schema.GroupResource{Group: rbacv1.GroupName, Resource: "roles"}, key.Name)
+					}
+					return c.Get(ctx, key, obj, opts...)
+				},
+			})
+			r := &RoleDefinitionReconciler{client: lagging, reader: k8sClient, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100)}
 			if rd.Spec.AggregateFrom == nil {
 				r.resourceTracker = startedTracker()
 			}

@@ -1471,11 +1471,12 @@ func (r *RestrictedBindDefinitionReconciler) rbdEnsureRoleBinding(
 	applyClient client.Client,
 ) error {
 	rbName := helpers.BuildBindingName(rbd.Spec.TargetName, roleRef)
-	if err := checkRestrictedBindingOwnership(ctx, r.ownershipReader(), r.recorder, rbd, "RoleBinding", rbName, namespace); err != nil {
-		return err
-	}
 	desiredRoleRef := rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: roleKind, Name: roleRef}
 	if err := r.rbdDeleteOwnedRoleBindingOnRoleRefChange(ctx, rbd, namespace, rbName, desiredRoleRef, applyClient); err != nil {
+		return err
+	}
+	// After the delete, which leaves an object alone that is not ours any more.
+	if err := checkRestrictedBindingOwnership(ctx, r.ownershipReader(), r.recorder, rbd, "RoleBinding", rbName, namespace); err != nil {
 		return err
 	}
 	if err := r.rbdClearRoleBindingSubjectsIfEmpty(ctx, applyClient, rbd, namespace, rbName, subjects); err != nil {
@@ -1512,13 +1513,15 @@ func (r *RestrictedBindDefinitionReconciler) rbdDeleteOwnedRoleBindingOnRoleRefC
 	if err := r.ownershipReader().Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, existing); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	if !ownedOrRestored(existing, rbd) || existing.RoleRef == desiredRoleRef {
-		return nil
-	}
-	if err := deleteClient.Delete(ctx, existing); err != nil && !apierrors.IsNotFound(err) {
+	deleted, err := deleteWhile(ctx, deleteClient, r.ownershipReader(), existing, func() bool {
+		return ownedOrRestored(existing, rbd) && existing.RoleRef != desiredRoleRef
+	})
+	if client.IgnoreNotFound(err) != nil {
 		return fmt.Errorf("delete RoleBinding %s/%s before roleRef change: %w", namespace, name, err)
 	}
-	metrics.RBACResourcesDeleted.WithLabelValues(metrics.ResourceRoleBinding).Inc()
+	if deleted {
+		metrics.RBACResourcesDeleted.WithLabelValues(metrics.ResourceRoleBinding).Inc()
+	}
 	return nil
 }
 

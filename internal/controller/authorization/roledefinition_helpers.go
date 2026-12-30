@@ -471,6 +471,13 @@ func isForbiddenRoleDefinitionAggregationLabel(key string) bool {
 	return strings.HasPrefix(key, rbacv1.GroupName+"/aggregate-to-")
 }
 
+func (r *RoleDefinitionReconciler) ownershipReader() client.Reader {
+	if r.reader != nil {
+		return r.reader
+	}
+	return r.client
+}
+
 // checkRoleOwnership verifies that the target role (if it already exists) is not controlled
 // by a different owner. This prevents silently taking over roles managed by other controllers,
 // which would fail at the API level (Kubernetes rejects multiple controller ownerReferences)
@@ -494,11 +501,7 @@ func (r *RoleDefinitionReconciler) checkRoleOwnership(
 		return nil
 	}
 
-	reader := r.reader
-	if reader == nil {
-		reader = r.client
-	}
-	if err := reader.Get(ctx, key, existing); err != nil {
+	if err := r.ownershipReader().Get(ctx, key, existing); err != nil {
 		if apierrors.IsNotFound(err) {
 			return nil // Target doesn't exist yet — will be created by SSA.
 		}
@@ -572,16 +575,15 @@ func (r *RoleDefinitionReconciler) cleanupInvalidAggregateFromTarget(
 // to rule-based because SSA cannot clear the field (its ApplyConfiguration uses omitempty,
 // so a nil value simply releases field ownership without deleting the stale data).
 //
-// The GET is served from the informer cache (the Authorizer.Client is the cached manager client),
-// so the overhead in steady state is a single in-memory lookup + nil-check with no API call.
-// The merge patch is only sent when the aggregation rule is actually present, i.e. during the
+// The GET reads live, like the ownership check: a cache that does not show the role yet would skip
+// the patch, and the apply does not clear the field. The merge patch is only sent when the aggregation rule is actually present, i.e. during the
 // one-time transition from aggregation-based back to rule-based.
 func (r *RoleDefinitionReconciler) clearAggregationRuleIfSet(
 	ctx context.Context,
 	roleDefinition *authorizationv1alpha1.RoleDefinition,
 ) error {
 	existing := &rbacv1.ClusterRole{}
-	if err := r.client.Get(ctx, client.ObjectKey{Name: roleDefinition.Spec.TargetName}, existing); err != nil {
+	if err := r.ownershipReader().Get(ctx, client.ObjectKey{Name: roleDefinition.Spec.TargetName}, existing); err != nil {
 		return client.IgnoreNotFound(err)
 	}
 	if !ownedOrRestored(existing, roleDefinition) {
@@ -602,8 +604,7 @@ func (r *RoleDefinitionReconciler) clearAggregationRuleIfSet(
 // .rules (the ApplyConfiguration uses omitempty, so WithRules() with zero args
 // is a no-op and an empty slice is omitted from the JSON payload).
 //
-// Like clearAggregationRuleIfSet, the GET is served from the informer cache, so
-// steady-state cost is a single in-memory lookup.  The merge patch is only sent
+// Like in clearAggregationRuleIfSet, the GET reads live.  The merge patch is only sent
 // when .rules is non-empty and .aggregationRule is nil (i.e. during the one-time
 // transition from rule-based to aggregation-based).
 func (r *RoleDefinitionReconciler) clearRulesOnAggregationTransition(
@@ -611,7 +612,7 @@ func (r *RoleDefinitionReconciler) clearRulesOnAggregationTransition(
 	roleDefinition *authorizationv1alpha1.RoleDefinition,
 ) error {
 	existing := &rbacv1.ClusterRole{}
-	if err := r.client.Get(ctx, client.ObjectKey{Name: roleDefinition.Spec.TargetName}, existing); err != nil {
+	if err := r.ownershipReader().Get(ctx, client.ObjectKey{Name: roleDefinition.Spec.TargetName}, existing); err != nil {
 		return client.IgnoreNotFound(err)
 	}
 	if !ownedOrRestored(existing, roleDefinition) {
@@ -638,7 +639,7 @@ func (r *RoleDefinitionReconciler) clearClusterRoleRulesIfEmpty(
 		return nil
 	}
 	existing := &rbacv1.ClusterRole{}
-	if err := r.client.Get(ctx, client.ObjectKey{Name: roleDefinition.Spec.TargetName}, existing); err != nil {
+	if err := r.ownershipReader().Get(ctx, client.ObjectKey{Name: roleDefinition.Spec.TargetName}, existing); err != nil {
 		return client.IgnoreNotFound(err)
 	}
 	if !ownedOrRestored(existing, roleDefinition) {
@@ -667,7 +668,7 @@ func (r *RoleDefinitionReconciler) clearRoleRulesIfEmpty(
 		Namespace: roleDefinition.Spec.TargetNamespace,
 		Name:      roleDefinition.Spec.TargetName,
 	}
-	if err := r.client.Get(ctx, key, existing); err != nil {
+	if err := r.ownershipReader().Get(ctx, key, existing); err != nil {
 		return client.IgnoreNotFound(err)
 	}
 	if !ownedOrRestored(existing, roleDefinition) {

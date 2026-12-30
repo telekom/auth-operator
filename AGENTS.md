@@ -53,6 +53,7 @@ test/e2e/                      Ginkgo E2E tests
 17. **API module**: `api/` is the separate Go module `github.com/telekom/auth-operator/api`. Never import root-module packages (`pkg/`, `internal/`, `cmd/`, `test/`) from `api/`, tests included; a nested module must not depend on its parent. `api/go.mod` declares minimum versions and is maintained by hand (Dependabot only updates the root module); run `go -C api mod tidy && go mod tidy` after dependency changes. Releases are tag-only: pushing `vX.Y.Z` makes CI create `api/vX.Y.Z`; the root `require …/api v0.0.0` plus `replace => ./api` never changes.
 18. **Ownership checks**: When an ownership check accepts more objects, put the condition into one shared predicate and check every other caller of the old one: helpers before the apply, prune and delete.
 19. **Empty lists and server-side apply**: Apply does not clear `rules` or `subjects` that are empty in the desired state when another field manager set them. Test this through `Reconcile` on a real API server (envtest); the fake client hides it.
+20. **Deletes on user-writable metadata**: A delete that relies on names, labels or annotations needs a UID and `resourceVersion` precondition (`deleteWhile`) and a test with a hand-made copy of a generated object.
 
 ## Reuse upstream libraries before writing helpers
 

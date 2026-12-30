@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -90,6 +91,33 @@ func lostOwnerRef(obj, owner metav1.Object) bool {
 // the desired state.
 func ownedOrRestored(obj, owner metav1.Object) bool {
 	return hasControllerOwnerRef(obj, owner) || lostOwnerRef(obj, owner)
+}
+
+// deleteWhile deletes obj while mayDelete accepts it and reports whether it did. obj must be read
+// before. The delete is valid only for the version that was checked. If obj changed or was replaced
+// in between, deleteWhile reads it live and asks mayDelete again.
+func deleteWhile(ctx context.Context, c sigs_client.Client, reader sigs_client.Reader, obj sigs_client.Object, mayDelete func() bool) (bool, error) {
+	key := sigs_client.ObjectKeyFromObject(obj)
+	deleted := false
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		if !mayDelete() {
+			return nil
+		}
+		uid, resourceVersion := obj.GetUID(), obj.GetResourceVersion()
+		err := c.Delete(ctx, obj, sigs_client.Preconditions{UID: &uid, ResourceVersion: &resourceVersion})
+		if apierrors.IsConflict(err) {
+			// Get does not remove map entries that obj already has.
+			reflect.ValueOf(obj).Elem().SetZero()
+			obj.SetName(key.Name)
+			obj.SetNamespace(key.Namespace)
+			if getErr := reader.Get(ctx, key, obj); getErr != nil {
+				return getErr
+			}
+		}
+		deleted = err == nil
+		return err
+	})
+	return deleted, err
 }
 
 func removeOwnerRef(obj, owner metav1.Object) bool {
