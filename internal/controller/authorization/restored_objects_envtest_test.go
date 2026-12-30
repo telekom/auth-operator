@@ -16,6 +16,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -26,6 +27,7 @@ import (
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
 	"github.com/telekom/auth-operator/pkg/discovery"
 	"github.com/telekom/auth-operator/pkg/helpers"
+	pkgssa "github.com/telekom/auth-operator/pkg/ssa"
 )
 
 // The objects here differ from the desired state in fields that server-side apply does not
@@ -46,7 +48,12 @@ var _ = Describe("Objects restored without owner references", func() {
 
 	create := func(obj client.Object) {
 		GinkgoHelper()
+		restored := obj.GetManagedFields()
 		Expect(k8sClient.Create(ctx, obj, client.FieldOwner("velero-server"))).To(Succeed())
+		if len(restored) > 0 { // The API server ignores them in a create. Velero patches them afterwards.
+			obj.SetManagedFields(append(obj.GetManagedFields(), restored...))
+			Expect(k8sClient.Update(ctx, obj, client.FieldOwner("velero-server"))).To(Succeed())
+		}
 		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, obj))).To(Succeed()) })
 	}
 	get := func(obj client.Object) {
@@ -61,17 +68,28 @@ var _ = Describe("Objects restored without owner references", func() {
 	}
 	// beforeDelete runs change on the live object right before the first delete of each object.
 	beforeDelete := func(change func(client.Object)) client.WithWatch {
-		seen := map[string]bool{}
+		seen := map[types.UID]bool{}
 		return interceptor.NewClient(k8sClient, interceptor.Funcs{
 			Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
-				key := fmt.Sprintf("%T/%s/%s", obj, obj.GetNamespace(), obj.GetName())
-				if !seen[key] {
-					seen[key] = true
+				if !seen[obj.GetUID()] {
+					seen[obj.GetUID()] = true
 					live := obj.DeepCopyObject().(client.Object)
 					get(live)
 					change(live)
 				}
 				return c.Delete(ctx, obj, opts...)
+			},
+		})
+	}
+	// withoutRoles is a client with a cache that does not show the restored role yet.
+	withoutRoles := func(c client.WithWatch) client.WithWatch {
+		return interceptor.NewClient(c, interceptor.Funcs{
+			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+				switch obj.(type) {
+				case *rbacv1.ClusterRole, *rbacv1.Role:
+					return apierrors.NewNotFound(schema.GroupResource{Group: rbacv1.GroupName, Resource: "roles"}, key.Name)
+				}
+				return c.Get(ctx, key, obj, opts...)
 			},
 		})
 	}
@@ -264,17 +282,7 @@ var _ = Describe("Objects restored without owner references", func() {
 				Spec:       authorizationv1alpha1.RoleDefinitionSpec{TargetRole: targetRole, TargetName: name},
 			}
 			change(&rd.Spec)
-			// The cache does not show the restored role yet.
-			lagging := interceptor.NewClient(k8sClient, interceptor.Funcs{
-				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-					switch obj.(type) {
-					case *rbacv1.ClusterRole, *rbacv1.Role:
-						return apierrors.NewNotFound(schema.GroupResource{Group: rbacv1.GroupName, Resource: "roles"}, key.Name)
-					}
-					return c.Get(ctx, key, obj, opts...)
-				},
-			})
-			r := &RoleDefinitionReconciler{client: lagging, reader: k8sClient, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100)}
+			r := &RoleDefinitionReconciler{client: withoutRoles(k8sClient), reader: k8sClient, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100)}
 			if rd.Spec.AggregateFrom == nil {
 				r.resourceTracker = startedTracker()
 			}
@@ -351,4 +359,238 @@ var _ = Describe("Objects restored without owner references", func() {
 		Entry("ClusterRole", authorizationv1alpha1.DefinitionClusterRole),
 		Entry("Role", authorizationv1alpha1.DefinitionNamespacedRole),
 	)
+
+	// appliedByOperator adds the managedFields entry that a restore keeps.
+	appliedByOperator := func(obj client.Object, kind string) {
+		manager := pkgssa.FieldOwner
+		if kind == "RestrictedBindDefinition" {
+			manager = pkgssa.FieldOwnerFor(name)
+		}
+		obj.SetManagedFields([]metav1.ManagedFieldsEntry{{
+			Manager: manager, Operation: metav1.ManagedFieldsOperationApply,
+			APIVersion: rbacv1.SchemeGroupVersion.String(), FieldsType: "FieldsV1",
+			FieldsV1: &metav1.FieldsV1{Raw: []byte(`{"f:metadata":{"f:labels":{"f:app.kubernetes.io/managed-by":{}}}}`)},
+		}})
+	}
+	// Each case changes one property that marks the object as generated for the definition.
+	noChange := func(client.Object) {}
+	otherOwner := func(obj client.Object) {
+		obj.SetOwnerReferences([]metav1.OwnerReference{{APIVersion: "v1", Kind: "ConfigMap", Name: "other", UID: "other"}})
+	}
+	otherSourceName := func(obj client.Object) {
+		obj.GetAnnotations()[helpers.SourceNameAnnotation] = "other"
+	}
+	otherSourceKind := func(obj client.Object) {
+		obj.GetAnnotations()[helpers.SourceKindAnnotation] = "Other"
+	}
+	noLabel := func(obj client.Object) { obj.SetLabels(nil) }
+	handMadeCopy := func(obj client.Object) { obj.SetManagedFields(nil) }
+	otherName := func(obj client.Object) { obj.SetName(name + "-hand-made") }
+
+	createdBindings := func(kind, ref string, change func(client.Object)) []client.Object {
+		GinkgoHelper()
+		roleRef := rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: ref}
+		bindings := []client.Object{
+			&rbacv1.ClusterRoleBinding{
+				ObjectMeta: restoredMeta(helpers.BuildBindingName(name, ref), "", kind, name), RoleRef: roleRef, Subjects: oldSubjects,
+			},
+			&rbacv1.RoleBinding{
+				ObjectMeta: restoredMeta(helpers.BuildBindingName(name, ref), name, kind, name), RoleRef: roleRef, Subjects: oldSubjects,
+			},
+		}
+		for _, obj := range bindings {
+			appliedByOperator(obj, kind)
+			change(obj)
+			create(obj)
+		}
+		return bindings
+	}
+	expectDeleted := func(deleted bool, objects ...client.Object) {
+		GinkgoHelper()
+		for _, obj := range objects {
+			err := k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), obj)
+			if deleted {
+				Expect(apierrors.IsNotFound(err)).To(BeTrue(), "%T %s still exists", obj, obj.GetName())
+			} else {
+				Expect(err).NotTo(HaveOccurred())
+			}
+		}
+	}
+
+	DescribeTable("prunes bindings that the definition does not contain any more",
+		func(change, race func(client.Object), deleted bool) {
+			c := beforeDelete(race)
+			create(rbdPolicyWithDefaultAllowances(&authorizationv1alpha1.RBACPolicy{
+				ObjectMeta: metav1.ObjectMeta{Name: name},
+				Spec:       authorizationv1alpha1.RBACPolicySpec{AppliesTo: authorizationv1alpha1.PolicyScope{Namespaces: []string{"*"}}},
+			}))
+			subjects := []rbacv1.Subject{{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "team"}}
+			create(&authorizationv1alpha1.BindDefinition{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: authorizationv1alpha1.BindDefinitionSpec{
+				TargetName: name, Subjects: subjects,
+				ClusterRoleBindings: authorizationv1alpha1.ClusterBinding{ClusterRoleRefs: []string{"view"}},
+			}})
+			create(&authorizationv1alpha1.RestrictedBindDefinition{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+				PolicyRef:  authorizationv1alpha1.RBACPolicyReference{Name: name},
+				TargetName: name + "-r", Subjects: subjects,
+				ClusterRoleBindings: &authorizationv1alpha1.ClusterBinding{ClusterRoleRefs: []string{"view"}},
+			}})
+			stale := createdBindings("BindDefinition", "removed", change)
+			run(&BindDefinitionReconciler{client: c, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100)})
+			expectDeleted(deleted, stale...)
+			for _, obj := range stale {
+				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, obj))).To(Succeed())
+			}
+
+			stale = createdBindings("RestrictedBindDefinition", "removed-r", func(obj client.Object) {
+				obj.SetName(helpers.BuildBindingName(name+"-r", "removed-r"))
+				change(obj)
+			})
+			run(&RestrictedBindDefinitionReconciler{client: c, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100)})
+			expectDeleted(deleted, stale...)
+		},
+		Entry("restored", noChange, noChange, true),
+		Entry("other owner", otherOwner, noChange, false),
+		Entry("other source name", otherSourceName, noChange, false),
+		Entry("other source kind", otherSourceKind, noChange, false),
+		Entry("no managed-by label", noLabel, noChange, false),
+		Entry("hand-made copy", handMadeCopy, noChange, false),
+		Entry("annotations removed before the delete", noChange, removeAnnotations, false),
+		Entry("replaced by a foreign object before the delete", noChange, replaceByForeign, false),
+		Entry("other change before the delete", noChange, addLabel, true),
+		Entry("name that is not generated", otherName, noChange, false),
+	)
+
+	DescribeTable("deletes the objects together with their definition",
+		func(change, race func(client.Object), deleted bool) {
+			c := beforeDelete(race)
+			meta := func(finalizer string) metav1.ObjectMeta {
+				return metav1.ObjectMeta{Name: name, Finalizers: []string{finalizer}}
+			}
+			policyRef := authorizationv1alpha1.RBACPolicyReference{Name: "absent"}
+			subjects := []rbacv1.Subject{{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "team"}}
+			refs := authorizationv1alpha1.ClusterBinding{ClusterRoleRefs: []string{"view"}}
+			namespaced := []authorizationv1alpha1.NamespaceBinding{{Namespace: name, ClusterRoleRefs: []string{"view"}}}
+			clusterRole := func(kind string) []client.Object {
+				role := &rbacv1.ClusterRole{ObjectMeta: restoredMeta(name, "", kind, name), Rules: oldRules}
+				appliedByOperator(role, kind)
+				change(role)
+				create(role)
+				return []client.Object{role}
+			}
+			for _, tc := range []struct {
+				definition client.Object
+				reconciler reconcile.Reconciler
+				objects    func() []client.Object
+			}{
+				{
+					&authorizationv1alpha1.BindDefinition{
+						ObjectMeta: meta(authorizationv1alpha1.BindDefinitionFinalizer),
+						Spec: authorizationv1alpha1.BindDefinitionSpec{
+							TargetName: name, Subjects: subjects, ClusterRoleBindings: refs, RoleBindings: namespaced,
+						},
+					},
+					&BindDefinitionReconciler{client: c, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100)},
+					func() []client.Object { return createdBindings("BindDefinition", "view", change) },
+				},
+				{
+					&authorizationv1alpha1.RestrictedBindDefinition{
+						ObjectMeta: meta(authorizationv1alpha1.RestrictedBindDefinitionFinalizer),
+						Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+							PolicyRef: policyRef, TargetName: name, Subjects: subjects, ClusterRoleBindings: &refs, RoleBindings: namespaced,
+						},
+					},
+					&RestrictedBindDefinitionReconciler{client: c, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100)},
+					func() []client.Object { return createdBindings("RestrictedBindDefinition", "view", change) },
+				},
+				{
+					&authorizationv1alpha1.RoleDefinition{
+						ObjectMeta: meta(authorizationv1alpha1.RoleDefinitionFinalizer),
+						Spec: authorizationv1alpha1.RoleDefinitionSpec{
+							TargetRole: authorizationv1alpha1.DefinitionClusterRole, TargetName: name,
+						},
+					},
+					&RoleDefinitionReconciler{client: withoutRoles(c), reader: c, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100)},
+					func() []client.Object { return clusterRole("RoleDefinition") },
+				},
+				{
+					&authorizationv1alpha1.RestrictedRoleDefinition{
+						ObjectMeta: meta(authorizationv1alpha1.RestrictedRoleDefinitionFinalizer),
+						Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+							PolicyRef: policyRef, TargetRole: authorizationv1alpha1.DefinitionClusterRole, TargetName: name,
+						},
+					},
+					&RestrictedRoleDefinitionReconciler{client: c, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100)},
+					func() []client.Object { return clusterRole("RestrictedRoleDefinition") },
+				},
+			} {
+				By(fmt.Sprintf("%T", tc.definition))
+				create(tc.definition)
+				objects := tc.objects()
+				Expect(k8sClient.Delete(ctx, tc.definition)).To(Succeed())
+				run(tc.reconciler)
+				expectDeleted(deleted, objects...)
+				for _, obj := range objects {
+					Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, obj))).To(Succeed())
+				}
+			}
+		},
+		Entry("restored", noChange, noChange, true),
+		Entry("other owner", otherOwner, noChange, false),
+		Entry("other source name", otherSourceName, noChange, false),
+		Entry("other source kind", otherSourceKind, noChange, false),
+		Entry("no managed-by label", noLabel, noChange, false),
+		Entry("hand-made copy", handMadeCopy, noChange, false),
+		Entry("annotations removed before the delete", noChange, removeAnnotations, false),
+		Entry("replaced by a foreign object before the delete", noChange, replaceByForeign, false),
+		Entry("other change before the delete", noChange, addLabel, true),
+	)
+
+	DescribeTable("deletes the ClusterRole of a RoleDefinition with an invalid aggregateFrom",
+		func(change, race func(client.Object), deleted bool) {
+			create(&authorizationv1alpha1.RoleDefinition{
+				ObjectMeta: metav1.ObjectMeta{Name: name},
+				Spec: authorizationv1alpha1.RoleDefinitionSpec{
+					TargetRole: authorizationv1alpha1.DefinitionClusterRole, TargetName: name,
+					AggregateFrom: &rbacv1.AggregationRule{ClusterRoleSelectors: []metav1.LabelSelector{
+						{MatchLabels: map[string]string{"example.com/not-allowed": "true"}},
+					}},
+				},
+			})
+			role := &rbacv1.ClusterRole{ObjectMeta: restoredMeta(name, "", "RoleDefinition", name), Rules: oldRules}
+			appliedByOperator(role, "RoleDefinition")
+			change(role)
+			create(role)
+			c := beforeDelete(race)
+			run(&RoleDefinitionReconciler{client: withoutRoles(c), reader: c, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100)})
+			expectDeleted(deleted, role)
+		},
+		Entry("restored", noChange, noChange, true),
+		Entry("other source name", otherSourceName, noChange, false),
+		Entry("hand-made copy", handMadeCopy, noChange, false),
+		Entry("annotations removed before the delete", noChange, removeAnnotations, false),
+	)
+
+	// A reconcile would hide a miss here, because the prune at its end finds the same bindings.
+	It("finds restored bindings of a BindDefinition by name", func() {
+		bd := &authorizationv1alpha1.BindDefinition{
+			ObjectMeta: metav1.ObjectMeta{Name: name, UID: "uid"},
+			Spec:       authorizationv1alpha1.BindDefinitionSpec{TargetName: name},
+		}
+		r := &BindDefinitionReconciler{client: k8sClient, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100)}
+		for _, tc := range []struct {
+			change func(client.Object)
+			want   deleteResult
+		}{{handMadeCopy, deleteResultNoOwnerRef}, {noChange, deleteResultDeleted}} {
+			bindings := createdBindings("BindDefinition", "view", tc.change)
+			result, err := r.deleteClusterRoleBinding(ctx, bd, "view")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result).To(Equal(tc.want))
+			result, err = r.deleteRoleBinding(ctx, bd, "view", name)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result).To(Equal(tc.want))
+			for _, obj := range bindings {
+				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, obj))).To(Succeed())
+			}
+		}
+	})
 })

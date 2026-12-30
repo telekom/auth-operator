@@ -151,6 +151,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   until the new one owns it. Its bindings are removed at once. The deletion of
   such a BindDefinition can therefore take up to 2 minutes, and longer if the
   operator restarts in that time.
+- The cleanup also covers objects from a restore. When a definition is
+  deleted or no longer contains a role or binding, the operator now also
+  deletes a restored object that has no owner, if it carries the label, the
+  source annotations and the generated name for this definition, and its
+  `managedFields` show that the operator applied it. It skipped such objects
+  before.
 - Creating a BindDefinition or RoleDefinition right after its CRD no longer
   fails for up to 30 seconds with `cannot set blockOwnerDeletion in this case
   because cannot find RESTMapping` on API servers that run the

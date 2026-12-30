@@ -130,6 +130,31 @@ func deleteWhile(ctx context.Context, c sigs_client.Client, reader sigs_client.R
 	return err == nil, err
 }
 
+// canDelete reports whether the operator may delete obj for owner: owner controls it, or obj came
+// back from a restore. To write a restored object, ownedOrRestored is enough. To delete it, the
+// operator must also have applied it before, so a hand-made copy of a generated object stays.
+func canDelete(obj, owner metav1.Object) bool {
+	fieldOwner := pkgssa.FieldOwner
+	if _, ok := owner.(*authorizationv1alpha1.RestrictedBindDefinition); ok {
+		fieldOwner = pkgssa.FieldOwnerFor(owner.GetName())
+	}
+	return hasControllerOwnerRef(obj, owner) || lostOwnerRef(obj, owner) && wasAppliedBy(obj, fieldOwner)
+}
+
+// canDeleteBinding is canDelete for bindings found by a list. The name of a binding that lost its
+// owner references must also be the one the operator generates for its roleRef.
+func canDeleteBinding(binding, owner metav1.Object, targetName, roleRef string) bool {
+	return canDelete(binding, owner) &&
+		(hasControllerOwnerRef(binding, owner) || binding.GetName() == helpers.BuildBindingName(targetName, roleRef))
+}
+
+// wasAppliedBy reports whether fieldOwner wrote obj with server-side apply.
+func wasAppliedBy(obj metav1.Object, fieldOwner string) bool {
+	return slices.ContainsFunc(obj.GetManagedFields(), func(entry metav1.ManagedFieldsEntry) bool {
+		return entry.Manager == fieldOwner && entry.Operation == metav1.ManagedFieldsOperationApply
+	})
+}
+
 func removeOwnerRef(obj, owner metav1.Object) bool {
 	ownerUID := owner.GetUID()
 	ownerAPIVersion, ownerKind := ownerReferenceIdentity(owner)
@@ -420,7 +445,8 @@ func (r *BindDefinitionReconciler) deleteClusterRoleBinding(
 		return deleteResultUnknown, fmt.Errorf("get ClusterRoleBinding %s: %w", crbName, err)
 	}
 
-	if !metav1.IsControlledBy(crb, bindDef) {
+	mayDelete := func() bool { return metav1.IsControlledBy(crb, bindDef) || canDelete(crb, bindDef) }
+	if !mayDelete() {
 		r.recorder.Eventf(bindDef, nil, corev1.EventTypeNormal, authorizationv1alpha1.EventReasonDeletion, authorizationv1alpha1.EventActionDelete,
 			"Not deleting target resource ClusterRoleBinding/%s because we do not have OwnerRef", crbName)
 		logger.V(1).Info("Cannot delete ClusterRoleBinding - no OwnerRef",
@@ -433,7 +459,8 @@ func (r *BindDefinitionReconciler) deleteClusterRoleBinding(
 	logger.V(1).Info("Cleanup ClusterRoleBinding",
 		"bindDefinitionName", bindDef.Name, "clusterRoleBindingName", crbName)
 
-	if err = r.client.Delete(ctx, crb); err != nil {
+	deleted, err := deleteWhile(ctx, r.client, r.ownershipReader(), crb, mayDelete)
+	if err != nil {
 		if apierrors.IsNotFound(err) {
 			logger.V(2).Info("ClusterRoleBinding already deleted",
 				"bindDefinitionName", bindDef.Name, "clusterRoleBindingName", crbName)
@@ -442,6 +469,9 @@ func (r *BindDefinitionReconciler) deleteClusterRoleBinding(
 		logger.Error(err, "Failed to delete ClusterRoleBinding",
 			"bindDefinitionName", bindDef.Name, "clusterRoleBindingName", crbName)
 		return deleteResultUnknown, fmt.Errorf("delete ClusterRoleBinding %s: %w", crbName, err)
+	}
+	if !deleted {
+		return deleteResultNoOwnerRef, nil
 	}
 
 	metrics.RBACResourcesDeleted.WithLabelValues(metrics.ResourceClusterRoleBinding).Inc()
@@ -473,7 +503,8 @@ func (r *BindDefinitionReconciler) deleteRoleBinding(
 		return deleteResultUnknown, fmt.Errorf("get RoleBinding %s/%s: %w", namespace, rbName, err)
 	}
 
-	if !metav1.IsControlledBy(rb, bindDef) {
+	mayDelete := func() bool { return metav1.IsControlledBy(rb, bindDef) || canDelete(rb, bindDef) }
+	if !mayDelete() {
 		r.recorder.Eventf(bindDef, nil, corev1.EventTypeNormal, authorizationv1alpha1.EventReasonDeletion, authorizationv1alpha1.EventActionDelete,
 			"Not deleting target resource RoleBinding/%s in namespace %s because we do not have OwnerRef",
 			rbName, namespace)
@@ -487,7 +518,8 @@ func (r *BindDefinitionReconciler) deleteRoleBinding(
 	logger.V(1).Info("Cleanup RoleBinding",
 		"bindDefinitionName", bindDef.Name, "roleBindingName", rbName, "namespace", namespace)
 
-	if err = r.client.Delete(ctx, rb); err != nil {
+	deleted, err := deleteWhile(ctx, r.client, r.ownershipReader(), rb, mayDelete)
+	if err != nil {
 		if apierrors.IsNotFound(err) {
 			logger.V(2).Info("RoleBinding already deleted during deletion attempt",
 				"bindDefinitionName", bindDef.Name, "roleBindingName", rbName, "namespace", namespace)
@@ -496,6 +528,9 @@ func (r *BindDefinitionReconciler) deleteRoleBinding(
 		logger.Error(err, "Failed to delete RoleBinding",
 			"bindDefinitionName", bindDef.Name, "roleBindingName", rbName, "namespace", namespace)
 		return deleteResultUnknown, fmt.Errorf("delete RoleBinding %s/%s: %w", namespace, rbName, err)
+	}
+	if !deleted {
+		return deleteResultNoOwnerRef, nil
 	}
 
 	metrics.RBACResourcesDeleted.WithLabelValues(metrics.ResourceRoleBinding).Inc()

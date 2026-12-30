@@ -341,8 +341,14 @@ object.
   `app.kubernetes.io/managed-by=auth-operator` and the `source-kind` and
   `source-name` annotations of the definition. The operator sets rules, subjects
   and owner reference again, and recreates a RoleBinding that has another
-  `roleRef`. Restored ServiceAccounts without an owner count as external, so
-  the operator does not manage them.
+  `roleRef`. When the definition is deleted or no longer contains the object,
+  the operator deletes it. For this the `managedFields` must also show that the
+  operator applied it, so a hand-made copy stays, and after a restore without
+  `managedFields` there is no cleanup. To keep an object, remove the annotations
+  from it before. After a change of `targetName`, restored bindings with the old
+  name are not found. If the definition itself does not exist any more, delete
+  its restored objects by hand. Restored ServiceAccounts without an owner count
+  as external, so the operator does not manage them.
 - **In all other cases** find out who created the object, then delete or rename
   it, or change `targetName`. The operator retries at least every 60 seconds.
 
