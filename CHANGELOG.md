@@ -139,6 +139,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It recreates a RoleBinding that has another `roleRef`. Other existing objects
   are still refused, and restored ServiceAccounts without an owner count as
   external.
+- The operator no longer deletes a ServiceAccount that is still needed when the
+  account changes right before the delete: its owner was removed, another
+  BindDefinition started to use it, or it was replaced by a new account. The
+  delete is now valid only for the version that was checked. If the account
+  changed, the operator reads it again and decides again.
 - Creating a BindDefinition or RoleDefinition right after its CRD no longer
   fails for up to 30 seconds with `cannot set blockOwnerDeletion in this case
   because cannot find RESTMapping` on API servers that run the

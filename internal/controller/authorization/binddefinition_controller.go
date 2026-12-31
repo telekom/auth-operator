@@ -346,7 +346,7 @@ func (r *BindDefinitionReconciler) isSAReferencedByOtherBindDefs(
 	sa *corev1.ServiceAccount,
 ) (bool, error) {
 	bindDefList := &authorizationv1alpha1.BindDefinitionList{}
-	err := r.client.List(ctx, bindDefList)
+	err := r.ownershipReader().List(ctx, bindDefList)
 	if err != nil {
 		return false, fmt.Errorf("list BindDefinitions: %w", err)
 	}

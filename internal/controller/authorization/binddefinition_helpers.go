@@ -286,12 +286,27 @@ func (r *BindDefinitionReconciler) deleteServiceAccount(
 		return deleteResultUnknown, fmt.Errorf("get ServiceAccount %s/%s: %w", saNamespace, saName, err)
 	}
 
-	// Check if referenced by other BindDefinitions
-	isReferenced, err := r.isSAReferencedByOtherBindDefs(ctx, bindDef.Name, sa.Name, sa.Namespace, sa)
-	if err != nil {
-		logger.Error(err, "Failed to check if ServiceAccount is referenced by other BindDefinitions",
+	// The delete makes the tokens of the account invalid, so each attempt checks everything again.
+	var isReferenced bool
+	var checkErr error
+	deleted, err := deleteWhile(ctx, r.client, r.ownershipReader(), sa, func() bool {
+		isReferenced, checkErr = r.isSAReferencedByOtherBindDefs(ctx, bindDef.Name, sa.Name, sa.Namespace, sa)
+		return checkErr == nil && !isReferenced && hasOwnerRef(sa, bindDef)
+	})
+	if checkErr != nil {
+		logger.Error(checkErr, "Failed to check if ServiceAccount is referenced by other BindDefinitions",
 			"bindDefinitionName", bindDef.Name, "serviceAccount", sa.Name, "namespace", sa.Namespace)
-		return deleteResultUnknown, fmt.Errorf("check ServiceAccount %s/%s references: %w", sa.Namespace, sa.Name, err)
+		return deleteResultUnknown, fmt.Errorf("check ServiceAccount %s/%s references: %w", sa.Namespace, sa.Name, checkErr)
+	}
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			logger.V(2).Info("ServiceAccount already deleted during deletion attempt",
+				"bindDefinitionName", bindDef.Name, "serviceAccount", sa.Name, "namespace", sa.Namespace)
+			return deleteResultNotFound, nil
+		}
+		logger.Error(err, "Failed to delete ServiceAccount",
+			"bindDefinitionName", bindDef.Name, "serviceAccount", sa.Name, "namespace", sa.Namespace)
+		return deleteResultUnknown, fmt.Errorf("delete ServiceAccount %s/%s: %w", sa.Namespace, sa.Name, err)
 	}
 
 	if isReferenced {
@@ -341,7 +356,7 @@ func (r *BindDefinitionReconciler) deleteServiceAccount(
 		return deleteResultNoOwnerRef, nil
 	}
 
-	if !hasOwnerRef(sa, bindDef) {
+	if !deleted {
 		r.recorder.Eventf(bindDef, nil, corev1.EventTypeNormal, authorizationv1alpha1.EventReasonDeletion, authorizationv1alpha1.EventActionDelete,
 			"Not deleting target resource ServiceAccount/%s in namespace %s because we do not have OwnerRef",
 			saName, saNamespace)
@@ -352,20 +367,6 @@ func (r *BindDefinitionReconciler) deleteServiceAccount(
 
 	r.recorder.Eventf(bindDef, nil, corev1.EventTypeNormal, authorizationv1alpha1.EventReasonDeletion, authorizationv1alpha1.EventActionDelete,
 		"Deleting target resource ServiceAccount/%s in namespace %s", saName, saNamespace)
-	logger.V(1).Info("Cleanup ServiceAccount",
-		"bindDefinitionName", bindDef.Name, "serviceAccount", saName, "namespace", saNamespace)
-
-	if err = r.client.Delete(ctx, sa); err != nil {
-		if apierrors.IsNotFound(err) {
-			logger.V(2).Info("ServiceAccount already deleted during deletion attempt",
-				"bindDefinitionName", bindDef.Name, "serviceAccount", sa.Name, "namespace", sa.Namespace)
-			return deleteResultNotFound, nil
-		}
-		logger.Error(err, "Failed to delete ServiceAccount",
-			"bindDefinitionName", bindDef.Name, "serviceAccount", sa.Name, "namespace", sa.Namespace)
-		return deleteResultUnknown, fmt.Errorf("delete ServiceAccount %s/%s: %w", sa.Namespace, sa.Name, err)
-	}
-
 	logger.V(1).Info("Successfully deleted ServiceAccount",
 		"bindDefinitionName", bindDef.Name, "serviceAccount", sa.Name, "namespace", sa.Namespace)
 	metrics.RBACResourcesDeleted.WithLabelValues(metrics.ResourceServiceAccount).Inc()
