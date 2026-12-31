@@ -83,6 +83,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The operator now deletes roles and bindings from a restore that their
+  definition does not contain any more**, also when the definition is deleted.
+  The object must have the managed-by label, the source annotations and the
+  generated name for this definition, and a `managedFields` entry of the
+  operator. An object that has an owner is not affected.
+
+  **Upgrade note:** the deletion starts right after the update. Whoever still
+  needs such access must add it to the definition **before** the update. List
+  the restored objects first and compare them with the definition in the last
+  two columns. Objects that the definition contains get their owner back. Until
+  the update, a definition with a new entry can report an ownership conflict.
+
+  ```bash
+  kubectl get clusterroles,roles,clusterrolebindings,rolebindings -A \
+    -l app.kubernetes.io/managed-by=auth-operator -o json | jq -r '
+    .items[] | select(.metadata.ownerReferences == null)
+    | [.kind, .metadata.namespace // "-", .metadata.name,
+       .metadata.annotations["authorization.t-caas.telekom.com/source-kind"] // "-",
+       .metadata.annotations["authorization.t-caas.telekom.com/source-name"] // "-"]
+    | @tsv'
+  ```
+
 - **BREAKING:** RoleDefinition, BindDefinition, RBACPolicy,
   RestrictedRoleDefinition and RestrictedBindDefinition are no longer
   `Stalled` after an error that the controller retries, such as a forbidden,
@@ -151,12 +173,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   until the new one owns it. Its bindings are removed at once. The deletion of
   such a BindDefinition can therefore take up to 2 minutes, and longer if the
   operator restarts in that time.
-- The cleanup also covers objects from a restore. When a definition is
-  deleted or no longer contains a role or binding, the operator now also
-  deletes a restored object that has no owner, if it carries the label, the
-  source annotations and the generated name for this definition, and its
-  `managedFields` show that the operator applied it. It skipped such objects
-  before.
 - Creating a BindDefinition or RoleDefinition right after its CRD no longer
   fails for up to 30 seconds with `cannot set blockOwnerDeletion in this case
   because cannot find RESTMapping` on API servers that run the
