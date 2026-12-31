@@ -95,7 +95,8 @@ func ownedOrRestored(obj, owner metav1.Object) bool {
 
 // deleteWhile deletes obj while mayDelete accepts it and reports whether it did. obj must be read
 // before. The delete is valid only for the version that was checked. If obj changed or was replaced
-// in between, deleteWhile reads it live and asks mayDelete again.
+// in between, deleteWhile reads it live and asks mayDelete again. If obj changes before each
+// attempt, the last delete is valid for every version of the object that was checked.
 func deleteWhile(ctx context.Context, c sigs_client.Client, reader sigs_client.Reader, obj sigs_client.Object, mayDelete func() bool) (bool, error) {
 	key := sigs_client.ObjectKeyFromObject(obj)
 	deleted := false
@@ -117,7 +118,16 @@ func deleteWhile(ctx context.Context, c sigs_client.Client, reader sigs_client.R
 		deleted = err == nil
 		return err
 	})
-	return deleted, err
+	if !apierrors.IsConflict(err) {
+		return deleted, err
+	}
+	// The last attempt already read obj again. A replaced object has another UID and stays.
+	if !mayDelete() {
+		return false, nil
+	}
+	uid := obj.GetUID()
+	err = c.Delete(ctx, obj, sigs_client.Preconditions{UID: &uid})
+	return err == nil, err
 }
 
 func removeOwnerRef(obj, owner metav1.Object) bool {
