@@ -1196,7 +1196,10 @@ func (r *RestrictedBindDefinitionReconciler) rbdPruneStaleServiceAccounts(
 			continue
 		}
 		logger.Info("pruning stale ServiceAccount", "namespace", sa.Namespace, "name", sa.Name, "rbd", rbd.Name)
-		if err := deleteClient.Delete(ctx, sa); err != nil && !apierrors.IsNotFound(err) {
+		_, err := deleteWhile(ctx, deleteClient, r.ownershipReader(), sa, func() bool {
+			return hasControllerOwnerRef(sa, rbd)
+		})
+		if client.IgnoreNotFound(err) != nil {
 			errs = append(errs, fmt.Errorf("delete stale ServiceAccount %s: %w", key, err))
 			continue
 		}
