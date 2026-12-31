@@ -142,7 +142,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The operator no longer deletes a ServiceAccount that is still needed when the
   account changes right before the delete: its owner was removed, another
   BindDefinition started to use it, or it was replaced by a new account. The
-  delete is now valid only for the version that was checked. If the account
+  delete is now valid only for the version that was checked. It also finishes
+  when the account changes before each attempt. If the account
   changed, the operator reads it again and decides again.
 - Creating a BindDefinition or RoleDefinition right after its CRD no longer
   fails for up to 30 seconds with `cannot set blockOwnerDeletion in this case

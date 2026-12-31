@@ -14,9 +14,11 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/tools/events"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -178,5 +180,96 @@ var _ = Describe("ServiceAccount that changes right before its delete", func() {
 		_, err := r.deleteServiceAccount(ctx, bd, sa.Name, sa.Namespace)
 		Expect(err).To(MatchError(ContainSubstring("list failed")))
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(sa), sa)).To(Succeed())
+	})
+})
+
+var _ = Describe("deleteWhile when the object changes before each attempt", func() {
+	const checked = "example.com/checked"
+	var (
+		ctx context.Context
+		sa  *corev1.ServiceAccount
+	)
+	BeforeEach(func() {
+		ctx = context.Background()
+		sa = &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{
+			Name: fmt.Sprintf("changes-%d", time.Now().UnixNano()), Namespace: "default", Labels: map[string]string{checked: "yes"},
+		}}
+		Expect(k8sClient.Create(ctx, sa)).To(Succeed())
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, sa))).To(Succeed()) })
+	})
+
+	// run deletes sa while it has the label. change gets the live object right before each attempt.
+	run := func(change func(attempt int, live *corev1.ServiceAccount)) (bool, error) {
+		attempt := 0
+		c := interceptor.NewClient(k8sClient, interceptor.Funcs{
+			Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				attempt++
+				live := &corev1.ServiceAccount{}
+				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(sa), live)).To(Succeed())
+				change(attempt, live)
+				return c.Delete(ctx, obj, opts...)
+			},
+		})
+		obj := sa.DeepCopy()
+		return deleteWhile(ctx, c, k8sClient, obj, func() bool { return obj.Labels[checked] == "yes" })
+	}
+	update := func(live *corev1.ServiceAccount, label string) {
+		live.Labels[checked] = label
+		live.Annotations = map[string]string{"example.com/note": fmt.Sprint(time.Now().UnixNano())}
+		Expect(k8sClient.Update(ctx, live)).To(Succeed())
+	}
+	replace := func(live *corev1.ServiceAccount) {
+		Expect(k8sClient.Delete(ctx, live)).To(Succeed())
+		Expect(k8sClient.Create(ctx, &corev1.ServiceAccount{
+			ObjectMeta: metav1.ObjectMeta{Name: sa.Name, Namespace: sa.Namespace},
+		})).To(Succeed())
+	}
+	get := func() error { return k8sClient.Get(ctx, client.ObjectKeyFromObject(sa), &corev1.ServiceAccount{}) }
+	lastRetry := retry.DefaultRetry.Steps
+
+	It("deletes the object in the end", func() {
+		deleted, err := run(func(_ int, live *corev1.ServiceAccount) { update(live, "yes") })
+		Expect(err).NotTo(HaveOccurred())
+		Expect(deleted).To(BeTrue())
+		Expect(apierrors.IsNotFound(get())).To(BeTrue())
+	})
+
+	It("keeps the object when the last check does not accept it", func() {
+		deleted, err := run(func(attempt int, live *corev1.ServiceAccount) {
+			if attempt == lastRetry {
+				update(live, "no")
+				return
+			}
+			update(live, "yes")
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(deleted).To(BeFalse())
+		Expect(get()).To(Succeed())
+	})
+
+	It("keeps a new object that was created before the last check", func() {
+		deleted, err := run(func(attempt int, live *corev1.ServiceAccount) {
+			if attempt == lastRetry {
+				replace(live)
+				return
+			}
+			update(live, "yes")
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(deleted).To(BeFalse())
+		Expect(get()).To(Succeed())
+	})
+
+	It("keeps a new object that was created after the last check", func() {
+		deleted, err := run(func(attempt int, live *corev1.ServiceAccount) {
+			if attempt > lastRetry {
+				replace(live)
+				return
+			}
+			update(live, "yes")
+		})
+		Expect(apierrors.IsConflict(err)).To(BeTrue(), "%v", err)
+		Expect(deleted).To(BeFalse())
+		Expect(get()).To(Succeed())
 	})
 })
