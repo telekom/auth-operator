@@ -81,13 +81,13 @@ var _ = Describe("Objects restored without owner references", func() {
 			},
 		})
 	}
-	// withoutRoles is a client with a cache that does not show the restored role yet.
-	withoutRoles := func(c client.WithWatch) client.WithWatch {
+	// staleCache is a client with a cache that does not show the restored roles and bindings yet.
+	staleCache := func(c client.WithWatch) client.WithWatch {
 		return interceptor.NewClient(c, interceptor.Funcs{
 			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 				switch obj.(type) {
-				case *rbacv1.ClusterRole, *rbacv1.Role:
-					return apierrors.NewNotFound(schema.GroupResource{Group: rbacv1.GroupName, Resource: "roles"}, key.Name)
+				case *rbacv1.ClusterRole, *rbacv1.Role, *rbacv1.ClusterRoleBinding, *rbacv1.RoleBinding:
+					return apierrors.NewNotFound(schema.GroupResource{Group: rbacv1.GroupName, Resource: "objects"}, key.Name)
 				}
 				return c.Get(ctx, key, obj, opts...)
 			},
@@ -282,7 +282,7 @@ var _ = Describe("Objects restored without owner references", func() {
 				Spec:       authorizationv1alpha1.RoleDefinitionSpec{TargetRole: targetRole, TargetName: name},
 			}
 			change(&rd.Spec)
-			r := &RoleDefinitionReconciler{client: withoutRoles(k8sClient), reader: k8sClient, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100)}
+			r := &RoleDefinitionReconciler{client: staleCache(k8sClient), reader: k8sClient, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100)}
 			if rd.Spec.AggregateFrom == nil {
 				r.resourceTracker = startedTracker()
 			}
@@ -385,6 +385,10 @@ var _ = Describe("Objects restored without owner references", func() {
 	}
 	noLabel := func(obj client.Object) { obj.SetLabels(nil) }
 	handMadeCopy := func(obj client.Object) { obj.SetManagedFields(nil) }
+	otherManager := func(obj client.Object) { obj.GetManagedFields()[0].Manager = "kubectl" }
+	notApplied := func(obj client.Object) {
+		obj.GetManagedFields()[0].Operation = metav1.ManagedFieldsOperationUpdate
+	}
 	otherName := func(obj client.Object) { obj.SetName(name + "-hand-made") }
 
 	createdBindings := func(kind, ref string, change func(client.Object)) []client.Object {
@@ -454,6 +458,8 @@ var _ = Describe("Objects restored without owner references", func() {
 		Entry("other source kind", otherSourceKind, noChange, false),
 		Entry("no managed-by label", noLabel, noChange, false),
 		Entry("hand-made copy", handMadeCopy, noChange, false),
+		Entry("copy applied by another manager", otherManager, noChange, false),
+		Entry("written by the operator without an apply", notApplied, noChange, false),
 		Entry("annotations removed before the delete", noChange, removeAnnotations, false),
 		Entry("replaced by a foreign object before the delete", noChange, replaceByForeign, false),
 		Entry("other change before the delete", noChange, addLabel, true),
@@ -509,7 +515,7 @@ var _ = Describe("Objects restored without owner references", func() {
 							TargetRole: authorizationv1alpha1.DefinitionClusterRole, TargetName: name,
 						},
 					},
-					&RoleDefinitionReconciler{client: withoutRoles(c), reader: c, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100)},
+					&RoleDefinitionReconciler{client: staleCache(c), reader: c, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100)},
 					func() []client.Object { return clusterRole("RoleDefinition") },
 				},
 				{
@@ -540,6 +546,8 @@ var _ = Describe("Objects restored without owner references", func() {
 		Entry("other source kind", otherSourceKind, noChange, false),
 		Entry("no managed-by label", noLabel, noChange, false),
 		Entry("hand-made copy", handMadeCopy, noChange, false),
+		Entry("copy applied by another manager", otherManager, noChange, false),
+		Entry("written by the operator without an apply", notApplied, noChange, false),
 		Entry("annotations removed before the delete", noChange, removeAnnotations, false),
 		Entry("replaced by a foreign object before the delete", noChange, replaceByForeign, false),
 		Entry("other change before the delete", noChange, addLabel, true),
@@ -561,12 +569,14 @@ var _ = Describe("Objects restored without owner references", func() {
 			change(role)
 			create(role)
 			c := beforeDelete(race)
-			run(&RoleDefinitionReconciler{client: withoutRoles(c), reader: c, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100)})
+			run(&RoleDefinitionReconciler{client: staleCache(c), reader: c, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100)})
 			expectDeleted(deleted, role)
 		},
 		Entry("restored", noChange, noChange, true),
 		Entry("other source name", otherSourceName, noChange, false),
 		Entry("hand-made copy", handMadeCopy, noChange, false),
+		Entry("copy applied by another manager", otherManager, noChange, false),
+		Entry("written by the operator without an apply", notApplied, noChange, false),
 		Entry("annotations removed before the delete", noChange, removeAnnotations, false),
 	)
 
@@ -576,7 +586,9 @@ var _ = Describe("Objects restored without owner references", func() {
 			ObjectMeta: metav1.ObjectMeta{Name: name, UID: "uid"},
 			Spec:       authorizationv1alpha1.BindDefinitionSpec{TargetName: name},
 		}
-		r := &BindDefinitionReconciler{client: k8sClient, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100)}
+		r := &BindDefinitionReconciler{
+			client: staleCache(k8sClient), reader: k8sClient, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100),
+		}
 		for _, tc := range []struct {
 			change func(client.Object)
 			want   deleteResult
@@ -592,5 +604,25 @@ var _ = Describe("Objects restored without owner references", func() {
 				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, obj))).To(Succeed())
 			}
 		}
+	})
+
+	It("refuses a foreign role that the cache does not show yet", func() {
+		create(&authorizationv1alpha1.RoleDefinition{
+			ObjectMeta: metav1.ObjectMeta{Name: name},
+			Spec: authorizationv1alpha1.RoleDefinitionSpec{
+				TargetRole: authorizationv1alpha1.DefinitionClusterRole, TargetName: name, RestrictedVerbs: []string{"*"},
+			},
+		})
+		role := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: name}, Rules: oldRules}
+		create(role)
+		recorder := events.NewFakeRecorder(100)
+		_, _ = (&RoleDefinitionReconciler{
+			client: staleCache(k8sClient), reader: k8sClient, scheme: scheme.Scheme,
+			recorder: recorder, resourceTracker: startedTracker(),
+		}).Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKey{Name: name}})
+		Eventually(recorder.Events).Should(Receive(ContainSubstring(authorizationv1alpha1.EventReasonOwnership)))
+		get(role)
+		Expect(role.OwnerReferences).To(BeEmpty())
+		Expect(role.Labels).To(BeEmpty())
 	})
 })

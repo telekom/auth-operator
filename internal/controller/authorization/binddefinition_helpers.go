@@ -433,7 +433,7 @@ func (r *BindDefinitionReconciler) deleteClusterRoleBinding(
 	crb := &rbacv1.ClusterRoleBinding{}
 	crbName := helpers.BuildBindingName(bindDef.Spec.TargetName, clusterRoleRef)
 
-	err := r.client.Get(ctx, types.NamespacedName{Name: crbName}, crb)
+	err := r.ownershipReader().Get(ctx, types.NamespacedName{Name: crbName}, crb)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
 			logger.V(2).Info("ClusterRoleBinding not found (already deleted)",
@@ -491,7 +491,7 @@ func (r *BindDefinitionReconciler) deleteRoleBinding(
 	rb := &rbacv1.RoleBinding{}
 	rbName := helpers.BuildBindingName(bindDef.Spec.TargetName, roleRef)
 
-	err := r.client.Get(ctx, types.NamespacedName{Name: rbName, Namespace: namespace}, rb)
+	err := r.ownershipReader().Get(ctx, types.NamespacedName{Name: rbName, Namespace: namespace}, rb)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
 			logger.V(2).Info("RoleBinding not found (already deleted)",
