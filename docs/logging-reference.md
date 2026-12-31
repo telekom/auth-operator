@@ -510,6 +510,7 @@ Runs in: `controller`.
 | V(1) | `Cleanup ClusterRoleBinding` | `bindDefinitionName`, `clusterRoleBindingName` |
 | V(1) | `Cleanup RoleBinding` | `bindDefinitionName`, `roleBindingName`, `namespace` |
 | V(1) | `Invalid external SA reference format, skipping cleanup` | `reference` |
+| V(1) | `Keeping ServiceAccount until another BindDefinition owns it` | `bindDefinitionName`, `serviceAccount`, `namespace` |
 | V(1) | `Removed referenced-by annotation from external ServiceAccount` | `serviceAccount`, `namespace`, `bindDefinition` |
 | V(1) | `Skipping update in terminating namespace` | `bindDefinitionName`, `namespace` |
 | V(1) | `Successfully deleted ClusterRoleBinding` | `bindDefinitionName`, `clusterRoleBindingName` |

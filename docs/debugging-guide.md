@@ -858,17 +858,29 @@ match a ServiceAccount subject.
 
 ### How do I move a ServiceAccount to another BindDefinition?
 
-Do it in this order:
+First add it to `spec.subjects` of the new BindDefinition, then remove it from
+the old one, or delete the old one. You do not have to wait in between. The old
+BindDefinition keeps the ServiceAccount until the new one owns it and lists it
+in `status.generatedServiceAccounts`. The bindings of the old BindDefinition do
+not wait.
 
-1. Add the ServiceAccount to `spec.subjects` of the new BindDefinition.
-2. Wait until the new BindDefinition is `Ready` for its current generation. It
-   is then also an owner of the ServiceAccount.
-3. Remove the ServiceAccount from the old BindDefinition, or delete the old one.
+While it waits, the old BindDefinition has the event `ServiceAccountRetained`
+and looks again every 5 seconds. A deleted BindDefinition keeps its finalizer
+for that time. The wait ends after 2 minutes, for example when the new
+BindDefinition cannot be reconciled because of `missing-role-policy=error`. The
+ServiceAccount is then deleted, and the new BindDefinition creates it again
+later. Existing tokens are then invalid. A restart of the operator starts the
+2 minutes again.
 
-Do not do both changes at the same time. Another BindDefinition protects the
-ServiceAccount only when it is already an owner. If the old BindDefinition is
-reconciled first, the operator deletes the ServiceAccount and the new one
-creates it again. Existing tokens of the ServiceAccount are then invalid.
+The order matters: if no other BindDefinition lists the ServiceAccount when the
+old one gives it up, the operator deletes it. One `kubectl apply` for both
+objects can change the old one first. To be sure, wait until the new
+BindDefinition is `Ready` for its current generation before you change the old
+one.
+
+The operator does not wait for a RestrictedBindDefinition, or for a
+BindDefinition that lists the ServiceAccount in
+`spec.externalServiceAccountRefs`. They never own it.
 
 ---
 

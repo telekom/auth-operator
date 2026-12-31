@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	librarypatch "github.com/telekom/t-caas-go-library/pkg/patch"
@@ -82,6 +83,12 @@ const (
 	// old binding to disappear before applying the replacement.
 	roleBindingRecreateRequeueInterval = 2 * time.Second
 
+	// handoverRequeueInterval and handoverTimeout limit how often and how long a BindDefinition that
+	// gives up a shared ServiceAccount looks whether another one owns it. The time covers two
+	// periodic reconciles of the other one.
+	handoverRequeueInterval = 5 * time.Second
+	handoverTimeout         = 2 * DefaultRequeueInterval
+
 	// maxActiveNamespaceNamesToLog bounds namespace-name logging to avoid
 	// oversized log lines that include large namespace sets.
 	maxActiveNamespaceNamesToLog = 20
@@ -108,6 +115,8 @@ var ErrMissingRoleRefs = errors.New("missing role references")
 
 var errRoleBindingRecreatePending = errors.New("role binding recreate pending")
 
+var errServiceAccountHandoverPending = errors.New("ServiceAccount handover pending")
+
 // +kubebuilder:rbac:groups=authorization.t-caas.telekom.com,resources=binddefinitions,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups=authorization.t-caas.telekom.com,resources=binddefinitions/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=authorization.t-caas.telekom.com,resources=binddefinitions/finalizers,verbs=update
@@ -128,6 +137,7 @@ type BindDefinitionReconciler struct {
 	RoleBindingTerminator *RoleBindingTerminator
 	recorder              events.EventRecorder
 	tracer                trace.Tracer
+	handovers             sync.Map // handoverKey -> start of the wait
 }
 
 // setTracer implements tracerSetter.
@@ -336,38 +346,96 @@ func bindDefinitionMatchesNamespace(bd *authorizationv1alpha1.BindDefinition, ns
 	return false
 }
 
-// isSAReferencedByOtherBindDefs checks whether another live BindDefinition
-// references and already owns the ServiceAccount. A spec reference alone is not
-// enough to retain the ServiceAccount during deletion because the peer
-// BindDefinition may not have reconciled/adopted it yet.
-func (r *BindDefinitionReconciler) isSAReferencedByOtherBindDefs(
+// serviceAccountUse says how far the other BindDefinitions are with a ServiceAccount. A higher value wins.
+type serviceAccountUse int
+
+const (
+	serviceAccountUnused   serviceAccountUse = iota // no other live BindDefinition lists the account.
+	serviceAccountWanted                            // one lists it, but has no owner reference on it yet.
+	serviceAccountAdopting                          // one has an owner reference, but not the account in its status yet.
+	serviceAccountOwned                             // one has both. Without the status it would treat the account as external.
+)
+
+// serviceAccountUseByOthers reports the use of sa by live BindDefinitions other than currentBindDefName.
+func (r *BindDefinitionReconciler) serviceAccountUseByOthers(
 	ctx context.Context,
-	currentBindDefName, saName, saNamespace string,
+	currentBindDefName string,
 	sa *corev1.ServiceAccount,
-) (bool, error) {
+) (serviceAccountUse, error) {
 	bindDefList := &authorizationv1alpha1.BindDefinitionList{}
-	err := r.ownershipReader().List(ctx, bindDefList)
-	if err != nil {
-		return false, fmt.Errorf("list BindDefinitions: %w", err)
+	if err := r.ownershipReader().List(ctx, bindDefList); err != nil {
+		return serviceAccountUnused, fmt.Errorf("list BindDefinitions: %w", err)
 	}
-	for _, bindDef := range bindDefList.Items {
-		if bindDef.Name == currentBindDefName {
-			// Skip the BindDefinition that's being deleted.
+	use := serviceAccountUnused
+	for i := range bindDefList.Items {
+		bindDef := &bindDefList.Items[i]
+		if bindDef.Name == currentBindDefName || !bindDef.DeletionTimestamp.IsZero() ||
+			!containsServiceAccount(bindDef.Spec.Subjects, sa) {
 			continue
 		}
-		if !bindDef.DeletionTimestamp.IsZero() {
-			continue
-		}
-		for _, subject := range bindDef.Spec.Subjects {
-			if subject.Kind == authorizationv1alpha1.BindSubjectServiceAccount &&
-				subject.Name == saName &&
-				subject.Namespace == saNamespace &&
-				hasOwnerRef(sa, &bindDef) {
-				return true, nil
-			}
+		switch {
+		case hasOwnerRef(sa, bindDef) && containsServiceAccount(bindDef.Status.GeneratedServiceAccounts, sa):
+			return serviceAccountOwned, nil
+		case hasOwnerRef(sa, bindDef):
+			use = serviceAccountAdopting
+		case !slices.Contains(bindDef.Spec.ExternalServiceAccountRefs, authorizationv1alpha1.SARef{Namespace: sa.Namespace, Name: sa.Name}):
+			use = max(use, serviceAccountWanted)
 		}
 	}
-	return false, nil
+	return use, nil
+}
+
+func containsServiceAccount(subjects []rbacv1.Subject, sa *corev1.ServiceAccount) bool {
+	return slices.ContainsFunc(subjects, func(subject rbacv1.Subject) bool {
+		return subject.Kind == authorizationv1alpha1.BindSubjectServiceAccount &&
+			subject.Name == sa.Name && subject.Namespace == sa.Namespace
+	})
+}
+
+// waitForHandover reports whether bindDef must keep sa for now, because another BindDefinition is
+// about to become its owner. The other one accepts the account as managed only while bindDef exists,
+// owns the account and lists it in its status. The start of the wait is in memory on purpose: after
+// a restart the other BindDefinition gets the full time again.
+func (r *BindDefinitionReconciler) waitForHandover(
+	bindDef *authorizationv1alpha1.BindDefinition,
+	sa *corev1.ServiceAccount,
+	use serviceAccountUse,
+) bool {
+	key := handoverKey(bindDef, sa.Namespace, sa.Name)
+	if use != serviceAccountWanted && use != serviceAccountAdopting ||
+		!hasOwnerRef(sa, bindDef) || !containsServiceAccount(bindDef.Status.GeneratedServiceAccounts, sa) {
+		r.handovers.Delete(key)
+		return false
+	}
+	start, waiting := r.handovers.LoadOrStore(key, time.Now())
+	if !waiting {
+		r.recorder.Eventf(bindDef, nil, corev1.EventTypeNormal,
+			authorizationv1alpha1.EventReasonServiceAccountRetained, authorizationv1alpha1.EventActionDelete,
+			"Keeping ServiceAccount %s/%s for up to %s until another BindDefinition that lists it owns it",
+			sa.Namespace, sa.Name, handoverTimeout)
+	}
+	if time.Since(start.(time.Time)) >= handoverTimeout {
+		r.handovers.Delete(key)
+		return false
+	}
+	return true
+}
+
+func handoverKey(bindDef *authorizationv1alpha1.BindDefinition, saNamespace, saName string) string {
+	return string(bindDef.UID) + "/" + saNamespace + "/" + saName
+}
+
+// requeueForHandover shortens the requeue while the status still lists a ServiceAccount that the spec does not.
+func requeueForHandover(bindDef *authorizationv1alpha1.BindDefinition, result ctrl.Result) ctrl.Result {
+	desired := bindDefinitionDesiredServiceAccounts(bindDef.Spec.Subjects)
+	pending := slices.ContainsFunc(bindDef.Status.GeneratedServiceAccounts, func(subject rbacv1.Subject) bool {
+		_, ok := desired[subject.Namespace+"/"+subject.Name]
+		return !ok
+	})
+	if pending && result.RequeueAfter > handoverRequeueInterval {
+		result.RequeueAfter = handoverRequeueInterval
+	}
+	return result
 }
 
 // Reconcile handles the reconciliation loop for BindDefinition resources.
@@ -444,12 +512,15 @@ func (r *BindDefinitionReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 			"bindDefinition", bindDefinition.Name,
 			"deletionTimestamp", bindDefinition.DeletionTimestamp.Time)
 		result, err := r.reconcileDelete(ctx, bindDefinition)
-		if err != nil {
+		switch {
+		case err != nil:
 			logger.Error(err, "Delete reconcile failed",
 				"bindDefinition", bindDefinition.Name)
 			metrics.ReconcileTotal.WithLabelValues(metrics.ControllerBindDefinition, metrics.ResultError).Inc()
 			metrics.ReconcileErrors.WithLabelValues(metrics.ControllerBindDefinition, metrics.ErrorTypeAPI).Inc()
-		} else {
+		case result.RequeueAfter > 0:
+			metrics.ReconcileTotal.WithLabelValues(metrics.ControllerBindDefinition, metrics.ResultDegraded).Inc()
+		default:
 			logger.V(1).Info("Delete reconcile completed successfully",
 				"bindDefinition", bindDefinition.Name)
 			metrics.ReconcileTotal.WithLabelValues(metrics.ControllerBindDefinition, metrics.ResultFinalized).Inc()
@@ -457,6 +528,8 @@ func (r *BindDefinitionReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		}
 		return result, err
 	}
+
+	defer func() { result = requeueForHandover(bindDefinition, result) }()
 
 	// Mark as Reconciling (kstatus) - this will be batched with final status update via SSA
 	logger.V(2).Info("Marking BindDefinition as Reconciling",
@@ -800,15 +873,16 @@ func (r *BindDefinitionReconciler) reconcileResources(
 	for _, externalSA := range externalSAs {
 		desiredSAs[externalSA] = struct{}{}
 	}
-	if err := r.pruneStaleServiceAccounts(
+	keptSAs, err := r.pruneStaleServiceAccounts(
 		ctx,
 		bindDefinition,
 		desiredSAs,
 		previousGeneratedSAs,
-	); err != nil {
+	)
+	if err != nil {
 		return 0, fmt.Errorf("prune stale ServiceAccounts: %w", err)
 	}
-	bindDefinition.Status.GeneratedServiceAccounts = generatedSAs
+	bindDefinition.Status.GeneratedServiceAccounts = slices.Concat(generatedSAs, keptSAs)
 	// Update status with external (pre-existing) ServiceAccounts
 	bindDefinition.Status.ExternalServiceAccounts = externalSAs
 	if len(bindDefinition.Status.SkippedServiceAccounts) > 0 {
@@ -1265,14 +1339,17 @@ func bindDefinitionDesiredServiceAccountsWithExternalRefs(
 	return desired
 }
 
+// pruneStaleServiceAccounts gives up the generated ServiceAccounts that are not desired any more. It
+// returns those that it still keeps for a handover. They must stay in the status.
 func (r *BindDefinitionReconciler) pruneStaleServiceAccounts(
 	ctx context.Context,
 	bindDef *authorizationv1alpha1.BindDefinition,
 	desiredSAs map[string]struct{},
 	trustedGeneratedSAs []rbacv1.Subject,
-) error {
+) ([]rbacv1.Subject, error) {
 	logger := log.FromContext(ctx)
 
+	var kept []rbacv1.Subject
 	var pruneErrors []error
 	seen := make(map[string]struct{}, len(trustedGeneratedSAs))
 	for _, subject := range trustedGeneratedSAs {
@@ -1288,12 +1365,14 @@ func (r *BindDefinitionReconciler) pruneStaleServiceAccounts(
 		}
 		seen[key] = struct{}{}
 		if _, ok := desiredSAs[key]; ok {
+			r.handovers.Delete(handoverKey(bindDef, subject.Namespace, subject.Name))
 			continue
 		}
 
 		sa := &corev1.ServiceAccount{}
 		err := r.client.Get(ctx, types.NamespacedName{Namespace: subject.Namespace, Name: subject.Name}, sa)
 		if apierrors.IsNotFound(err) {
+			r.handovers.Delete(handoverKey(bindDef, subject.Namespace, subject.Name))
 			continue
 		}
 		if err != nil {
@@ -1306,13 +1385,17 @@ func (r *BindDefinitionReconciler) pruneStaleServiceAccounts(
 			continue
 		}
 		logger.Info("pruning stale ServiceAccount", "namespace", sa.Namespace, "name", sa.Name, "bindDefinition", bindDef.Name)
-		if _, err := r.deleteServiceAccount(ctx, bindDef, sa.Name, sa.Namespace); err != nil {
+		result, err := r.deleteServiceAccount(ctx, bindDef, sa.Name, sa.Namespace)
+		if err != nil {
 			pruneErrors = append(pruneErrors, fmt.Errorf("delete stale ServiceAccount %s: %w", key, err))
 			continue
 		}
+		if result == deleteResultPending {
+			kept = append(kept, subject)
+		}
 	}
 
-	return errors.Join(pruneErrors...)
+	return kept, errors.Join(pruneErrors...)
 }
 
 // validateServiceAccountNamespace checks if the namespace exists and is not terminating.
@@ -1655,7 +1738,6 @@ func (r *BindDefinitionReconciler) clearGeneratedServiceAccountsStatus(
 	return client.IgnoreNotFound(err)
 }
 
-//nolint:unparam // result is intentionally always nil - requeue via error propagation
 func (r *BindDefinitionReconciler) reconcileDelete(
 	ctx context.Context,
 	bindDefinition *authorizationv1alpha1.BindDefinition,
@@ -1680,6 +1762,10 @@ func (r *BindDefinitionReconciler) reconcileDelete(
 	}
 
 	err := r.deleteSpecResources(ctx, bindDefinition)
+	handoverPending := errors.Is(err, errServiceAccountHandoverPending)
+	if handoverPending {
+		err = nil // waiting is no failure, and the prune below removes all bindings
+	}
 	// Remaining bindings still grant access: outdated ones, and all others if a step failed.
 	if pruneErr := r.pruneStaleBindingResources(ctx, bindDefinition, nil, nil, r.client); pruneErr != nil {
 		err = errors.Join(err, fmt.Errorf("delete remaining bindings of BindDefinition %s: %w", bindDefinition.Name, pruneErr))
@@ -1691,6 +1777,11 @@ func (r *BindDefinitionReconciler) reconcileDelete(
 			err = errors.Join(err, fmt.Errorf("apply failed deletion status for BindDefinition %s: %w", bindDefinition.Name, statusErr))
 		}
 		return ctrl.Result{}, err
+	}
+
+	if handoverPending {
+		// The bindings are gone. The finalizer keeps this owner until another one has the ServiceAccount.
+		return ctrl.Result{RequeueAfter: handoverRequeueInterval}, nil
 	}
 
 	// The cleanup is done, also if an earlier attempt failed. Another finalizer can still keep the object.
@@ -1764,13 +1855,15 @@ func deleteBindDefinitionMetricSeries(name string) {
 }
 
 // deleteSubjectServiceAccounts deletes ServiceAccounts specified in current
-// subjects or previously recorded as generated by this BindDefinition.
+// subjects or previously recorded as generated by this BindDefinition. It returns
+// errServiceAccountHandoverPending if one of them must wait for another owner.
 func (r *BindDefinitionReconciler) deleteSubjectServiceAccounts(
 	ctx context.Context,
 	bindDef *authorizationv1alpha1.BindDefinition,
 ) error {
 	logger := log.FromContext(ctx)
 	subjects := bindDefinitionServiceAccountsForDeletion(bindDef)
+	var pending error
 	logger.V(2).Info("processing subjects for deletion",
 		"bindDefinitionName", bindDef.Name, "subjectCount", len(subjects))
 
@@ -1780,12 +1873,16 @@ func (r *BindDefinitionReconciler) deleteSubjectServiceAccounts(
 			"kind", subject.Kind, "name", subject.Name, "namespace", subject.Namespace)
 
 		if subject.Kind == authorizationv1alpha1.BindSubjectServiceAccount {
-			if _, err := r.deleteServiceAccount(ctx, bindDef, subject.Name, subject.Namespace); err != nil {
+			result, err := r.deleteServiceAccount(ctx, bindDef, subject.Name, subject.Namespace)
+			if err != nil {
 				return fmt.Errorf("deleteSubjectServiceAccounts: %w", err)
+			}
+			if result == deleteResultPending {
+				pending = errServiceAccountHandoverPending
 			}
 		}
 	}
-	return nil
+	return pending
 }
 
 func (r *BindDefinitionReconciler) detachExplicitExternalServiceAccounts(

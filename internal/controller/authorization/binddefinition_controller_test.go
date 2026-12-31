@@ -2299,9 +2299,9 @@ func TestIsSAReferencedByOtherBindDefs(t *testing.T) {
 		r := &BindDefinitionReconciler{client: c, scheme: scheme, recorder: events.NewFakeRecorder(10)}
 		sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "my-sa", Namespace: "default"}}
 
-		ref, err := r.isSAReferencedByOtherBindDefs(ctx, "bd-1", "my-sa", "default", sa)
+		use, err := r.serviceAccountUseByOthers(ctx, "bd-1", sa)
 		g.Expect(err).NotTo(HaveOccurred())
-		g.Expect(ref).To(BeFalse())
+		g.Expect(use).To(Equal(serviceAccountUnused))
 	})
 
 	t.Run("should return true when another live owning BindDef references the SA", func(t *testing.T) {
@@ -2344,9 +2344,9 @@ func TestIsSAReferencedByOtherBindDefs(t *testing.T) {
 		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(bd1, bd2).Build()
 		r := &BindDefinitionReconciler{client: c, scheme: scheme, recorder: events.NewFakeRecorder(10)}
 
-		ref, err := r.isSAReferencedByOtherBindDefs(ctx, "bd-1", "shared-sa", "default", sa)
+		use, err := r.serviceAccountUseByOthers(ctx, "bd-1", sa)
 		g.Expect(err).NotTo(HaveOccurred())
-		g.Expect(ref).To(BeTrue())
+		g.Expect(use).To(Equal(serviceAccountAdopting))
 	})
 
 	t.Run("should return false when another BindDef references but does not own the SA", func(t *testing.T) {
@@ -2389,9 +2389,9 @@ func TestIsSAReferencedByOtherBindDefs(t *testing.T) {
 		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(bd1, bd2).Build()
 		r := &BindDefinitionReconciler{client: c, scheme: scheme, recorder: events.NewFakeRecorder(10)}
 
-		ref, err := r.isSAReferencedByOtherBindDefs(ctx, "bd-1", "shared-sa", "default", sa)
+		use, err := r.serviceAccountUseByOthers(ctx, "bd-1", sa)
 		g.Expect(err).NotTo(HaveOccurred())
-		g.Expect(ref).To(BeFalse())
+		g.Expect(use).To(Equal(serviceAccountWanted))
 	})
 
 	t.Run("should return false when another owning BindDef is deleting", func(t *testing.T) {
@@ -2441,9 +2441,9 @@ func TestIsSAReferencedByOtherBindDefs(t *testing.T) {
 		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(bd1, bd2).Build()
 		r := &BindDefinitionReconciler{client: c, scheme: scheme, recorder: events.NewFakeRecorder(10)}
 
-		ref, err := r.isSAReferencedByOtherBindDefs(ctx, "bd-1", "shared-sa", "default", sa)
+		use, err := r.serviceAccountUseByOthers(ctx, "bd-1", sa)
 		g.Expect(err).NotTo(HaveOccurred())
-		g.Expect(ref).To(BeFalse())
+		g.Expect(use).To(Equal(serviceAccountUnused))
 	})
 
 	t.Run("should not count the deleting BindDef itself", func(t *testing.T) {
@@ -2463,9 +2463,9 @@ func TestIsSAReferencedByOtherBindDefs(t *testing.T) {
 		r := &BindDefinitionReconciler{client: c, scheme: scheme, recorder: events.NewFakeRecorder(10)}
 		sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "my-sa", Namespace: "default"}}
 
-		ref, err := r.isSAReferencedByOtherBindDefs(ctx, "only-bd", "my-sa", "default", sa)
+		use, err := r.serviceAccountUseByOthers(ctx, "only-bd", sa)
 		g.Expect(err).NotTo(HaveOccurred())
-		g.Expect(ref).To(BeFalse(), "should not count the BindDef being deleted")
+		g.Expect(use).To(Equal(serviceAccountUnused), "should not count the BindDef being deleted")
 	})
 }
 
@@ -4154,13 +4154,15 @@ func TestBindDefinitionPruneStaleServiceAccounts(t *testing.T) {
 	desired := bindDefinitionDesiredServiceAccounts([]rbacv1.Subject{
 		{Kind: rbacv1.ServiceAccountKind, Name: "desired-sa", Namespace: "prune-sa-ns"},
 	})
-	g.Expect(r.pruneStaleServiceAccounts(ctx, bindDef, desired, bindDef.Status.GeneratedServiceAccounts)).To(Succeed())
+	kept, err := r.pruneStaleServiceAccounts(ctx, bindDef, desired, bindDef.Status.GeneratedServiceAccounts)
+	g.Expect(err).NotTo(HaveOccurred())
+	g.Expect(kept).To(BeEmpty())
 
 	var sa corev1.ServiceAccount
 	g.Expect(c.Get(ctx, types.NamespacedName{Namespace: "prune-sa-ns", Name: "desired-sa"}, &sa)).To(Succeed())
 	g.Expect(c.Get(ctx, types.NamespacedName{Namespace: "prune-sa-ns", Name: "external-sa"}, &sa)).To(Succeed())
 	g.Expect(c.Get(ctx, types.NamespacedName{Namespace: "prune-sa-ns", Name: "spoofed-sa"}, &sa)).To(Succeed())
-	err := c.Get(ctx, types.NamespacedName{Namespace: "prune-sa-ns", Name: "stale-sa"}, &sa)
+	err = c.Get(ctx, types.NamespacedName{Namespace: "prune-sa-ns", Name: "stale-sa"}, &sa)
 	g.Expect(apierrors.IsNotFound(err)).To(BeTrue())
 }
 
