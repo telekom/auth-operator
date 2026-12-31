@@ -51,7 +51,8 @@ const (
 	EventReasonServiceAccountSkipped = "ServiceAccountSkipped"
 
 	// EventReasonServiceAccountRetained indicates a ServiceAccount was not deleted
-	// because other BindDefinitions still reference it.
+	// because other BindDefinitions still reference it, or that it is kept for a limited
+	// time until another BindDefinition owns it.
 	EventReasonServiceAccountRetained = "ServiceAccountRetained"
 
 	// EventReasonServiceAccountOwnershipTransferred indicates auth-operator

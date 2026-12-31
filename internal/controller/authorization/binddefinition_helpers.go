@@ -232,6 +232,7 @@ const (
 	deleteResultDeleted                        // resource was successfully deleted.
 	deleteResultNotFound                       // resource was already gone.
 	deleteResultNoOwnerRef                     // resource exists but is not owned by this BindDefinition.
+	deleteResultPending                        // resource stays until another BindDefinition owns it; try again later.
 )
 
 var errServiceAccountSSAConflict = errors.New("serviceaccount server-side apply ownership conflict")
@@ -287,6 +288,7 @@ func (r *BindDefinitionReconciler) deleteServiceAccount(
 	err := r.client.Get(ctx, types.NamespacedName{Name: saName, Namespace: saNamespace}, sa)
 	if err != nil {
 		if apierrors.IsNotFound(err) {
+			r.handovers.Delete(handoverKey(bindDef, saNamespace, saName))
 			logger.V(2).Info("ServiceAccount not found (already deleted)",
 				"bindDefinitionName", bindDef.Name, "serviceAccount", saName, "namespace", saNamespace)
 			return deleteResultNotFound, nil
@@ -297,11 +299,16 @@ func (r *BindDefinitionReconciler) deleteServiceAccount(
 	}
 
 	// The delete makes the tokens of the account invalid, so each attempt checks everything again.
-	var isReferenced bool
+	var use serviceAccountUse
+	var wait bool
 	var checkErr error
 	deleted, err := deleteWhile(ctx, r.client, r.ownershipReader(), sa, func() bool {
-		isReferenced, checkErr = r.isSAReferencedByOtherBindDefs(ctx, bindDef.Name, sa.Name, sa.Namespace, sa)
-		return checkErr == nil && !isReferenced && hasOwnerRef(sa, bindDef)
+		use, checkErr = r.serviceAccountUseByOthers(ctx, bindDef.Name, sa)
+		if checkErr != nil {
+			return false
+		}
+		wait = r.waitForHandover(bindDef, sa, use)
+		return !wait && use < serviceAccountAdopting && hasOwnerRef(sa, bindDef)
 	})
 	if checkErr != nil {
 		logger.Error(checkErr, "Failed to check if ServiceAccount is referenced by other BindDefinitions",
@@ -319,7 +326,14 @@ func (r *BindDefinitionReconciler) deleteServiceAccount(
 		return deleteResultUnknown, fmt.Errorf("delete ServiceAccount %s/%s: %w", sa.Namespace, sa.Name, err)
 	}
 
-	if isReferenced {
+	if wait {
+		logger.V(1).Info("Keeping ServiceAccount until another BindDefinition owns it",
+			"bindDefinitionName", bindDef.Name, "serviceAccount", sa.Name, "namespace", sa.Namespace)
+		return deleteResultPending, nil
+	}
+	r.handovers.Delete(handoverKey(bindDef, saNamespace, saName))
+
+	if use >= serviceAccountAdopting {
 		logger.V(2).Info("ServiceAccount is referenced by other BindDefinitions - NOT deleting, updating source-names",
 			"bindDefinitionName", bindDef.Name, "serviceAccount", sa.Name, "namespace", sa.Namespace)
 
