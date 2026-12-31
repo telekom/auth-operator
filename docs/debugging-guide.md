@@ -866,11 +866,18 @@ not wait.
 
 While it waits, the old BindDefinition has the event `ServiceAccountRetained`
 and looks again every 5 seconds. A deleted BindDefinition keeps its finalizer
-for that time. The wait ends after 2 minutes, for example when the new
+for that time, and its `Deleted` condition names the wait. The wait ends after 2 minutes, for example when the new
 BindDefinition cannot be reconciled because of `missing-role-policy=error`. The
 ServiceAccount is then deleted, and the new BindDefinition creates it again
 later. Existing tokens are then invalid. A restart of the operator starts the
 2 minutes again.
+
+The wait does not work with foreground deletion, for example
+`kubectl delete --cascade=foreground`. The Kubernetes garbage collector then
+deletes the ServiceAccount, unless another owner is already set, and does not
+wait for the finalizer of the operator. Argo CD prunes in the foreground by
+default. Use the sync option `PrunePropagationPolicy=background`, or wait until
+the new BindDefinition is `Ready`.
 
 The order matters: if no other BindDefinition lists the ServiceAccount when the
 old one gives it up, the operator deletes it. One `kubectl apply` for both

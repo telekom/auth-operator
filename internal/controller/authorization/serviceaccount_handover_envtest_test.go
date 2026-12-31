@@ -26,6 +26,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	authorizationv1alpha1 "github.com/telekom/auth-operator/api/authorization/v1alpha1"
+	"github.com/telekom/auth-operator/pkg/conditions"
 	"github.com/telekom/auth-operator/pkg/helpers"
 )
 
@@ -249,5 +250,112 @@ var _ = Describe("Handover of a ServiceAccount between BindDefinitions", func() 
 		run(defs[0])
 		expectGone(&authorizationv1alpha1.BindDefinition{}, "", defs[0].Name)
 		expectGone(&corev1.ServiceAccount{}, name, "app")
+	})
+	// expired is a reconciler whose wait is over. onDelete runs before each delete of the account.
+	expired := func(onDelete func(attempt int) error) *BindDefinitionReconciler {
+		attempt := 0
+		r := newReconciler(interceptor.NewClient(k8sClient, interceptor.Funcs{
+			Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				if _, ok := obj.(*corev1.ServiceAccount); ok {
+					attempt++
+					if err := onDelete(attempt); err != nil {
+						return err
+					}
+				}
+				return c.Delete(ctx, obj, opts...)
+			},
+		}))
+		r.handovers.Store(handoverKey(defs[0], name, "app"), time.Now().Add(-handoverTimeout))
+		return r
+	}
+	stopListing := func(bd *authorizationv1alpha1.BindDefinition) {
+		GinkgoHelper()
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(bd), bd)).To(Succeed())
+		bd.Spec.Subjects = []rbacv1.Subject{{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "team"}}
+	}
+
+	It("does not wait again when the account changes at the timeout", func() {
+		remove(defs[0])
+		expectWaiting(defs[0])
+		_, err := reconcileWith(expired(func(attempt int) error {
+			if attempt > 1 {
+				return nil
+			}
+			sa, err := account()
+			Expect(err).NotTo(HaveOccurred())
+			sa.Labels["example.com/note"] = "changed"
+			return k8sClient.Update(ctx, sa)
+		}), defs[0])
+		Expect(err).NotTo(HaveOccurred())
+		expectGone(&corev1.ServiceAccount{}, name, "app")
+	})
+
+	It("does not wait again when the delete fails at the timeout", func() {
+		remove(defs[0])
+		expectWaiting(defs[0])
+		r := expired(func(attempt int) error {
+			if attempt == 1 {
+				return errors.New("no delete")
+			}
+			return nil
+		})
+		_, err := reconcileWith(r, defs[0])
+		Expect(err).To(HaveOccurred())
+		_, err = reconcileWith(r, defs[0])
+		Expect(err).NotTo(HaveOccurred())
+		expectGone(&corev1.ServiceAccount{}, name, "app")
+	})
+
+	It("releases the account at the timeout when one definition adopts it and a later one only lists it", func() {
+		run(defs[1])
+		Expect(k8sClient.Status().Patch(ctx, defs[1].DeepCopy(), client.RawPatch(types.MergePatchType,
+			[]byte(`{"status":{"generatedServiceAccounts":[]}}`)))).To(Succeed())
+		remove(defs[0])
+		expectWaiting(defs[0])
+		_, err := reconcileWith(expired(func(int) error { return nil }), defs[0])
+		Expect(err).NotTo(HaveOccurred())
+		expectOwners(defs[1])
+		expectGone(&authorizationv1alpha1.BindDefinition{}, "", defs[0].Name)
+	})
+
+	It("keeps the usual interval of a blocked definition that does not wait", func() {
+		stopListing(defs[0])
+		defs[0].Annotations = map[string]string{authorizationv1alpha1.MissingRolePolicyAnnotation: "error"}
+		defs[0].Spec.ClusterRoleBindings.ClusterRoleRefs = []string{"absent-" + name}
+		Expect(k8sClient.Update(ctx, defs[0])).To(Succeed())
+		Expect(run(defs[0]).RequeueAfter).To(Equal(RoleRefRequeueInterval))
+	})
+
+	It("forgets the wait when the old owner lost its reference", func() {
+		stopListing(defs[0])
+		Expect(k8sClient.Update(ctx, defs[0])).To(Succeed())
+		r := newReconciler(k8sClient)
+		_, err := reconcileWith(r, defs[0])
+		Expect(err).NotTo(HaveOccurred())
+		key := handoverKey(defs[0], name, "app")
+		_, waiting := r.handovers.Load(key)
+		Expect(waiting).To(BeTrue())
+		sa, err := account()
+		Expect(err).NotTo(HaveOccurred())
+		sa.OwnerReferences = nil
+		Expect(k8sClient.Update(ctx, sa)).To(Succeed())
+		_, err = reconcileWith(r, defs[0])
+		Expect(err).NotTo(HaveOccurred())
+		_, waiting = r.handovers.Load(key)
+		Expect(waiting).To(BeFalse())
+	})
+
+	It("shows the wait instead of an earlier failure in the status", func() {
+		remove(defs[0])
+		_, err := reconcileWith(newReconciler(interceptor.NewClient(k8sClient, interceptor.Funcs{
+			Delete: func(context.Context, client.WithWatch, client.Object, ...client.DeleteOption) error {
+				return errors.New("no delete")
+			},
+		})), defs[0])
+		Expect(err).To(HaveOccurred())
+		expectWaiting(defs[0])
+		condition := conditions.Get(defs[0], authorizationv1alpha1.DeleteCondition)
+		Expect(condition.Status).To(Equal(metav1.ConditionTrue))
+		Expect(condition.Message).To(ContainSubstring("waiting until another BindDefinition owns"))
 	})
 })

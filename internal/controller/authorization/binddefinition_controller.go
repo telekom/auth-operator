@@ -414,23 +414,19 @@ func (r *BindDefinitionReconciler) waitForHandover(
 			"Keeping ServiceAccount %s/%s for up to %s until another BindDefinition that lists it owns it",
 			sa.Namespace, sa.Name, handoverTimeout)
 	}
-	if time.Since(start.(time.Time)) >= handoverTimeout {
-		r.handovers.Delete(key)
-		return false
-	}
-	return true
+	// The entry stays until the account is deleted or released. A failed delete must not start a new wait.
+	return time.Since(start.(time.Time)) < handoverTimeout
 }
 
 func handoverKey(bindDef *authorizationv1alpha1.BindDefinition, saNamespace, saName string) string {
 	return string(bindDef.UID) + "/" + saNamespace + "/" + saName
 }
 
-// requeueForHandover shortens the requeue while the status still lists a ServiceAccount that the spec does not.
-func requeueForHandover(bindDef *authorizationv1alpha1.BindDefinition, result ctrl.Result) ctrl.Result {
-	desired := bindDefinitionDesiredServiceAccounts(bindDef.Spec.Subjects)
+// requeueForHandover shortens the requeue while bindDef waits for a handover.
+func (r *BindDefinitionReconciler) requeueForHandover(bindDef *authorizationv1alpha1.BindDefinition, result ctrl.Result) ctrl.Result {
 	pending := slices.ContainsFunc(bindDef.Status.GeneratedServiceAccounts, func(subject rbacv1.Subject) bool {
-		_, ok := desired[subject.Namespace+"/"+subject.Name]
-		return !ok
+		_, waiting := r.handovers.Load(handoverKey(bindDef, subject.Namespace, subject.Name))
+		return waiting
 	})
 	if pending && result.RequeueAfter > handoverRequeueInterval {
 		result.RequeueAfter = handoverRequeueInterval
@@ -529,7 +525,7 @@ func (r *BindDefinitionReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		return result, err
 	}
 
-	defer func() { result = requeueForHandover(bindDefinition, result) }()
+	defer func() { result = r.requeueForHandover(bindDefinition, result) }()
 
 	// Mark as Reconciling (kstatus) - this will be batched with final status update via SSA
 	logger.V(2).Info("Marking BindDefinition as Reconciling",
@@ -1380,6 +1376,7 @@ func (r *BindDefinitionReconciler) pruneStaleServiceAccounts(
 			continue
 		}
 		if !hasOwnerRef(sa, bindDef) {
+			r.handovers.Delete(handoverKey(bindDef, subject.Namespace, subject.Name))
 			logger.V(1).Info("skipping previously generated ServiceAccount without current ownerRef",
 				"namespace", sa.Namespace, "name", sa.Name, "bindDefinition", bindDef.Name)
 			continue
@@ -1781,6 +1778,11 @@ func (r *BindDefinitionReconciler) reconcileDelete(
 
 	if handoverPending {
 		// The bindings are gone. The finalizer keeps this owner until another one has the ServiceAccount.
+		conditions.MarkTrue(bindDefinition, authorizationv1alpha1.DeleteCondition, bindDefinition.Generation,
+			authorizationv1alpha1.DeleteReason, "waiting until another BindDefinition owns a shared ServiceAccount")
+		if err := r.applyStatus(ctx, bindDefinition); err != nil {
+			return ctrl.Result{}, fmt.Errorf("apply handover status for BindDefinition %s: %w", bindDefinition.Name, err)
+		}
 		return ctrl.Result{RequeueAfter: handoverRequeueInterval}, nil
 	}
 

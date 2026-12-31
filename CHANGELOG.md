@@ -148,7 +148,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A ServiceAccount keeps its UID and its tokens when it moves from one
   BindDefinition to another one that is not reconciled yet. The old
   BindDefinition, also a deleted one, now keeps the account for up to 2 minutes
-  until the new one owns it. Its bindings are removed at once.
+  until the new one owns it. Its bindings are removed at once. The deletion of
+  such a BindDefinition can therefore take up to 2 minutes, and longer if the
+  operator restarts in that time.
 - Creating a BindDefinition or RoleDefinition right after its CRD no longer
   fails for up to 30 seconds with `cannot set blockOwnerDeletion in this case
   because cannot find RESTMapping` on API servers that run the

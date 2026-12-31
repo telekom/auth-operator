@@ -331,6 +331,7 @@ func (r *BindDefinitionReconciler) deleteServiceAccount(
 			"bindDefinitionName", bindDef.Name, "serviceAccount", sa.Name, "namespace", sa.Namespace)
 		return deleteResultPending, nil
 	}
+	r.handovers.Delete(handoverKey(bindDef, saNamespace, saName))
 
 	if use >= serviceAccountAdopting {
 		logger.V(2).Info("ServiceAccount is referenced by other BindDefinitions - NOT deleting, updating source-names",
