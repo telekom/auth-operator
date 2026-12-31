@@ -19,7 +19,9 @@ import (
 	acssa "github.com/telekom/auth-operator/api/authorization/v1alpha1/applyconfiguration/ssa"
 )
 
-// FieldOwner is the field manager name for the auth-operator.
+// FieldOwner is the field manager name for the auth-operator. It is stored in the managedFields of
+// every object that the operator applies, and the delete of a restored object checks it. After a
+// rename the old name must stay accepted there.
 const FieldOwner = acssa.FieldOwner
 
 // maxFieldManagerLength is the Kubernetes API server limit for fieldManager.

@@ -1071,7 +1071,7 @@ func (r *RestrictedBindDefinitionReconciler) rbdListOwnedClusterRoleBindings(
 	}
 	owned := make([]rbacv1.ClusterRoleBinding, 0, len(crbList.Items))
 	for i := range crbList.Items {
-		if hasControllerOwnerRef(&crbList.Items[i], rbd) {
+		if canDeleteBinding(&crbList.Items[i], rbd, rbd.Spec.TargetName, crbList.Items[i].RoleRef.Name) {
 			owned = append(owned, crbList.Items[i])
 		}
 	}
@@ -1088,7 +1088,7 @@ func (r *RestrictedBindDefinitionReconciler) rbdListOwnedRoleBindings(
 	}
 	owned := make([]rbacv1.RoleBinding, 0, len(rbList.Items))
 	for i := range rbList.Items {
-		if hasControllerOwnerRef(&rbList.Items[i], rbd) {
+		if canDeleteBinding(&rbList.Items[i], rbd, rbd.Spec.TargetName, rbList.Items[i].RoleRef.Name) {
 			owned = append(owned, rbList.Items[i])
 		}
 	}
@@ -1136,11 +1136,16 @@ func (r *RestrictedBindDefinitionReconciler) rbdPruneStaleResources(
 			crb := &crbs[i]
 			if _, ok := desiredCRBs[crb.Name]; !ok {
 				logger.Info("pruning stale ClusterRoleBinding", "name", crb.Name, "rbd", rbd.Name)
-				if err := deleteClient.Delete(ctx, crb); err != nil && !apierrors.IsNotFound(err) {
+				deleted, err := deleteWhile(ctx, deleteClient, r.ownershipReader(), crb, func() bool {
+					return canDeleteBinding(crb, rbd, rbd.Spec.TargetName, crb.RoleRef.Name)
+				})
+				if client.IgnoreNotFound(err) != nil {
 					errs = append(errs, fmt.Errorf("delete stale ClusterRoleBinding %s: %w", crb.Name, err))
 					continue
 				}
-				metrics.RBACResourcesDeleted.WithLabelValues(metrics.ResourceClusterRoleBinding).Inc()
+				if deleted {
+					metrics.RBACResourcesDeleted.WithLabelValues(metrics.ResourceClusterRoleBinding).Inc()
+				}
 			}
 		}
 	}
@@ -1155,11 +1160,16 @@ func (r *RestrictedBindDefinitionReconciler) rbdPruneStaleResources(
 			key := rb.Namespace + "/" + rb.Name
 			if _, ok := desiredRBs[key]; !ok {
 				logger.Info("pruning stale RoleBinding", "namespace", rb.Namespace, "name", rb.Name, "rbd", rbd.Name)
-				if err := deleteClient.Delete(ctx, rb); err != nil && !apierrors.IsNotFound(err) {
+				deleted, err := deleteWhile(ctx, deleteClient, r.ownershipReader(), rb, func() bool {
+					return canDeleteBinding(rb, rbd, rbd.Spec.TargetName, rb.RoleRef.Name)
+				})
+				if client.IgnoreNotFound(err) != nil {
 					errs = append(errs, fmt.Errorf("delete stale RoleBinding %s/%s: %w", rb.Namespace, rb.Name, err))
 					continue
 				}
-				metrics.RBACResourcesDeleted.WithLabelValues(metrics.ResourceRoleBinding).Inc()
+				if deleted {
+					metrics.RBACResourcesDeleted.WithLabelValues(metrics.ResourceRoleBinding).Inc()
+				}
 			}
 		}
 	}
@@ -1389,9 +1399,7 @@ func rbdHasRecoverableGeneratedServiceAccountMarkers(
 		return false
 	}
 	expectedFieldOwner := pkgssa.FieldOwnerFor(rbd.Name, authorizationv1alpha1.RestrictedBindDefinitionKind)
-	return slices.ContainsFunc(existing.ManagedFields, func(entry metav1.ManagedFieldsEntry) bool {
-		return entry.Manager == expectedFieldOwner && entry.Operation == metav1.ManagedFieldsOperationApply
-	})
+	return wasAppliedBy(existing, expectedFieldOwner)
 }
 
 func (r *RestrictedBindDefinitionReconciler) rbdHasLiveGeneratedServiceAccountStatus(
@@ -1643,11 +1651,16 @@ func (r *RestrictedBindDefinitionReconciler) rbdDeprovision(
 	} else {
 		for i := range crbs {
 			crb := &crbs[i]
-			if err := deleteClient.Delete(ctx, crb); err != nil && !apierrors.IsNotFound(err) {
+			deleted, err := deleteWhile(ctx, deleteClient, r.ownershipReader(), crb, func() bool {
+				return canDeleteBinding(crb, rbd, rbd.Spec.TargetName, crb.RoleRef.Name)
+			})
+			if client.IgnoreNotFound(err) != nil {
 				errs = append(errs, fmt.Errorf("delete ClusterRoleBinding %s: %w", crb.Name, err))
 				continue
 			}
-			metrics.RBACResourcesDeleted.WithLabelValues(metrics.ResourceClusterRoleBinding).Inc()
+			if deleted {
+				metrics.RBACResourcesDeleted.WithLabelValues(metrics.ResourceClusterRoleBinding).Inc()
+			}
 		}
 	}
 
@@ -1658,11 +1671,16 @@ func (r *RestrictedBindDefinitionReconciler) rbdDeprovision(
 	} else {
 		for i := range rbs {
 			rb := &rbs[i]
-			if err := deleteClient.Delete(ctx, rb); err != nil && !apierrors.IsNotFound(err) {
+			deleted, err := deleteWhile(ctx, deleteClient, r.ownershipReader(), rb, func() bool {
+				return canDeleteBinding(rb, rbd, rbd.Spec.TargetName, rb.RoleRef.Name)
+			})
+			if client.IgnoreNotFound(err) != nil {
 				errs = append(errs, fmt.Errorf("delete RoleBinding %s/%s: %w", rb.Namespace, rb.Name, err))
 				continue
 			}
-			metrics.RBACResourcesDeleted.WithLabelValues(metrics.ResourceRoleBinding).Inc()
+			if deleted {
+				metrics.RBACResourcesDeleted.WithLabelValues(metrics.ResourceRoleBinding).Inc()
+			}
 		}
 	}
 

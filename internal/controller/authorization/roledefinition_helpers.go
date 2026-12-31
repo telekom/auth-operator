@@ -166,7 +166,8 @@ func (r *RoleDefinitionReconciler) handleDeletion(
 	logger.V(2).Info("Attempting to delete role",
 		"roleDefinitionName", roleDefinition.Name, "roleName", roleDefinition.Spec.TargetName)
 
-	err := r.client.Get(ctx, client.ObjectKeyFromObject(role), role)
+	mayDelete := func() bool { return canDelete(role, roleDefinition) }
+	err := r.ownershipReader().Get(ctx, client.ObjectKeyFromObject(role), role)
 	switch {
 	case apierrors.IsNotFound(err):
 		logger.V(2).Info("Role not found - removing finalizer",
@@ -175,7 +176,7 @@ func (r *RoleDefinitionReconciler) handleDeletion(
 		logger.Error(err, "Failed to get role before deletion",
 			"roleDefinitionName", roleDefinition.Name, "roleName", roleDefinition.Spec.TargetName)
 		return r.markDeletionFailed(ctx, roleDefinition, err)
-	case !hasControllerOwnerRef(role, roleDefinition):
+	case !mayDelete():
 		logger.Info("Skipping deletion of target role because it is not owned by this RoleDefinition",
 			"roleDefinitionName", roleDefinition.Name,
 			"roleName", roleDefinition.Spec.TargetName,
@@ -185,14 +186,16 @@ func (r *RoleDefinitionReconciler) handleDeletion(
 			"Skipping deletion of target %s %s because it is not owned by RoleDefinition %s (UID: %s)",
 			roleDefinition.Spec.TargetRole, roleDefinition.Spec.TargetName, roleDefinition.GetName(), roleDefinition.GetUID())
 	default:
-		if err := r.client.Delete(ctx, role); apierrors.IsNotFound(err) {
+		deleted, err := deleteWhile(ctx, r.client, r.ownershipReader(), role, mayDelete)
+		switch {
+		case apierrors.IsNotFound(err):
 			logger.V(2).Info("Role disappeared before deletion - removing finalizer",
 				"roleDefinitionName", roleDefinition.Name, "roleName", roleDefinition.Spec.TargetName)
-		} else if err != nil {
+		case err != nil:
 			logger.Error(err, "Failed to delete role",
 				"roleDefinitionName", roleDefinition.Name, "roleName", roleDefinition.Spec.TargetName)
 			return r.markDeletionFailed(ctx, roleDefinition, err)
-		} else {
+		case deleted:
 			if err := r.applyDeletedCondition(ctx, roleDefinition); err != nil {
 				return ctrl.Result{}, err
 			}
@@ -550,10 +553,10 @@ func (r *RoleDefinitionReconciler) cleanupInvalidAggregateFromTarget(
 	}
 
 	existing := &rbacv1.ClusterRole{}
-	if err := r.client.Get(ctx, client.ObjectKey{Name: roleDefinition.Spec.TargetName}, existing); err != nil {
+	if err := r.ownershipReader().Get(ctx, client.ObjectKey{Name: roleDefinition.Spec.TargetName}, existing); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	if !hasControllerOwnerRef(existing, roleDefinition) {
+	if !canDelete(existing, roleDefinition) {
 		log.FromContext(ctx).Info("Skipping cleanup of invalid aggregateFrom target because it is not owned by this RoleDefinition",
 			"roleDefinitionName", roleDefinition.Name,
 			"clusterRole", roleDefinition.Spec.TargetName)
@@ -564,7 +567,8 @@ func (r *RoleDefinitionReconciler) cleanupInvalidAggregateFromTarget(
 		return nil
 	}
 
-	if err := r.client.Delete(ctx, existing); err != nil && !apierrors.IsNotFound(err) {
+	_, err := deleteWhile(ctx, r.client, r.ownershipReader(), existing, func() bool { return canDelete(existing, roleDefinition) })
+	if client.IgnoreNotFound(err) != nil {
 		return fmt.Errorf("deleting invalid aggregateFrom target ClusterRole %s: %w", roleDefinition.Spec.TargetName, err)
 	}
 	return nil

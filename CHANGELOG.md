@@ -83,6 +83,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The operator now also deletes roles and bindings from a restore.** It deletes
+  a binding when its definition does not contain it any more, and a role or
+  binding when its definition is deleted or blocked. The object must have the
+  managed-by label, the source annotations and the generated name for this
+  definition, and a `managedFields` entry of the operator. An object that has an
+  owner is not affected.
+
+  **Upgrade note:** the deletion starts right after the update and also applies
+  after every later restore. Whoever still needs such access must add it to the
+  definition **before** the update. List the restored objects first and compare
+  them with the definition in the last two columns. Compare the subjects and
+  rules too: an object that the definition contains gets its owner back and the
+  subjects and rules of the definition. Also check that the roles and the
+  RBACPolicy that a definition needs exist. The operator removes the bindings
+  and roles of a definition that is blocked, now also restored ones. Until the
+  update, a definition with a new entry can report an ownership conflict.
+
+  ```bash
+  kubectl get clusterroles,roles,clusterrolebindings,rolebindings -A \
+    -l app.kubernetes.io/managed-by=auth-operator -o json | jq -r '
+    .items[] | select(.metadata.ownerReferences == null)
+    | [.kind, .metadata.namespace // "-", .metadata.name,
+       .metadata.annotations["authorization.t-caas.telekom.com/source-kind"] // "-",
+       .metadata.annotations["authorization.t-caas.telekom.com/source-name"] // "-"]
+    | @tsv'
+  ```
+
 - **BREAKING:** RoleDefinition, BindDefinition, RBACPolicy,
   RestrictedRoleDefinition and RestrictedBindDefinition are no longer
   `Stalled` after an error that the controller retries, such as a forbidden,
@@ -142,9 +169,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The operator no longer deletes a ServiceAccount that is still needed when the
   account changes right before the delete: its owner was removed, another
   BindDefinition started to use it, or it was replaced by a new account. The
-  delete is now valid only for the version that was checked. It also finishes
-  when the account changes before each attempt. If the account
-  changed, the operator reads it again and decides again.
+  delete is now valid only for the version that was checked. If the account
+  changed, the operator reads it again and decides again. It also finishes when
+  the account changes before each attempt.
 - A ServiceAccount keeps its UID and its tokens when it moves from one
   BindDefinition to another one that is not reconciled yet. The old
   BindDefinition, also a deleted one, now keeps the account for up to 2 minutes

@@ -843,7 +843,8 @@ func (r *RestrictedRoleDefinitionReconciler) rrdDeprovision(
 		}
 		return fmt.Errorf("get %s %s before deprovision: %w", rrd.Spec.TargetRole, rrd.Spec.TargetName, err)
 	}
-	if !hasControllerOwnerRef(role, rrd) {
+	mayDelete := func() bool { return canDelete(role, rrd) }
+	if !mayDelete() {
 		logger.Info("skipping deprovision of target role because it is not owned by this RestrictedRoleDefinition",
 			"targetRole", rrd.Spec.TargetRole,
 			"targetName", rrd.Spec.TargetName,
@@ -856,8 +857,12 @@ func (r *RestrictedRoleDefinitionReconciler) rrdDeprovision(
 		return nil
 	}
 
-	if err := deleteClient.Delete(ctx, role); err != nil && !apierrors.IsNotFound(err) {
+	deleted, err := deleteWhile(ctx, deleteClient, r.ownershipReader(), role, mayDelete)
+	if client.IgnoreNotFound(err) != nil {
 		return fmt.Errorf("delete %s %s: %w", rrd.Spec.TargetRole, rrd.Spec.TargetName, err)
+	}
+	if !deleted {
+		return nil
 	}
 	switch rrd.Spec.TargetRole {
 	case authorizationv1alpha1.DefinitionClusterRole:
