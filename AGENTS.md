@@ -132,6 +132,12 @@ instead of duplicating it here. Keep consumer-specific policy local; if no
 suitable upstream exists, state the missing capability or semantic mismatch
 before implementing custom code.
 
+## Deletes and shared objects
+
+- If a check before a delete fails, keep the object and return the error. A failed list call does not prove that nobody uses the object. Test this case.
+- Delete only the object that was checked: set its UID and `resourceVersion` as delete preconditions. After a conflict, read the object live and repeat all checks.
+- Do not release a shared object before the next owner has taken it over. Otherwise it is deleted, or it stays without an owner and counts as external.
+
 ## Testing
 
 ```bash
@@ -141,6 +147,9 @@ make test-e2e-helm-full      # Helm installation E2E
 ```
 
 E2E test labels: `helm`, `complex`, `ha`, `leader-election`, `integration`, `golden`, `dev`
+
+- Test a race with many objects and many runs, on the old code too. The race window grows with the number of definitions.
+- Stacked PRs: CI starts only for PRs against `main`. After the lower PR is squash-merged, run `git rebase --onto origin/main <old head of the lower branch>`, set the base to `main`, and wait for CI.
 
 ## CI Checks
 
