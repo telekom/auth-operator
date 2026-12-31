@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -68,6 +69,55 @@ func hasOwnerRef(obj, owner metav1.Object) bool {
 
 func hasControllerOwnerRef(obj, owner metav1.Object) bool {
 	return hasOwnerRefMatching(obj, owner, true)
+}
+
+// lostOwnerRef reports whether obj was generated for owner and only its ownerReferences are gone.
+// A restore from a backup does this: Velero keeps labels and annotations but not ownerReferences.
+// The label and the annotations are user-writable, so this is a hint and not a proof. Do not use
+// it for ServiceAccounts: without an owner reference they count as external.
+func lostOwnerRef(obj, owner metav1.Object) bool {
+	_, kind := ownerReferenceIdentity(owner)
+	return len(obj.GetOwnerReferences()) == 0 &&
+		kind != "" && owner.GetName() != "" &&
+		obj.GetLabels()[helpers.ManagedByLabelStandard] == helpers.ManagedByValue &&
+		obj.GetAnnotations()[helpers.SourceKindAnnotation] == kind &&
+		obj.GetAnnotations()[helpers.SourceNameAnnotation] == owner.GetName()
+}
+
+// ownedOrRestored reports whether the operator may write obj for owner: owner controls it, or it
+// lost its owner references. The ownership checks and the helpers that prepare the apply must use
+// the same predicate. The apply alone does not take an object over completely: it cannot change a
+// roleRef or remove an aggregationRule, and it does not clear rules or subjects that are empty in
+// the desired state.
+func ownedOrRestored(obj, owner metav1.Object) bool {
+	return hasControllerOwnerRef(obj, owner) || lostOwnerRef(obj, owner)
+}
+
+// deleteWhile deletes obj while mayDelete accepts it and reports whether it did. obj must be read
+// before. The delete is valid only for the version that was checked. If obj changed or was replaced
+// in between, deleteWhile reads it live and asks mayDelete again.
+func deleteWhile(ctx context.Context, c sigs_client.Client, reader sigs_client.Reader, obj sigs_client.Object, mayDelete func() bool) (bool, error) {
+	key := sigs_client.ObjectKeyFromObject(obj)
+	deleted := false
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		if !mayDelete() {
+			return nil
+		}
+		uid, resourceVersion := obj.GetUID(), obj.GetResourceVersion()
+		err := c.Delete(ctx, obj, sigs_client.Preconditions{UID: &uid, ResourceVersion: &resourceVersion})
+		if apierrors.IsConflict(err) {
+			// Get does not remove map entries that obj already has.
+			reflect.ValueOf(obj).Elem().SetZero()
+			obj.SetName(key.Name)
+			obj.SetNamespace(key.Namespace)
+			if getErr := reader.Get(ctx, key, obj); getErr != nil {
+				return getErr
+			}
+		}
+		deleted = err == nil
+		return err
+	})
+	return deleted, err
 }
 
 func removeOwnerRef(obj, owner metav1.Object) bool {

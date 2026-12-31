@@ -733,7 +733,7 @@ func (r *RestrictedRoleDefinitionReconciler) rrdNormalizeOwnedClusterRoleMetadat
 	if err := r.ownershipReader().Get(ctx, client.ObjectKey{Name: name}, existing); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	if !hasControllerOwnerRef(existing, rrd) {
+	if !ownedOrRestored(existing, rrd) {
 		return nil
 	}
 
@@ -770,7 +770,7 @@ func (r *RestrictedRoleDefinitionReconciler) rrdClearClusterRoleRulesIfEmpty(
 	if err := r.ownershipReader().Get(ctx, client.ObjectKey{Name: name}, existing); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	if !hasControllerOwnerRef(existing, rrd) {
+	if !ownedOrRestored(existing, rrd) {
 		return nil
 	}
 	if len(existing.Rules) == 0 {
@@ -799,7 +799,7 @@ func (r *RestrictedRoleDefinitionReconciler) rrdClearRoleRulesIfEmpty(
 	if err := r.ownershipReader().Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, existing); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	if !hasControllerOwnerRef(existing, rrd) {
+	if !ownedOrRestored(existing, rrd) {
 		return nil
 	}
 	if len(existing.Rules) == 0 {

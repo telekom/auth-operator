@@ -326,6 +326,26 @@ curl -s http://localhost:8080/metrics | grep auth_operator_role_refs_missing
 1. Create the missing role (e.g., via RoleDefinition)
 2. Or remove the reference from the BindDefinition
 
+### Target Is Owned by Someone Else
+
+The definition is `Stalled` with `target is owned by someone else`, and the
+operator emits the Warning event `Ownership`: a role or binding with the
+generated name exists, but another definition, another controller or nobody owns
+it. Each attempt stops at the first such object, and the order of namespaces is
+not fixed, so bindings in other namespaces can come late. The event names the
+object.
+
+- **After a restore from a backup** the operator takes over a role or binding
+  that the definition still generates. The restored object has no owner
+  reference, but still has the label
+  `app.kubernetes.io/managed-by=auth-operator` and the `source-kind` and
+  `source-name` annotations of the definition. The operator sets rules, subjects
+  and owner reference again, and recreates a RoleBinding that has another
+  `roleRef`. Restored ServiceAccounts without an owner count as external, so
+  the operator does not manage them.
+- **In all other cases** find out who created the object, then delete or rename
+  it, or change `targetName`. The operator retries at least every 60 seconds.
+
 ### ServiceAccount Ownership Transferred to an External Controller
 
 This can happen after a namespace is deleted and recreated. Auth-operator may

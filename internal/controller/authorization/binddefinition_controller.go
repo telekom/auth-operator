@@ -1056,7 +1056,7 @@ func (r *BindDefinitionReconciler) checkBindingOwnership(
 		}
 		return fmt.Errorf("check existing %s %v: %w", targetKind, key, err)
 	}
-	if hasControllerOwnerRef(existing, bindDef) {
+	if ownedOrRestored(existing, bindDef) {
 		return nil
 	}
 
@@ -1085,17 +1085,18 @@ func (r *BindDefinitionReconciler) deleteOwnedRoleBindingOnRoleRefChange(
 	if err := r.ownershipReader().Get(ctx, types.NamespacedName{Namespace: namespace, Name: name}, existing); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
-	if !hasControllerOwnerRef(existing, bindDef) || existing.RoleRef == desiredRoleRef {
-		return false, nil
+	mustRecreate := func() bool {
+		return ownedOrRestored(existing, bindDef) && existing.RoleRef != desiredRoleRef
 	}
-	if !existing.DeletionTimestamp.IsZero() {
+	if mustRecreate() && !existing.DeletionTimestamp.IsZero() {
 		return true, nil
 	}
-	if err := r.client.Delete(ctx, existing); err != nil {
-		if apierrors.IsNotFound(err) {
-			return false, nil
-		}
+	deleted, err := deleteWhile(ctx, r.client, r.ownershipReader(), existing, mustRecreate)
+	if client.IgnoreNotFound(err) != nil {
 		return false, fmt.Errorf("delete RoleBinding %s/%s before roleRef change: %w", namespace, name, err)
+	}
+	if !deleted {
+		return false, nil
 	}
 	metrics.RBACResourcesDeleted.WithLabelValues(metrics.ResourceRoleBinding).Inc()
 	return true, nil
