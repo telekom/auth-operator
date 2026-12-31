@@ -856,6 +856,20 @@ while waiting for the provisioning controller.
 Admission rejects references that omit a namespace, are duplicated, or do not
 match a ServiceAccount subject.
 
+### How do I move a ServiceAccount to another BindDefinition?
+
+Do it in this order:
+
+1. Add the ServiceAccount to `spec.subjects` of the new BindDefinition.
+2. Wait until the new BindDefinition is `Ready` for its current generation. It
+   is then also an owner of the ServiceAccount.
+3. Remove the ServiceAccount from the old BindDefinition, or delete the old one.
+
+Do not do both changes at the same time. Another BindDefinition protects the
+ServiceAccount only when it is already an owner. If the old BindDefinition is
+reconciled first, the operator deletes the ServiceAccount and the new one
+creates it again. Existing tokens of the ServiceAccount are then invalid.
+
 ---
 
 ## See Also

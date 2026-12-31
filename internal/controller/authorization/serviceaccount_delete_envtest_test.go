@@ -6,6 +6,7 @@ package authorization
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -157,5 +158,25 @@ var _ = Describe("ServiceAccount that changes right before its delete", func() {
 		Expect(after.UID).To(Equal(before.UID))
 		Expect(after.OwnerReferences).To(HaveLen(1))
 		Expect(after.OwnerReferences[0].Name).To(Equal(other.Name))
+	})
+
+	It("stays when the check for other BindDefinitions fails", func() {
+		bd := bindDefinition(name)
+		bd.UID = "uid"
+		sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{
+			Name: "app", Namespace: name, OwnerReferences: []metav1.OwnerReference{ownerRef("BindDefinition", bd)},
+		}}
+		Expect(k8sClient.Create(ctx, sa)).To(Succeed())
+		r := &BindDefinitionReconciler{
+			client: k8sClient, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100),
+			reader: interceptor.NewClient(k8sClient, interceptor.Funcs{
+				List: func(context.Context, client.WithWatch, client.ObjectList, ...client.ListOption) error {
+					return errors.New("list failed")
+				},
+			}),
+		}
+		_, err := r.deleteServiceAccount(ctx, bd, sa.Name, sa.Namespace)
+		Expect(err).To(MatchError(ContainSubstring("list failed")))
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(sa), sa)).To(Succeed())
 	})
 })
