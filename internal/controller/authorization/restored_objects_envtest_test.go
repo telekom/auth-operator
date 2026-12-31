@@ -606,6 +606,24 @@ var _ = Describe("Objects restored without owner references", func() {
 		}
 	})
 
+	It("sends no Deleting event for a binding that changes and stays", func() {
+		bd := &authorizationv1alpha1.BindDefinition{
+			ObjectMeta: metav1.ObjectMeta{Name: name, UID: "uid"},
+			Spec:       authorizationv1alpha1.BindDefinitionSpec{TargetName: name},
+		}
+		recorder := events.NewFakeRecorder(100)
+		r := &BindDefinitionReconciler{client: beforeDelete(removeAnnotations), scheme: scheme.Scheme, recorder: recorder}
+		bindings := createdBindings("BindDefinition", "view", noChange)
+		result, err := r.deleteClusterRoleBinding(ctx, bd, "view")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result).To(Equal(deleteResultNoOwnerRef))
+		result, err = r.deleteRoleBinding(ctx, bd, "view", name)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result).To(Equal(deleteResultNoOwnerRef))
+		expectDeleted(false, bindings...)
+		Expect(recorder.Events).To(BeEmpty())
+	})
+
 	It("refuses a foreign role that the cache does not show yet", func() {
 		create(&authorizationv1alpha1.RoleDefinition{
 			ObjectMeta: metav1.ObjectMeta{Name: name},

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -107,10 +106,6 @@ func deleteWhile(ctx context.Context, c sigs_client.Client, reader sigs_client.R
 		uid, resourceVersion := obj.GetUID(), obj.GetResourceVersion()
 		err := c.Delete(ctx, obj, sigs_client.Preconditions{UID: &uid, ResourceVersion: &resourceVersion})
 		if apierrors.IsConflict(err) {
-			// Get does not remove map entries that obj already has.
-			reflect.ValueOf(obj).Elem().SetZero()
-			obj.SetName(key.Name)
-			obj.SetNamespace(key.Namespace)
 			if getErr := reader.Get(ctx, key, obj); getErr != nil {
 				return getErr
 			}
@@ -454,8 +449,6 @@ func (r *BindDefinitionReconciler) deleteClusterRoleBinding(
 		return deleteResultNoOwnerRef, nil
 	}
 
-	r.recorder.Eventf(bindDef, nil, corev1.EventTypeNormal, authorizationv1alpha1.EventReasonDeletion, authorizationv1alpha1.EventActionDelete,
-		"Deleting target resource ClusterRoleBinding %s", crbName)
 	logger.V(1).Info("Cleanup ClusterRoleBinding",
 		"bindDefinitionName", bindDef.Name, "clusterRoleBindingName", crbName)
 
@@ -474,6 +467,8 @@ func (r *BindDefinitionReconciler) deleteClusterRoleBinding(
 		return deleteResultNoOwnerRef, nil
 	}
 
+	r.recorder.Eventf(bindDef, nil, corev1.EventTypeNormal, authorizationv1alpha1.EventReasonDeletion, authorizationv1alpha1.EventActionDelete,
+		"Deleting target resource ClusterRoleBinding %s", crbName)
 	metrics.RBACResourcesDeleted.WithLabelValues(metrics.ResourceClusterRoleBinding).Inc()
 	logger.V(1).Info("Successfully deleted ClusterRoleBinding",
 		"bindDefinitionName", bindDef.Name, "clusterRoleBindingName", crbName)
@@ -513,8 +508,6 @@ func (r *BindDefinitionReconciler) deleteRoleBinding(
 		return deleteResultNoOwnerRef, nil
 	}
 
-	r.recorder.Eventf(bindDef, nil, corev1.EventTypeWarning, authorizationv1alpha1.EventReasonDeletion, authorizationv1alpha1.EventActionDelete,
-		"Deleting target resource RoleBinding/%s in namespace %s", rbName, namespace)
 	logger.V(1).Info("Cleanup RoleBinding",
 		"bindDefinitionName", bindDef.Name, "roleBindingName", rbName, "namespace", namespace)
 
@@ -533,6 +526,8 @@ func (r *BindDefinitionReconciler) deleteRoleBinding(
 		return deleteResultNoOwnerRef, nil
 	}
 
+	r.recorder.Eventf(bindDef, nil, corev1.EventTypeWarning, authorizationv1alpha1.EventReasonDeletion, authorizationv1alpha1.EventActionDelete,
+		"Deleting target resource RoleBinding/%s in namespace %s", rbName, namespace)
 	metrics.RBACResourcesDeleted.WithLabelValues(metrics.ResourceRoleBinding).Inc()
 	logger.V(1).Info("Successfully deleted RoleBinding",
 		"bindDefinitionName", bindDef.Name, "roleBindingName", rbName, "namespace", namespace)
