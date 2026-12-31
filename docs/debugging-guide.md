@@ -341,8 +341,9 @@ object.
   `app.kubernetes.io/managed-by=auth-operator` and the `source-kind` and
   `source-name` annotations of the definition. The operator sets rules, subjects
   and owner reference again, and recreates a RoleBinding that has another
-  `roleRef`. When the definition is deleted or no longer contains the object,
-  the operator deletes it. This check also uses the generated name and the
+  `roleRef`. When the definition is deleted, is blocked (for example because its
+  RBACPolicy is missing) or no longer contains the object, the operator deletes
+  it. This check also uses the generated name and the
   `managedFields` entry of the operator. The operator also deletes the roles and
   bindings of a definition that is deleted with `--cascade=orphan`. If somebody
   still needs the access, add it to another definition first. Restored

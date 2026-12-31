@@ -580,6 +580,58 @@ var _ = Describe("Objects restored without owner references", func() {
 		Entry("annotations removed before the delete", noChange, removeAnnotations, false),
 	)
 
+	// The definition still contains the objects, but a role or the RBACPolicy that it needs is missing.
+	DescribeTable("deletes the objects of a blocked definition", func(change func(client.Object), deleted bool) {
+		meta := metav1.ObjectMeta{Name: name}
+		policyRef := authorizationv1alpha1.RBACPolicyReference{Name: "absent"}
+		subjects := []rbacv1.Subject{{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "team"}}
+		refs := authorizationv1alpha1.ClusterBinding{ClusterRoleRefs: []string{"absent"}}
+		namespaced := []authorizationv1alpha1.NamespaceBinding{{Namespace: name, ClusterRoleRefs: []string{"absent"}}}
+		check := func(definition client.Object, r reconcile.Reconciler, objects ...client.Object) {
+			GinkgoHelper()
+			By(fmt.Sprintf("%T", definition))
+			create(definition)
+			run(r)
+			expectDeleted(deleted, objects...)
+			for _, obj := range objects {
+				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, obj))).To(Succeed())
+			}
+		}
+
+		check(&authorizationv1alpha1.BindDefinition{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Annotations: map[string]string{
+				authorizationv1alpha1.MissingRolePolicyAnnotation: string(authorizationv1alpha1.MissingRolePolicyError),
+			}},
+			Spec: authorizationv1alpha1.BindDefinitionSpec{
+				TargetName: name, Subjects: subjects, ClusterRoleBindings: refs, RoleBindings: namespaced,
+			},
+		}, &BindDefinitionReconciler{client: k8sClient, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100)},
+			createdBindings("BindDefinition", "absent", change)...)
+
+		check(&authorizationv1alpha1.RestrictedBindDefinition{
+			ObjectMeta: meta,
+			Spec: authorizationv1alpha1.RestrictedBindDefinitionSpec{
+				PolicyRef: policyRef, TargetName: name, Subjects: subjects, ClusterRoleBindings: &refs, RoleBindings: namespaced,
+			},
+		}, &RestrictedBindDefinitionReconciler{client: k8sClient, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100)},
+			createdBindings("RestrictedBindDefinition", "absent", change)...)
+
+		role := &rbacv1.ClusterRole{ObjectMeta: restoredMeta(name, "", "RestrictedRoleDefinition", name), Rules: oldRules}
+		appliedByOperator(role, "RestrictedRoleDefinition")
+		change(role)
+		create(role)
+		check(&authorizationv1alpha1.RestrictedRoleDefinition{
+			ObjectMeta: meta,
+			Spec: authorizationv1alpha1.RestrictedRoleDefinitionSpec{
+				PolicyRef: policyRef, TargetRole: authorizationv1alpha1.DefinitionClusterRole, TargetName: name,
+			},
+		}, &RestrictedRoleDefinitionReconciler{client: k8sClient, scheme: scheme.Scheme, recorder: events.NewFakeRecorder(100)}, role)
+	},
+		Entry("restored", noChange, true),
+		Entry("other source name", otherSourceName, false),
+		Entry("hand-made copy", handMadeCopy, false),
+	)
+
 	// A reconcile would hide a miss here, because the prune at its end finds the same bindings.
 	It("finds restored bindings of a BindDefinition by name", func() {
 		bd := &authorizationv1alpha1.BindDefinition{

@@ -83,17 +83,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **The operator now deletes roles and bindings from a restore that their
-  definition does not contain any more**, also when the definition is deleted.
-  The object must have the managed-by label, the source annotations and the
-  generated name for this definition, and a `managedFields` entry of the
-  operator. An object that has an owner is not affected.
+- **The operator now also deletes roles and bindings from a restore.** It deletes
+  a binding when its definition does not contain it any more, and a role or
+  binding when its definition is deleted or blocked. The object must have the
+  managed-by label, the source annotations and the generated name for this
+  definition, and a `managedFields` entry of the operator. An object that has an
+  owner is not affected.
 
-  **Upgrade note:** the deletion starts right after the update. Whoever still
-  needs such access must add it to the definition **before** the update. List
-  the restored objects first and compare them with the definition in the last
-  two columns. Objects that the definition contains get their owner back. Until
-  the update, a definition with a new entry can report an ownership conflict.
+  **Upgrade note:** the deletion starts right after the update and also applies
+  after every later restore. Whoever still needs such access must add it to the
+  definition **before** the update. List the restored objects first and compare
+  them with the definition in the last two columns. Compare the subjects and
+  rules too: an object that the definition contains gets its owner back and the
+  subjects and rules of the definition. Also check that the roles and the
+  RBACPolicy that a definition needs exist. The operator removes the bindings
+  and roles of a definition that is blocked, now also restored ones. Until the
+  update, a definition with a new entry can report an ownership conflict.
 
   ```bash
   kubectl get clusterroles,roles,clusterrolebindings,rolebindings -A \
