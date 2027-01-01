@@ -1201,6 +1201,7 @@ func TestNamespaceStatusRemovesConditionMissingInCache(t *testing.T) {
 		name              string
 		live              *corev1.Namespace
 		notWritten        bool
+		optInAfterRead    bool
 		readErr, patchErr error
 		wantReads         int
 		wantWrites        int
@@ -1212,6 +1213,7 @@ func TestNamespaceStatusRemovesConditionMissingInCache(t *testing.T) {
 		{name: "namespace deleted", wantReads: 1, wantTracked: true},
 		{name: "never written, so nothing is read", live: nsStatusTestNamespaceObj(false), notWritten: true},
 		{name: "opted in again", live: withCondition(true), wantReads: 1, wantCondition: true, wantTracked: true},
+		{name: "opted in again after the read", live: withCondition(false), optInAfterRead: true, wantReads: 1, wantWrites: 1, wantCondition: true, wantTracked: true},
 		{name: "live read fails", live: withCondition(false), readErr: boom, wantReads: 1, wantCondition: true, wantTracked: true},
 		{name: "patch fails", live: withCondition(false), patchErr: boom, wantReads: 1, wantWrites: 1, wantCondition: true, wantTracked: true},
 	}
@@ -1232,7 +1234,12 @@ func TestNamespaceStatusRemovesConditionMissingInCache(t *testing.T) {
 					if tt.readErr != nil {
 						return tt.readErr
 					}
-					return c.Get(ctx, key, obj, opts...)
+					if err := c.Get(ctx, key, obj, opts...); err != nil || !tt.optInAfterRead {
+						return err
+					}
+					relabeled := obj.DeepCopyObject().(*corev1.Namespace)
+					relabeled.Labels = map[string]string{authorizationv1alpha1.LabelKeyOwner: authorizationv1alpha1.OwnerTenant}
+					return c.Update(ctx, relabeled)
 				},
 			})
 			if !tt.notWritten {
@@ -1240,9 +1247,12 @@ func TestNamespaceStatusRemovesConditionMissingInCache(t *testing.T) {
 			}
 
 			result, err := r.Reconcile(ctx, req)
-			if tt.readErr != nil || tt.patchErr != nil {
+			switch {
+			case tt.optInAfterRead:
+				g.Expect(err).To(HaveOccurred(), "the patch must be refused and tried again")
+			case tt.readErr != nil || tt.patchErr != nil:
 				g.Expect(err).To(MatchError(boom))
-			} else {
+			default:
 				g.Expect(err).NotTo(HaveOccurred())
 			}
 			g.Expect(result).To(Equal(reconcile.Result{}))

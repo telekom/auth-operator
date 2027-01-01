@@ -777,7 +777,9 @@ func (r *NamespaceStatusReconciler) removeCondition(ctx context.Context, ns *cor
 		r.written.Delete(ns.Name)
 		return nil
 	}
+	// Without the resourceVersion test, a namespace that is opted in again right now would lose its condition.
 	patch, err := json.Marshal([]map[string]any{
+		{"op": "test", "path": "/metadata/resourceVersion", "value": ns.ResourceVersion},
 		{"op": "test", "path": fmt.Sprintf("/status/conditions/%d/type", idx), "value": authorizationv1alpha1.RoleBindingsReadyCondition},
 		{"op": "remove", "path": fmt.Sprintf("/status/conditions/%d", idx)},
 	})
