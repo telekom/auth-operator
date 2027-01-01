@@ -1183,32 +1183,120 @@ func TestNamespaceStatusReconcileWritesOverStaleCachedCondition(t *testing.T) {
 		To(BeTrue(), "a forced write with the same status but another reason also happens now")
 }
 
-func TestNamespaceStatusForgetsWrittenConditions(t *testing.T) {
+// The cache does not show the condition this process wrote, so the removal has to ask the API server.
+func TestNamespaceStatusRemovesConditionMissingInCache(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	req := reconcile.Request{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}}
+	boom := errors.New("API server unavailable")
+	withCondition := func(ownerLabel bool) *corev1.Namespace {
+		ns := nsStatusTestNamespaceObj(ownerLabel)
+		ns.Status.Conditions = []corev1.NamespaceCondition{
+			{Type: "ExternalCondition", Status: corev1.ConditionTrue},
+			{Type: corev1.NamespaceConditionType(authorizationv1alpha1.RoleBindingsReadyCondition), Status: corev1.ConditionFalse},
+		}
+		return ns
+	}
+	tests := []struct {
+		name              string
+		live              *corev1.Namespace
+		notWritten        bool
+		optInAfterRead    bool
+		readErr, patchErr error
+		wantReads         int
+		wantWrites        int
+		wantCondition     bool
+		wantTracked       bool
+	}{
+		{name: "removes the live condition", live: withCondition(false), wantReads: 1, wantWrites: 1},
+		{name: "live condition already gone", live: nsStatusTestNamespaceObj(false), wantReads: 1},
+		{name: "namespace deleted", wantReads: 1, wantTracked: true},
+		{name: "never written, so nothing is read", live: nsStatusTestNamespaceObj(false), notWritten: true},
+		{name: "opted in again", live: withCondition(true), wantReads: 1, wantCondition: true, wantTracked: true},
+		{name: "opted in again after the read", live: withCondition(false), optInAfterRead: true, wantReads: 1, wantWrites: 1, wantCondition: true, wantTracked: true},
+		{name: "live read fails", live: withCondition(false), readErr: boom, wantReads: 1, wantCondition: true, wantTracked: true},
+		{name: "patch fails", live: withCondition(false), patchErr: boom, wantReads: 1, wantWrites: 1, wantCondition: true, wantTracked: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			g := NewWithT(t)
+			var liveObjs []client.Object
+			if tt.live != nil {
+				liveObjs = append(liveObjs, tt.live)
+			}
+			live, writes := countingStatusWriteClient(t, tt.patchErr, liveObjs...)
+			reads := 0
+			r := newTestNamespaceStatusReconciler(staleNamespaceClient{Client: live, cached: nsStatusTestNamespaceObj(false)}, false)
+			r.reader = interceptor.NewClient(live.(client.WithWatch), interceptor.Funcs{
+				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					reads++
+					if tt.readErr != nil {
+						return tt.readErr
+					}
+					if err := c.Get(ctx, key, obj, opts...); err != nil || !tt.optInAfterRead {
+						return err
+					}
+					relabeled := obj.DeepCopyObject().(*corev1.Namespace)
+					relabeled.Labels = map[string]string{authorizationv1alpha1.LabelKeyOwner: authorizationv1alpha1.OwnerTenant}
+					return c.Update(ctx, relabeled)
+				},
+			})
+			if !tt.notWritten {
+				r.written.Store(nsStatusTestNamespace, writtenCondition{status: metav1.ConditionFalse})
+			}
+
+			result, err := r.Reconcile(ctx, req)
+			switch {
+			case tt.optInAfterRead:
+				g.Expect(err).To(HaveOccurred(), "the patch must be refused and tried again")
+			case tt.readErr != nil || tt.patchErr != nil:
+				g.Expect(err).To(MatchError(boom))
+			default:
+				g.Expect(err).NotTo(HaveOccurred())
+			}
+			g.Expect(result).To(Equal(reconcile.Result{}))
+			g.Expect(reads).To(Equal(tt.wantReads))
+			g.Expect(*writes).To(Equal(tt.wantWrites))
+			_, tracked := r.written.Load(nsStatusTestNamespace)
+			g.Expect(tracked).To(Equal(tt.wantTracked))
+			if tt.live != nil {
+				ns := &corev1.Namespace{}
+				g.Expect(live.Get(ctx, req.NamespacedName, ns)).To(Succeed())
+				g.Expect(namespaceCondition(ns, authorizationv1alpha1.RoleBindingsReadyCondition) != nil).To(Equal(tt.wantCondition))
+				g.Expect(namespaceCondition(ns, "ExternalCondition") != nil).To(Equal(len(tt.live.Status.Conditions) > 0), "other conditions stay")
+			}
+
+			if !tt.wantTracked {
+				_, err = r.Reconcile(ctx, req)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(reads).To(Equal(tt.wantReads), "a confirmed removal is not read again")
+				g.Expect(*writes).To(Equal(tt.wantWrites))
+			}
+		})
+	}
+}
+
+// staleNamespaceClient returns a fixed Namespace from Get, as a lagging cache does.
+type staleNamespaceClient struct {
+	client.Client
+	cached *corev1.Namespace
+}
+
+func (c staleNamespaceClient) Get(_ context.Context, _ client.ObjectKey, obj client.Object, _ ...client.GetOption) error {
+	c.cached.DeepCopyInto(obj.(*corev1.Namespace))
+	return nil
+}
+
+func TestNamespaceStatusForgetsDeletedNamespaces(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
-	ctx := context.Background()
-	pending := writtenCondition{status: metav1.ConditionFalse, reason: string(authorizationv1alpha1.RoleBindingsPendingReason)}
-
-	c, _ := countingStatusWriteClient(t, nil, nsStatusTestNamespaceObj(false))
+	c, _ := countingStatusWriteClient(t, nil)
 	r := newTestNamespaceStatusReconciler(c, false)
-
-	// A namespace that lost its owner label while its just written condition is not cached yet is rechecked once.
-	r.written.Store(nsStatusTestNamespace, pending)
-	req := reconcile.Request{NamespacedName: types.NamespacedName{Name: nsStatusTestNamespace}}
-	result, err := r.Reconcile(ctx, req)
+	r.written.Store("deleted", writtenCondition{status: metav1.ConditionFalse})
+	_, err := r.Reconcile(context.Background(), reconcile.Request{NamespacedName: types.NamespacedName{Name: "deleted"}})
 	g.Expect(err).NotTo(HaveOccurred())
-	g.Expect(result.RequeueAfter).To(Equal(namespaceStatusStaleCacheRecheck))
-	_, found := r.written.Load(nsStatusTestNamespace)
-	g.Expect(found).To(BeFalse())
-	result, err = r.Reconcile(ctx, req)
-	g.Expect(err).NotTo(HaveOccurred())
-	g.Expect(result.RequeueAfter).To(BeZero(), "the recheck happens once")
-
-	// Deleted namespaces are forgotten.
-	r.written.Store("deleted", pending)
-	_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Name: "deleted"}})
-	g.Expect(err).NotTo(HaveOccurred())
-	_, found = r.written.Load("deleted")
+	_, found := r.written.Load("deleted")
 	g.Expect(found).To(BeFalse())
 }
 
