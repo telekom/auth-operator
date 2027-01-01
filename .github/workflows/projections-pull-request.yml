@@ -23,7 +23,7 @@ concurrency:
 jobs:
   pull-request:
     if: github.event.workflow_run.conclusion != 'cancelled'
-    uses: githubnext/projections/.github/workflows/pull-request.yml@d35c5d66c0f418ff8912be4b4f6ef71fb8ca99cc # v0.13.0
+    uses: githubnext/projections/.github/workflows/pull-request.yml@fbba23b9e0521ae8bfab3d9641f57c4e479443f5 # v0.14.0
     permissions:
       actions: read # the runs and their artifacts
       contents: read # merge commits
@@ -35,7 +35,7 @@ jobs:
   images:
     needs: pull-request
     if: ${{ !cancelled() && needs.pull-request.result != 'skipped' }}
-    uses: githubnext/projections/.github/workflows/pull-request-images.yml@d35c5d66c0f418ff8912be4b4f6ef71fb8ca99cc # v0.13.0
+    uses: githubnext/projections/.github/workflows/pull-request-images.yml@fbba23b9e0521ae8bfab3d9641f57c4e479443f5 # v0.14.0
     permissions:
       actions: read # the compared runs
       contents: write # the images, on the projections-snapshots branch
