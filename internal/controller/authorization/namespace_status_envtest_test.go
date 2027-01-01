@@ -6,6 +6,7 @@ package authorization
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -40,6 +41,24 @@ func specAndStatus(obj client.Object) []any {
 	return nil
 }
 
+// laggingCacheLabel marks namespaces for which laggingCacheClient never returns the RoleBindings condition.
+const laggingCacheLabel = "namespace-status-envtest-lagging-cache"
+
+// laggingCacheClient acts like a cache that has not received the controller's own status write yet.
+type laggingCacheClient struct{ client.Client }
+
+func (c laggingCacheClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if err := c.Client.Get(ctx, key, obj, opts...); err != nil {
+		return err
+	}
+	if ns, ok := obj.(*corev1.Namespace); ok && metav1.HasLabel(ns.ObjectMeta, laggingCacheLabel) {
+		ns.Status.Conditions = slices.DeleteFunc(ns.Status.Conditions, func(c corev1.NamespaceCondition) bool {
+			return string(c.Type) == string(authorizationv1alpha1.RoleBindingsReadyCondition)
+		})
+	}
+	return nil
+}
+
 // These specs run only the NamespaceStatus controller so that the BindDefinition
 // controller cannot reconcile objects created by other specs in the shared envtest.
 var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"), func() {
@@ -64,7 +83,7 @@ var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"
 		})
 		Expect(err).NotTo(HaveOccurred())
 		cachedClient = mgr.GetClient()
-		Expect(NewNamespaceStatusReconciler(mgr.GetClient(), events.NewFakeRecorder(100), true).SetupWithManager(mgr, 1)).To(Succeed())
+		Expect(NewNamespaceStatusReconciler(laggingCacheClient{mgr.GetClient()}, events.NewFakeRecorder(100), true).SetupWithManager(mgr, 1)).To(Succeed())
 
 		done := make(chan error, 1)
 		go func() { done <- mgr.Start(ctx) }()
@@ -372,6 +391,23 @@ var _ = Describe("NamespaceStatus controller", Ordered, Label("namespace-status"
 		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(BeNil())
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ns), current)).To(Succeed())
 		Expect(namespaceCondition(current, authorizationv1alpha1.NamespaceTerminationBlockedCondition)).NotTo(BeNil())
+	})
+
+	It("removes the condition when the cache does not show it while the owner label is removed", func() {
+		ns := createNamespace(map[string]string{
+			authorizationv1alpha1.LabelKeyOwner: authorizationv1alpha1.OwnerTenant,
+			laggingCacheLabel:                   "true",
+		})
+		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(
+			haveReason(corev1.ConditionTrue, authorizationv1alpha1.RoleBindingsNotRequiredReason))
+
+		current := &corev1.Namespace{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ns), current)).To(Succeed())
+		patch := client.MergeFrom(current.DeepCopy())
+		delete(current.Labels, authorizationv1alpha1.LabelKeyOwner)
+		Expect(k8sClient.Patch(ctx, current, patch)).To(Succeed())
+
+		Eventually(readCondition(ns.Name)).WithTimeout(eventuallyTimeout).Should(BeNil())
 	})
 
 	It("leaves the definitions it reads without deep copies unchanged in the informer cache", func() {

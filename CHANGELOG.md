@@ -210,6 +210,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   normal removal the condition can be `False` for a moment. If the
   RestrictedBindDefinition controller is disabled, leftover RoleBindings of its
   definitions keep the condition `False` until they are deleted by hand.
+- The namespace condition `AuthOperatorRoleBindingsReady` is removed after the
+  owner label is removed, also when the controller's cache is far behind. The
+  condition could stay if it was written shortly before the label was removed.
 - A lasting error in one binding of a BindDefinition, for example a name that
   somebody else owns, no longer prevents the removal of its outdated bindings,
   also while the BindDefinition is being deleted. The same now applies to a
